@@ -260,16 +260,19 @@ class HttpNovelBackend implements NovelBackend, NovelDeveloperContentBackend {
     String method,
     String path, {
     Object? body,
+    Duration timeout = const Duration(seconds: 60),
     Map<String, String>? query,
   }) async {
     Future<http.Response> execute() async {
-      final request = http.Request(method, _uri(path, query));
-      request.headers.addAll(await _headers());
-      if (body != null) request.body = jsonEncode(body);
-      final streamed = await _client
-          .send(request)
-          .timeout(const Duration(seconds: 60));
-      return http.Response.fromStream(streamed);
+      try {
+        final request = http.Request(method, _uri(path, query));
+        request.headers.addAll(await _headers().timeout(_streamConnectTimeout));
+        if (body != null) request.body = jsonEncode(body);
+        final streamed = await _client.send(request).timeout(timeout);
+        return await http.Response.fromStream(streamed).timeout(timeout);
+      } on TimeoutException {
+        throw const NovelBackendException('请求超时，请稍后重试');
+      }
     }
 
     var response = await execute();
@@ -344,12 +347,20 @@ class HttpNovelBackend implements NovelBackend, NovelDeveloperContentBackend {
   }
 
   @override
+  Future<JsonMap> acknowledgeSceneCharacterMotion(String sessionId, JsonMap motion) async {
+    final response = await _send('POST', '/novel/scene-character-motion/$sessionId', body: motion);
+    return asJsonMap(_dataOf(response));
+  }
+
+  @override
   Future<JsonMap> fetchSceneMap(String sessionId) async {
     final path = endpoints.resolve(
       endpoints.sceneMap,
       sessionId: sessionId,
     );
-    final response = await _get(path);
+    final uri = Uri.parse(path);
+    final currentClockPath = uri.replace(queryParameters:{...uri.queryParameters,'force_story_clock':'true'}).toString();
+    final response = await _get(currentClockPath);
     return asJsonMap(_dataOf(response));
   }
 
@@ -1026,6 +1037,26 @@ class HttpNovelBackend implements NovelBackend, NovelDeveloperContentBackend {
       },
     );
     return asJsonMap(_dataOf(response));
+  }
+
+  @override
+  Future<JsonMap> tickWorld(String sessionId, {required bool active, bool moving = false, String action = 'tick', String? requestId}) async {
+    final result = await _send('POST', '/novel/world-tick/$sessionId', body: {'active':active, 'moving':moving, 'action':action, if (requestId != null) 'request_id':requestId});
+    return asJsonMap(_dataOf(result));
+  }
+
+  @override
+  Future<JsonMap> generateItemModel(String sessionId, String itemId) async {
+    final result = asJsonMap(await _send('POST', '/novel/item-model/generate',
+      timeout: const Duration(seconds: 105),
+      body: {'session_id': int.parse(sessionId), 'item_id': itemId}));
+    return asJsonMap(result['data']);
+  }
+
+  @override
+  Future<JsonMap> sendSceneTalk(JsonMap request) async {
+    final result = asJsonMap(await _send('POST', '/chat/scene-talk', body: request));
+    return asJsonMap(result['data']);
   }
 
   @override

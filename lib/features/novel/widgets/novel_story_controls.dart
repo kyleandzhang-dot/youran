@@ -3,6 +3,7 @@ part of '../novel_widgets.dart';
 // Novel Widgets · 剧情控制
 // 对外入口：NovelChoiceDock / NovelSideArchiveBar / NovelCinematicControls
 // 内部实现：行内选项、底部控制、剧情进度、滑动回看与电影模式。
+const Color novelChoiceTextColor = Color(0xFFFFAA4A);
 
 /// 统一判断当前是否真的已经来到本轮 AI 回复的最后一句。
 ///
@@ -668,24 +669,18 @@ class _ImmersiveNovelChoiceItemState
                       duration: duration,
                       curve: Curves.easeOutCubic,
                       style: TextStyle(
-                        // 2. 颜色调整：统一使用黄色系 (Color(0xFFF1C36A))，根据状态改变透明度
-                        color: widget.selected
-                            ? const Color(0xFFF1C36A).withOpacity(.96)
-                            : active
-                                ? const Color(0xFFF1C36A).withOpacity(.85)
-                                : const Color(0xFFF1C36A).withOpacity(.75), // 默认状态为半透明的暗黄
+                        color: novelChoiceTextColor,
                         fontSize: fontSize,
                         height: shortWide ? 1.08 : 1.16,
-                        fontWeight: active ? FontWeight.w500 : FontWeight.w400, // 字重也稍微减轻
+                        fontWeight: widget.selected ? FontWeight.w800 : FontWeight.w700,
                         letterSpacing: active ? .08 : .02,
-                        // 3. 弱化阴影：移除原本浓重的黑色底阴影，让它看起来像轻量级的文本标签
-                        shadows: active ? const <Shadow>[
+                        shadows: const <Shadow>[
                           Shadow(
-                            color: Color(0x66000000),
-                            blurRadius: 4,
+                            color: Color(0xD9000000),
+                            blurRadius: 3,
                             offset: Offset(0, 1),
                           ),
-                        ] : null,
+                        ],
                       ),
                       child: Text(
                         widget.choice.text,
@@ -723,6 +718,7 @@ class _NovelDialogFooter extends StatelessWidget {
     this.targetActorName = '',
     this.targetActorAvatarUrl = '',
     this.targetActorPlaceholder = '',
+    this.targetActorMode = 'private',
     this.onClearTargetActor,
     this.onInputLayoutHeightChanged,
     this.isExploring = false,
@@ -744,6 +740,7 @@ class _NovelDialogFooter extends StatelessWidget {
   final String targetActorName;
   final String targetActorAvatarUrl;
   final String targetActorPlaceholder;
+  final String targetActorMode;
   final VoidCallback? onClearTargetActor;
   final ValueChanged<double>? onInputLayoutHeightChanged;
   final bool isExploring;
@@ -799,7 +796,9 @@ class _NovelDialogFooter extends StatelessWidget {
             ? math.min(720.0, media.size.width)
             : media.size.width);
     final explorationWidth = math.min(
-      wideDialogueLayout ? 280.0 : 224.0,
+      focusNode.hasFocus
+          ? (wideDialogueLayout ? 340.0 : 280.0)
+          : (wideDialogueLayout ? 280.0 : 224.0),
       composerMaxWidth,
     );
 
@@ -840,6 +839,7 @@ class _NovelDialogFooter extends StatelessWidget {
                     targetActorName: targetActorName,
                     targetActorAvatarUrl: targetActorAvatarUrl,
                     targetActorPlaceholder: targetActorPlaceholder,
+                    targetActorMode: targetActorMode,
                     onClearTargetActor: onClearTargetActor,
                     onLayoutHeightChanged: onInputLayoutHeightChanged,
                   ),
@@ -909,11 +909,11 @@ class NovelBottomArchiveBar extends StatelessWidget {
   final bool desktopMode;
 
   static const List<String> _labels = <String>[
-    '剧情',
+    '场景',
     '人物',
     '队伍',
     '背包',
-    '经历',
+    '剧情',
     '地图',
   ];
 
@@ -934,6 +934,9 @@ class NovelBottomArchiveBar extends StatelessWidget {
     Icons.explore_outlined,
     Icons.public_outlined,
   ];
+
+  // Keep stable callback indices while presenting story before exploration.
+  static const List<int> _displayOrder = <int>[4, 0, 1, 2, 3, 5];
 
   @override
   Widget build(BuildContext context) {
@@ -973,28 +976,29 @@ class NovelBottomArchiveBar extends StatelessWidget {
           mainAxisSize: MainAxisSize.min, // 紧凑包裹
           crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
-            for (var i = 0; i < _labels.length; i++) ...[
-              _MinimalSideNavAction(
-                semanticLabel: _labels[i],
-                iconAsset: _iconAssets[i],
-                fallbackIcon: _fallbackIcons[i],
-                selected: i == activeIndex,
-                compact: compact,
-                onTap: () {
-                  if (_novelPrimaryTabIndex.value != i) {
-                    _novelPrimaryTabIndex.value = i;
-                  }
-                  onSelected(i);
-                }
-              ),
-              // 添加竖向排列时的图标间距
-              if (i < _labels.length - 1)
-                SizedBox(
-                  height: desktopMode && !shortViewport
-                      ? 20.0
-                      : (ultraShortViewport ? 3.0 : (compact ? 6.0 : 18.0)),
+            // 顺序：剧情、场景、人物、队伍、背包、地图。
+            for (final i in _displayOrder) ...[
+                _MinimalSideNavAction(
+                  semanticLabel: _labels[i],
+                  iconAsset: _iconAssets[i],
+                  fallbackIcon: _fallbackIcons[i],
+                  selected: i == activeIndex,
+                  compact: compact,
+                  onTap: () {
+                    if (_novelPrimaryTabIndex.value != i) {
+                      _novelPrimaryTabIndex.value = i;
+                    }
+                    onSelected(i);
+                  },
                 ),
-            ],
+                // 添加竖向排列时的图标间距
+                if (i < _labels.length - 1)
+                  SizedBox(
+                    height: desktopMode && !shortViewport
+                        ? 20.0
+                        : (ultraShortViewport ? 3.0 : (compact ? 6.0 : 18.0)),
+                  ),
+              ],
           ],
         ),
       ),

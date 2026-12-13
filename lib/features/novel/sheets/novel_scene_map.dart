@@ -137,6 +137,7 @@ class _WorldMapEntry {
     this.node,
     this.children = const <_WorldMapEntry>[],
     this.routes = const <NovelSceneMapNode>[],
+    this.people = const <JsonMap>[],
   });
 
   final String id;
@@ -147,6 +148,7 @@ class _WorldMapEntry {
   final NovelSceneMapNode? node;
   final List<_WorldMapEntry> children;
   final List<NovelSceneMapNode> routes;
+  final List<JsonMap> people;
 
   bool get showsImage => imageUrl.trim().isNotEmpty;
 }
@@ -365,7 +367,7 @@ _WorldMapOrganicLayout _buildOrganicMapLayout({
   required bool desktop,
   List<double>? areaWeights,
   double sizeScale = 1.0,
-  double seamFactor = .034,
+  double seamFactor = .008,
 }) {
   final tileWidth = (desktop ? 340.0 : 238.0) * sizeScale;
   final tileHeight = (desktop ? 300.0 : 216.0) * sizeScale;
@@ -398,7 +400,15 @@ _WorldMapOrganicLayout _buildOrganicMapLayout({
               (sx * .30) *
               (sx * .30),
   ];
-  final waves = _buildWarpWaves(math.Random(seed + 12345), tileWidth);
+  final waves = _buildWarpWaves(
+    math.Random(seed + 12345),
+    tileWidth,
+    customSpecs: const <List<double>>[
+      <double>[.62, .038],
+      <double>[.34, .015],
+      <double>[.17, .005],
+    ],
+  );
 
   // ---- 第一遍：算出每块板在"世界坐标"下的最终多边形 ----
   final worldPolys = <List<Offset>>[];
@@ -452,9 +462,9 @@ _WorldMapOrganicLayout _buildOrganicMapLayout({
     }
     if (cell.length < 3) cell = blob; // 兜底：保证 plates 与 entries 下标一一对应
 
-    // 3) 轻微切角（保留棱角，别磨成圆的）→ 加密 → 全局位移场扭曲
-    cell = _chaikin(cell, iterations: 1, ratio: .07);
-    cell = _densify(cell, tileWidth * .05);
+    // 3) 极微切角保持板块交汇处紧密咬合，再高密度采样 + 全局位移场扭曲出真实海岸与断层缝
+    cell = _chaikin(cell, iterations: 1, ratio: .025);
+    cell = _densify(cell, tileWidth * .025);
     cell = <Offset>[for (final p in cell) _warpPoint(p, waves)];
     worldPolys.add(cell);
   }
@@ -565,36 +575,58 @@ class _OrganicPlateBorderPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final path = nested ? _buildPolygonPath(points) : _buildOrganicPlatePath(points);
 
-    // 子场景共享边界，不能再画父区域那种黑色宽描边和阴影，否则相邻
-    // 单元之间会看成一条很粗的黑缝。
+    // 子场景共享边界，用柔和的暗色地形缝 + 克制的制图细线表现板块感，
+    // 避免高亮白线把地图割成生硬的几何网格。
     if (nested) {
       canvas.drawPath(
         path,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.15
-          ..strokeJoin = StrokeJoin.miter
-          ..color = Colors.white.withOpacity(current ? .92 : .72),
+          ..strokeWidth = 2.6
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round
+          ..color = Colors.black.withOpacity(.58),
       );
-      if (emphasis > 0.01) {
-        // 选中：先画一圈柔和的白色光晕，再叠一道加粗的纯白描边。
-        // 描边只有朝内的一半在本块 ClipPath 里可见，所以画得比较粗。
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = current ? 1.6 : 0.85
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round
+          ..color = current
+              ? Colors.white.withOpacity(.92)
+              : Colors.white.withOpacity(.22),
+      );
+      if (current) {
         canvas.drawPath(
           path,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 12 * emphasis
+            ..strokeWidth = 6.0
+            ..strokeJoin = StrokeJoin.round
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4)
+            ..color = Colors.white.withOpacity(.28),
+        );
+      }
+      if (emphasis > 0.01) {
+        // 选中：柔和光晕 + 清晰高亮描边。
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 10 * emphasis
             ..strokeJoin = StrokeJoin.round
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5)
-            ..color = Colors.white.withOpacity(.38 * emphasis),
+            ..color = Colors.white.withOpacity(.30 * emphasis),
         );
         canvas.drawPath(
           path,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.15 + 4.0 * emphasis
+            ..strokeWidth = 1.2 + 3.0 * emphasis
             ..strokeJoin = StrokeJoin.round
-            ..color = Colors.white.withOpacity(.95),
+            ..color = Colors.white.withOpacity(.90),
         );
       }
       return;
@@ -602,27 +634,29 @@ class _OrganicPlateBorderPainter extends CustomPainter {
 
     canvas.drawShadow(
       path,
-      Colors.black.withOpacity(.46),
-      current ? 10.0 : 7.0,
+      Colors.black.withOpacity(.42),
+      current ? 9.0 : 5.0,
       false,
     );
     canvas.drawPath(
       path,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 5
+        ..strokeWidth = 2.2
         ..strokeJoin = StrokeJoin.round
-        ..color = const Color(0xFF171B22),
+        ..strokeCap = StrokeCap.round
+        ..color = const Color(0xFF0E1116),
     );
     canvas.drawPath(
       path,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = current ? 1.8 : 1.0
+        ..strokeWidth = current ? 1.8 : 0.9
         ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round
         ..color = current
-            ? const Color(0xBFE9EDF4)
-            : const Color(0x302D3542),
+            ? Colors.white.withOpacity(.88)
+            : Colors.white.withOpacity(.18),
     );
   }
 
@@ -853,6 +887,7 @@ class _NovelWorldMapPageState extends State<_NovelWorldMapPage>
           imageUrl: place.node.imageUrl,
           unlocked: place.current || routes.isNotEmpty,
           current: place.current,
+          people: place.node.presentCharacters,
           node: routes.length == 1 ? routes.single : null,
           routes: routes,
         );
@@ -864,6 +899,7 @@ class _NovelWorldMapPageState extends State<_NovelWorldMapPage>
           imageUrl: region.node.imageUrl,
           unlocked: true, // Region boards remain visible even without a route.
           current: region.current,
+          people: region.node.presentCharacters,
           children: children,
         ),
       );
@@ -1176,7 +1212,7 @@ class _WorldMapPageHeader extends StatelessWidget {
                       ),
                     const SizedBox(width: 8),
                     const Text(
-                      '世界地图',
+                      '地图',
                       style: TextStyle(
                         color: Color(0xFFE9E4D5),
                         fontSize: 18,
@@ -1417,67 +1453,58 @@ class _IrregularScenePlateState extends State<_IrregularScenePlate>
                     ),
                   ),
 
-                  if (disabled)
-                    const Positioned.fill(
+                  // 悬浮在板块上的文字信息区：未解锁板块不显示名称与锁图标
+                  if (entry.unlocked)
+                    Positioned(
+                      left: _textSlot.left,
+                      width: _textSlot.width,
+                      bottom: _textSlot.bottom,
                       child: IgnorePointer(
-                        child: Align(
-                          alignment: Alignment(0, -.3),
-                          child: Icon(
-                            Icons.lock,
-                            size: 28,
-                            color: Color(0x99FFFFFF),
-                          ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              entry.name.isEmpty ? '未知板块' : entry.name,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: entry.current
+                                    ? const Color(0xFFFFFFFF)
+                                    : const Color(0x99C4C8CF),
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1.5,
+                                shadows: [
+                                  Shadow(
+                                    color: Colors.black.withOpacity(0.8),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (entry.children.isEmpty && entry.people.isNotEmpty) ...[
+                              const SizedBox(height: 7),
+                              NovelMapCharacterFaces(people: entry.people),
+                            ],
+                            // 仅在当前位置时显示提示文字，非当前位置移除“探索 · 剧情 · 场景”
+                            if (entry.current) ...[
+                              const SizedBox(height: 6),
+                              const Text(
+                                '当前所在区域',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Color(0xFFF2F0E8),
+                                  fontSize: 12,
+                                  letterSpacing: 1.0,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ),
-
-                  // 悬浮在板块上的文字信息区
-                  Positioned(
-                    left: _textSlot.left,
-                    width: _textSlot.width,
-                    bottom: _textSlot.bottom,
-                    child: IgnorePointer(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            entry.name.isEmpty ? '未知板块' : entry.name,
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: entry.current
-                                  ? const Color(0xFFFFFFFF)
-                                  : const Color(0x99C4C8CF),
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 1.5,
-                              shadows: [
-                                Shadow(
-                                  color: Colors.black.withOpacity(0.8),
-                                  blurRadius: 4,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                          ),
-                          // 仅在当前位置时显示提示文字，非当前位置移除“探索 · 剧情 · 场景”
-                          if (entry.current) ...[
-                            const SizedBox(height: 6),
-                            const Text(
-                              '当前所在区域',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Color(0xFFF2F0E8),
-                                fontSize: 12,
-                                letterSpacing: 1.0,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -1660,6 +1687,14 @@ List<Offset> _convexHull(List<Offset> points) {
   return <Offset>[...lower, ...upper];
 }
 
+@visibleForTesting
+List<List<Offset>> debugPartitionParentTerrain(
+  List<Offset> parent,
+  int count,
+  int seed,
+) =>
+    _partitionParentTerrain(parent, count, seed);
+
 List<List<Offset>> _partitionParentTerrain(
   List<Offset> parent,
   int count,
@@ -1684,17 +1719,17 @@ List<List<Offset>> _partitionParentTerrain(
   ];
   // 所有子区域共用同一个位移场：共享边界上的点被位移到同一个位置，
   // 所以边界变成自然的弯曲碎石边，同时依然严丝合缝、不会出现缝隙或重叠。
-  // Lipschitz 总和 ≈ 0.69 < 1，位移映射保持双射。
+  // Lipschitz 总和 ≈ 0.82 < 0.9，位移映射保持双射。
   final warpWaves = _buildWarpWaves(
     math.Random(seed ^ 0x5bd1e995),
     refLength,
     customSpecs: const <List<double>>[
-      <double>[.60, .030],
-      <double>[.32, .012],
-      <double>[.18, .004],
+      <double>[.58, .036],
+      <double>[.30, .013],
+      <double>[.16, .004],
     ],
   );
-  final densifyStep = math.max(3.0, refLength * .035);
+  final densifyStep = math.max(2.0, refLength * .022);
   for (var index = 0; index < sites.length; index++) {
     var cell = List<Offset>.from(container);
     for (var other = 0; other < sites.length; other++) {
@@ -1841,7 +1876,9 @@ class _WorldMapNestedTerrainTile extends StatelessWidget {
     final center = _polygonCentroid(points);
     final bounds = _polygonBounds(points);
     final labelWidth = math.max(48.0, math.min(180.0, bounds.width - 10.0));
-    final labelHeight = math.min(42.0, math.max(24.0, bounds.height * .28));
+    final labelHeight = entry.people.isEmpty
+        ? math.min(42.0, math.max(24.0, bounds.height * .28))
+        : math.min(74.0, math.max(38.0, bounds.height * .48));
     // 选中强调度：悬浮 .8，按下 1.0（不再缩放，只加深白色描边 + 提亮）。
     final emphasis = moving ? 0.0 : (pressed ? 1.0 : (hovered ? .8 : 0.0));
     return Positioned.fill(
@@ -1873,42 +1910,50 @@ class _WorldMapNestedTerrainTile extends StatelessWidget {
                 child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
+                  // 非当前位置必须先垫一层不透明深灰底，防止未解锁半透明时透出父板块的彩色图
+                  if (!entry.current)
+                    const ColoredBox(color: Color(0xFF1E2126)),
                   Opacity(
-                    opacity: entry.unlocked ? 1 : .34,
-                    // 只有"当前所在"保持彩色，其余整体去色变灰。
+                    opacity: entry.current ? 1 : (entry.unlocked ? 1 : .42),
+                    // 只有"当前所在"保持完整色彩，其余整体去色变黑白。
                     child: ColorFiltered(
                       colorFilter: entry.current
                           ? _kNoColorFilter
                           : _kGrayscaleColorFilter,
                       child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        ColoredBox(
-                          // 当前所在：半透明彩色，透出父板块的彩色背景图。
-                          // 其余：不透明灰色，盖住底下父板块的彩色图，否则会透色。
-                          color: entry.current
-                              ? const Color(0xB7799B81)
-                              : const Color(0xFF454A52),
-                        ),
-                        if (entry.showsImage)
-                          Opacity(
-                            opacity: .62,
-                            child: _WorldSceneImage(source: entry.imageUrl),
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          ColoredBox(
+                            // 当前所在：透明以完整透出父板块彩色图（或自身彩色图）；
+                            // 其余：不透明中性灰，保证彻底黑白。
+                            color: entry.current
+                                ? Colors.transparent
+                                : const Color(0xFF3E434B),
                           ),
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: <Color>[
-                                Colors.transparent,
-                                Color(0xD9000000),
-                              ],
+                          if (entry.showsImage)
+                            Opacity(
+                              opacity: entry.current ? 1.0 : .68,
+                              child: _WorldSceneImage(source: entry.imageUrl),
+                            ),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: entry.current
+                                    ? const <Color>[
+                                        Colors.transparent,
+                                        Color(0x99000000),
+                                      ]
+                                    : const <Color>[
+                                        Colors.transparent,
+                                        Color(0xD9000000),
+                                      ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
                     ),
                   ),
                   // 选中时整块轻微提亮
@@ -1938,51 +1983,50 @@ class _WorldMapNestedTerrainTile extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // 每个 tile 仍然占据同一个父区域以保证边界完全相接，
-                  // 但文字必须按当前 cell 的质心定位；旧版所有文字都在
-                  // 父区域中心，很多时候落在别的 cell 外面而被裁掉。
-                  Positioned(
-                    left: (center.dx - labelWidth / 2)
-                        .clamp(bounds.left, math.max(bounds.left, bounds.right - labelWidth))
-                        .toDouble(),
-                    top: (center.dy - labelHeight / 2)
-                        .clamp(bounds.top, math.max(bounds.top, bounds.bottom - labelHeight))
-                        .toDouble(),
-                    width: labelWidth,
-                    height: labelHeight,
-                    child: IgnorePointer(
+                  // 未解锁子场景不显示名称与锁图标
+                  if (entry.unlocked || entry.people.isNotEmpty)
+                    Positioned(
+                      left: (center.dx - labelWidth / 2)
+                          .clamp(bounds.left, math.max(bounds.left, bounds.right - labelWidth))
+                          .toDouble(),
+                      top: (center.dy - labelHeight / 2)
+                          .clamp(bounds.top, math.max(bounds.top, bounds.bottom - labelHeight))
+                          .toDouble(),
+                      width: labelWidth,
+                      height: labelHeight,
                       child: Center(
-                        child: Text(
-                          entry.name.isEmpty ? '未命名场景' : entry.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            // 当前所在：亮暖色；其余：浅灰且偏淡
-                            color: entry.current
-                                ? const Color(0xFFFFF4D4)
-                                : const Color(0x99B8BCC4),
-                            fontSize: math.min(13.0, math.max(10.0, bounds.width / 13.0)),
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: .35,
-                            shadows: const <Shadow>[
-                              Shadow(
-                                color: Colors.black87,
-                                blurRadius: 4,
-                                offset: Offset(0, 2),
-                              ),
-                            ],
+                        child: FittedBox(fit: BoxFit.scaleDown,
+                          child: SizedBox(width: labelWidth,
+                            child: Column(mainAxisSize: MainAxisSize.min,children:[
+                            Text(
+                            entry.name.isEmpty ? '未命名场景' : entry.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              // 当前所在：亮暖色；其余：浅灰且偏淡
+                              color: entry.current
+                                  ? const Color(0xFFFFF4D4)
+                                  : const Color(0x99B8BCC4),
+                              fontSize: math.min(13.0, math.max(10.0, bounds.width / 13.0)),
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: .35,
+                              shadows: const <Shadow>[
+                                Shadow(
+                                  color: Colors.black87,
+                                  blurRadius: 4,
+                                  offset: Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                          ),
+                              if(entry.people.isNotEmpty) ...[
+                                const SizedBox(height:5),
+                                NovelMapCharacterFaces(people:entry.people),
+                              ],
+                            ]),
                           ),
                         ),
-                      ),
-                    ),
-                  ),
-                  if (!entry.unlocked)
-                    const Center(
-                      child: Icon(
-                        Icons.lock_outline_rounded,
-                        size: 18,
-                        color: Color(0xBFFFFFFF),
                       ),
                     ),
                 ],

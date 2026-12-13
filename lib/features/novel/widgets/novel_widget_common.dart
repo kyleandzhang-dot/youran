@@ -82,18 +82,30 @@ String _sanitizeNovelStreamingText(String value) {
   return novelTextWithoutSymbolOnlyLines(buffer.toString());
 }
 
+/// Bubbles already identify speech; wrapper quotes are formatting, not words.
+String _sanitizeNovelSpokenText(String value) {
+  var text = _sanitizeNovelStreamingText(value).trim();
+  const pairs = {'“':'”', '「':'」', '『':'』', '"':'"'};
+  while (text.length >= 2 && pairs[text[0]] == text[text.length - 1]) {
+    text = text.substring(1, text.length - 1).trim();
+  }
+  return text;
+}
+
 /// 混合页的逐字进度必须使用清洗后的三个组成部分重新计算。
 /// 三部分之间只保留一个正常换行，不能重新制造双换行空白。
 String _sanitizeNovelSentenceReaderText(NovelSentence? sentence) {
   if (sentence == null) return '';
   if (!sentence.hasMixedContent) {
     // 不再 trim 整段正文：正文自己的正常换行与行首排版必须保留。
-    return _sanitizeNovelStreamingText(sentence.readerText);
+    return sentence.type.trim().toLowerCase() == 'dialogue'
+        ? _sanitizeNovelSpokenText(sentence.readerText)
+        : _sanitizeNovelStreamingText(sentence.readerText);
   }
 
   return <String>[
     _sanitizeNovelStreamingText(sentence.leadingNarration),
-    _sanitizeNovelStreamingText(sentence.text),
+    _sanitizeNovelSpokenText(sentence.text),
     _sanitizeNovelStreamingText(sentence.trailingNarration),
   ]
       // 每一部分已经逐行清洗完成；这里只过滤真正没有文字的部分，

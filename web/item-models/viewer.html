@@ -1,0 +1,21 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}canvas{display:block;touch-action:none}#hint{position:absolute;bottom:8px;width:100%;text-align:center;color:#aebfae;font:11px sans-serif;pointer-events:none}</style></head><body><div id="hint">拖动旋转</div><script type="module">
+import * as THREE from './three.module.js';
+import {createBamboo} from './bamboo.js';
+import {createDeclarativeModel} from './declarative.js';
+const params=new URLSearchParams(location.search), exporting=params.has('export');
+if(exporting)document.querySelector('#hint').remove();
+const renderer=new THREE.WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:exporting});
+renderer.setPixelRatio(exporting?1:Math.min(devicePixelRatio,2));renderer.setClearColor(0,0);renderer.outputColorSpace=THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene(), camera=new THREE.OrthographicCamera(-2.15,2.15,2.15,-2.15,.1,40);
+camera.position.set(4,3.5,8);camera.lookAt(0,0,0);
+scene.add(new THREE.HemisphereLight(0xf4fff0,0x555044,2.5));
+const light=new THREE.DirectionalLight(0xffe8ba,3.1);light.position.set(-3,6,5);scene.add(light);
+const model=params.has('spec') ? createDeclarativeModel(JSON.parse(params.get('spec'))) : createBamboo(params.get('model')||undefined);scene.add(model);
+function render(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);const a=w/h;camera.left=-2.15*a;camera.right=2.15*a;camera.updateProjectionMatrix();renderer.render(scene,camera);window.modelReady=true;}
+let down=false,x=0,y=0;
+renderer.domElement.addEventListener('pointerdown',e=>{down=true;x=e.clientX;y=e.clientY;renderer.domElement.setPointerCapture(e.pointerId)});
+renderer.domElement.addEventListener('pointermove',e=>{if(!down)return;model.rotation.y+=(e.clientX-x)*.015;model.rotation.x+=(e.clientY-y)*.01;x=e.clientX;y=e.clientY;render()});
+renderer.domElement.addEventListener('pointerup',()=>down=false);renderer.domElement.addEventListener('pointercancel',()=>down=false);
+window.addEventListener('resize',render);render();
+</script></body></html>

@@ -412,6 +412,7 @@ Future<NovelOpeningResult> showNovelOpeningDialog(
     pageBuilder: (context, animation, secondaryAnimation) {
       return _NovelOpeningExperience(
         openingText: controller.openingText,
+        comicPreview: controller.scenario?.title == '燃脉',
         backgroundUrl: controller.world.backgroundUrl,
         fontFamily: controller.settings.fontFamily,
       );
@@ -428,10 +429,12 @@ Future<NovelOpeningResult> showNovelOpeningDialog(
 
 class _NovelOpeningExperience extends StatefulWidget {
   const _NovelOpeningExperience({
+    this.comicPreview = false,
     required this.openingText,
     required this.backgroundUrl,
     required this.fontFamily,
   });
+  final bool comicPreview;
   final String openingText;
   final String backgroundUrl;
   final String? fontFamily;
@@ -844,6 +847,10 @@ class _NovelOpeningExperienceState extends State<_NovelOpeningExperience>
                     ? _buildLandscapeOpening(size)
                     : _buildPortraitOpening(size),
               ),
+              if(widget.comicPreview) Positioned(right:16,top:MediaQuery.paddingOf(context).top+12,
+                child:TextButton.icon(onPressed:()=>showRanmaiOpeningPreview(context),
+                  icon:const Icon(Icons.play_circle_outline,color:Colors.white70),
+                  label:const Text('播放开场漫画',style:TextStyle(color:Colors.white70)))),
             ],
           ),
         ),

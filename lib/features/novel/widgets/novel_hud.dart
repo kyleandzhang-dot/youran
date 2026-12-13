@@ -9,8 +9,8 @@ part of '../novel_widgets.dart';
 /// 这些页面与剧情共用同一个游戏路由，因此这里必须切换主标签，
 /// 不能通过 Navigator.pop() 返回，否则会把整个剧情路由退出。
 void showNovelStoryPrimaryTab() {
-  if (_novelPrimaryTabIndex.value != 0) {
-    _novelPrimaryTabIndex.value = 0;
+  if (_novelPrimaryTabIndex.value != 4) {
+    _novelPrimaryTabIndex.value = 4;
   }
 }
 
@@ -125,8 +125,19 @@ class NovelTopHud extends StatelessWidget {
                                     ),
                                   ),
                                   SizedBox(height: shortWide ? 4 : 5),
-                                  _HealthBar(
-                                    progress: controller.protagonistHp / 100,
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _HealthBar(progress: controller.protagonistHp / 100),
+                                        if (controller.storyStarted) ...[
+                                          const SizedBox(width: 8),
+                                          NovelSurvivalIndicators(state: controller.survivalState, compact: shortWide),
+                                        ],
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),
@@ -205,7 +216,7 @@ class _NovelTopStoryTimeLabel extends StatelessWidget {
                   text: day,
                   style: TextStyle(
                     color: Colors.white.withOpacity(.76),
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w900,
                   ),
                 ),
                 if (period.isNotEmpty) ...<InlineSpan>[
@@ -220,7 +231,7 @@ class _NovelTopStoryTimeLabel extends StatelessWidget {
                     text: period,
                     style: TextStyle(
                       color: Colors.white.withOpacity(.48),
-                      fontWeight: FontWeight.w500,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ],
@@ -249,15 +260,353 @@ class _NovelTopStoryTimeLabel extends StatelessWidget {
   }
 }
 
+/// Small optional steps belong below the existing main objective.
+class NovelQuickItemBar extends StatelessWidget {
+  const NovelQuickItemBar({super.key, required this.items, required this.selectedId,
+    required this.onSelected, required this.onDragging, this.enabled = true,
+    this.axis = Axis.horizontal});
+  final List<NovelInventoryItem> items;
+  final String selectedId;
+  final bool enabled;
+  final Axis axis;
+  final ValueChanged<NovelInventoryItem> onSelected;
+  final ValueChanged<bool> onDragging;
+
+  @override
+  Widget build(BuildContext context) {
+    final physical = items.where((i) => i.canReference && i.id.isNotEmpty).toList();
+    const itemShadows = [Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(0, 1))];
+    return SizedBox(
+      height: axis == Axis.vertical ? 386 : 78,
+      child: LayoutBuilder(builder: (context, constraints) {
+        final width = constraints.hasBoundedWidth ? constraints.maxWidth : 408.0;
+        final gap = axis == Axis.vertical || width < 300 ? 10.0 : 12.0;
+        final slotWidth = axis == Axis.vertical
+            ? math.min(56.0, width)
+            : math.max(20.0, (width - gap * 5) / 6);
+        final slotCount = math.max(6, physical.length);
+        return ListView.separated(
+          padding: EdgeInsets.zero,
+          scrollDirection: axis,
+          itemCount: slotCount,
+          separatorBuilder: (_, __) => SizedBox(
+            width: axis == Axis.horizontal ? gap : 0,
+            height: axis == Axis.vertical ? gap : 0),
+          itemBuilder: (context, index) {
+            final item = index < physical.length ? physical[index] : null;
+            final selected = item != null && item.id == selectedId;
+            final tile = SizedBox(
+              width: slotWidth,
+              child: Column(children: [
+                AnimatedContainer(
+                  key: ValueKey('novel-quick-slot-$index'),
+                  duration: const Duration(milliseconds: 120),
+                  width: slotWidth, height: slotWidth,
+                  decoration: BoxDecoration(
+                    color: selected ? const Color(0x285EAD83) : const Color(0x09F4F7EF),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: selected ? const Color(0xA6B1E8C7) : const Color(0x24FFFFFF), width: selected ? 1.5 : 1),
+                    boxShadow: const [BoxShadow(color: Color(0x08000000), blurRadius: 3, offset: Offset(0, 1))],
+                  ),
+                  child: item == null ? null : Stack(children: [
+                    Positioned.fill(child: Padding(padding: const EdgeInsets.fromLTRB(5, 4, 5, 17),
+                      child: FittedBox(fit: BoxFit.scaleDown, child: NovelQuickItemIcon(item: item)))),
+                    Positioned(left: 3, right: 3, bottom: 4,
+                      child: Text(item.inventoryDisplayName, maxLines: 1,
+                        overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white, fontSize: 9, height: 1.1, shadows: itemShadows))),
+                    Positioned(top: 3, right: 4,
+                      child: Text('${item.quantity}', key: ValueKey('quick-item-count-${item.id}'),
+                        style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w600, height: 1, shadows: itemShadows))),
+                  ]),
+                ),
+              ]),
+            );
+            if (item == null) return tile;
+            final selectable = GestureDetector(onTap: enabled ? () => onSelected(item) : null, child: tile);
+            return Builder(builder:(slotContext) => Tooltip(message: '${item.name}：点击引用，拖给角色、地面或输入框',
+              child: Draggable<NovelInventoryItem>(data: item,
+                affinity: axis == Axis.vertical ? Axis.horizontal : Axis.vertical,
+                maxSimultaneousDrags: enabled ? 1 : 0, rootOverlay: true,
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                onDragStarted: () {
+                  final box = slotContext.findRenderObject() as RenderBox?;
+                  if (box != null) {
+                    final origin = box.localToGlobal(box.size.center(Offset.zero));
+                    novelItemDragPath.value = NovelItemDragPath(origin, origin);
+                  }
+                  onDragging(true);
+                },
+                onDragUpdate: (details) {
+                  final path = novelItemDragPath.value;
+                  if (path != null) novelItemDragPath.value = NovelItemDragPath(path.origin, details.globalPosition,canDrop:path.canDrop);
+                },
+                onDragEnd: (_) { novelItemDragPath.value = null; onDragging(false); },
+                feedback: Transform.translate(offset: const Offset(-24, -24),
+                  child: Material(color: Colors.transparent, child: SizedBox(width: 48, height: 48,
+                    child: Center(child: NovelQuickItemIcon(item: item))))),
+                childWhenDragging: Opacity(opacity: .3, child: selectable), child: selectable)));
+          },
+        );
+      }),
+    );
+  }
+}
+
+class NovelQuickItemIcon extends StatelessWidget {
+  const NovelQuickItemIcon({super.key,required this.item});
+  final NovelInventoryItem item;
+  @override
+  Widget build(BuildContext context) {
+    final fallback = SizedBox(width: 34, height: 38,
+      child: Center(child: Stack(alignment: Alignment.center, children: [
+        Text('?', style: TextStyle(fontSize: 34, height: 1, fontWeight: FontWeight.w800,
+          foreground: Paint()..style = PaintingStyle.stroke..strokeWidth = 2.4..color = Colors.white,
+          shadows: const [Shadow(color: Color(0x44000000), blurRadius: 3, offset: Offset(0, 1))])),
+        const Text('?', style: TextStyle(fontSize: 34, height: 1, fontWeight: FontWeight.w800, color: Color(0xFF69A986))),
+      ])));
+    final source=item.visualAsset;
+    if(source.startsWith(ItemModelRaster.prefix)) return ItemModelIcon(source:source,width:30,height:30,fallback:fallback);
+    if(source.startsWith('assets/')) return Image.asset(source,width:30,height:30,fit:BoxFit.contain,errorBuilder:(_,__,___)=>fallback);
+    if(source.startsWith('https://') || source.startsWith('http://')) return Image.network(source,width:30,height:30,fit:BoxFit.contain,errorBuilder:(_,__,___)=>fallback);
+    return fallback;
+  }
+}
+
+class NovelItemPlacementTarget extends StatelessWidget {
+  const NovelItemPlacementTarget({super.key,required this.child,required this.canPlace,
+    required this.onPlaced,this.enabled=true});
+  final Widget child;
+  final bool enabled;
+  final bool Function(Offset) canPlace;
+  final void Function(NovelInventoryItem,Offset) onPlaced;
+  bool _valid(DragTargetDetails<NovelInventoryItem> d) => enabled && d.data.canReference && canPlace(d.offset);
+  @override
+  Widget build(BuildContext context) => DragTarget<NovelInventoryItem>(
+    // Keep tracking the pointer inside the scene, even across invalid terrain.
+    onWillAcceptWithDetails:(d) {
+      novelSetItemDropValidity(_valid(d));
+      return enabled && d.data.canReference;
+    },
+    onMove:(d) => novelSetItemDropValidity(_valid(d)),
+    onLeave:(_) => novelSetItemDropValidity(false),
+    onAcceptWithDetails:(d) { if (_valid(d)) onPlaced(d.data,d.offset); },
+    builder:(_,__,___) => child,
+  );
+}
+
+class NovelItemReferenceTarget extends StatelessWidget {
+  const NovelItemReferenceTarget({super.key,required this.child,required this.onReferenced,this.enabled=true});
+  final Widget child;
+  final ValueChanged<NovelInventoryItem> onReferenced;
+  final bool enabled;
+  @override
+  Widget build(BuildContext context) => DragTarget<NovelInventoryItem>(
+    onWillAcceptWithDetails:(d) {
+      final valid=enabled && d.data.canReference;
+      novelSetItemDropValidity(valid);
+      return valid;
+    },
+    onMove:(_) => novelSetItemDropValidity(enabled),
+    onLeave:(_) => novelSetItemDropValidity(false),
+    onAcceptWithDetails:(d) => onReferenced(d.data),
+    builder:(context,candidates,rejected) => DecoratedBox(
+      position:DecorationPosition.foreground,
+      decoration:BoxDecoration(borderRadius:BorderRadius.circular(24),
+        border:Border.all(color:candidates.isEmpty ? Colors.transparent : const Color(0xCCB1E8C7),width:1.5)),
+      child:child),
+  );
+}
+
+class NovelItemDragGuide extends StatelessWidget {
+  const NovelItemDragGuide({super.key});
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child:LayoutBuilder(builder:(context,constraints) => ValueListenableBuilder<NovelItemDragPath?>(
+      valueListenable:novelItemDragPath,
+      builder:(context,path,_) {
+        final box=context.findRenderObject() as RenderBox?;
+        if (path == null || box == null) return const SizedBox.expand();
+        return CustomPaint(size:Size.infinite,painter:_NovelItemDragPainter(
+          box.globalToLocal(path.origin),box.globalToLocal(path.pointer),path.canDrop));
+      },
+    )),
+  );
+}
+
+class _NovelItemDragPainter extends CustomPainter {
+  _NovelItemDragPainter(this.origin,this.pointer,this.canDrop);
+  final Offset origin;
+  final Offset pointer;
+  final bool canDrop;
+  @override
+  void paint(Canvas canvas,Size size) {
+    final outline=Paint()..color=const Color(0x99FFFFFF)..strokeWidth=3..strokeCap=StrokeCap.round;
+    final accent=canDrop ? const Color(0xFF88CBA5) : const Color(0xFFE67676);
+    final inner=Paint()..color=accent..strokeWidth=1.5..strokeCap=StrokeCap.round;
+    canvas.drawLine(origin,pointer,outline);
+    canvas.drawLine(origin,pointer,inner);
+    canvas.drawCircle(origin,3,inner);
+    canvas.drawCircle(pointer,10,Paint()..color=accent.withValues(alpha:.18));
+    canvas.drawCircle(pointer,10,Paint()..color=accent..style=PaintingStyle.stroke..strokeWidth=2);
+  }
+  @override
+  bool shouldRepaint(covariant _NovelItemDragPainter old) => old.origin!=origin || old.pointer!=pointer || old.canDrop!=canDrop;
+}
+
+class NovelItemCancelTarget extends StatelessWidget {
+  const NovelItemCancelTarget({super.key});
+  @override
+  Widget build(BuildContext context) => DragTarget<NovelInventoryItem>(
+    onWillAcceptWithDetails:(_) { novelSetItemDropValidity(false); return true; },
+    onMove:(_) => novelSetItemDropValidity(false),
+    onAcceptWithDetails:(_) {},
+    builder:(context,candidates,rejected) => AnimatedContainer(duration:const Duration(milliseconds:120),
+      width:80,height:80,decoration:BoxDecoration(shape:BoxShape.circle,
+        color:candidates.isEmpty ? const Color(0xB3373B42) : const Color(0xE6B83C43),
+        border:Border.all(color:Colors.white54)),
+      child:const Column(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.close,color:Colors.white),
+        Text('取消',style:TextStyle(color:Colors.white,fontSize:12))])),
+  );
+}
+
+class _NovelActorActionButton extends StatelessWidget {
+  const _NovelActorActionButton({required this.label,required this.value,required this.icon,required this.onSelected});
+  final String label;
+  final String value;
+  final IconData icon;
+  final ValueChanged<String> onSelected;
+  @override
+  Widget build(BuildContext context) => MouseRegion(cursor:SystemMouseCursors.click,
+    child:Semantics(button:true,label:label,child:GestureDetector(
+      behavior:HitTestBehavior.opaque,onTap:()=>onSelected(value),
+      child:Row(mainAxisSize:MainAxisSize.min,children:[
+        Material(color:Colors.white,shape:const CircleBorder(),elevation:3,shadowColor:Colors.black26,
+          child:SizedBox.square(dimension:38,child:Icon(icon,size:21,color:NovelPalette.accent))),
+        const SizedBox(width:7),
+        Text(label,style:const TextStyle(color:Colors.white,fontSize:12,fontWeight:FontWeight.w800,
+          shadows:[Shadow(color:Colors.black87,blurRadius:4)])),
+      ]))));
+}
+
+class NovelNpcActionButtons extends StatelessWidget {
+  const NovelNpcActionButtons({super.key,required this.onSelected});
+  final ValueChanged<String> onSelected;
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+    _NovelActorActionButton(label:'私聊',value:'private',icon:Icons.chat_bubble_rounded,onSelected:onSelected),
+    const SizedBox(height:8),
+    _NovelActorActionButton(label:'行动',value:'interaction',icon:Icons.sports_martial_arts_rounded,onSelected:onSelected),
+  ]);
+}
+
+class NovelSubtaskHud extends StatelessWidget {
+  const NovelSubtaskHud({super.key, required this.tasks});
+  final List<JsonMap> tasks;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: math.min(340, MediaQuery.sizeOf(context).width * .5)),
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: NovelViewportMetrics.of(context).compactChrome ? 28 : 35,
+          top: 3,
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+          children: [for (final task in tasks)
+            _NovelSubtaskRow(key: ValueKey(task['id']), task: task)],
+        ),
+      ),
+    ),
+  );
+}
+
+class _NovelSubtaskRow extends StatefulWidget {
+  const _NovelSubtaskRow({super.key, required this.task});
+  final JsonMap task;
+  @override
+  State<_NovelSubtaskRow> createState() => _NovelSubtaskRowState();
+}
+
+class _NovelSubtaskRowState extends State<_NovelSubtaskRow> {
+  Timer? _hold;
+  Timer? _collapse;
+  late bool _visible;
+  late bool _expanded;
+  bool get _completed => widget.task['status'] == 'completed';
+
+  @override
+  void initState() {
+    super.initState();
+    // Loading an old completion never replays its reward animation.
+    _visible = _expanded = !_completed;
+  }
+
+  @override
+  void didUpdateWidget(covariant _NovelSubtaskRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_completed && oldWidget.task['status'] != 'completed') {
+      _visible = _expanded = true;
+      _hold?.cancel();
+      _collapse?.cancel();
+      _hold = Timer(const Duration(seconds: 2), () {
+        if (!mounted) return;
+        setState(() => _visible = false);
+        _collapse = Timer(const Duration(milliseconds: 260), () {
+          if (mounted) setState(() => _expanded = false);
+        });
+      });
+    } else if (!_completed) {
+      _hold?.cancel();
+      _collapse?.cancel();
+      _visible = _expanded = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _hold?.cancel();
+    _collapse?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedSize(
+    duration: const Duration(milliseconds: 260), alignment: Alignment.topLeft,
+    child: !_expanded ? const SizedBox.shrink() : AnimatedOpacity(
+      duration: const Duration(milliseconds: 240), opacity: _visible ? 1 : 0,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 5),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(child: Text(stringValue(widget.task['title']), maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
+              color: _completed ? const Color(0xFFA9EAB9) : Colors.white.withValues(alpha: .92),
+              shadows: const [Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(0, 1))]))),
+          const SizedBox(width: 8),
+          if (_completed) ...[
+            const Text('+5', style: TextStyle(color: Color(0xFFA9EAB9), fontSize: 11, fontWeight: FontWeight.w800)),
+            const SizedBox(width: 4),
+            const Icon(Icons.check_circle_rounded, color: Color(0xFF65D98A), size: 17),
+          ],
+        ]),
+      ),
+    ),
+  );
+}
+
 class NovelGoalHud extends StatefulWidget {
   const NovelGoalHud({
     super.key,
     required this.text,
     this.feedbackEvent,
+    this.onTap,
   });
 
   final String text;
   final NovelHudEvent? feedbackEvent;
+  final VoidCallback? onTap;
 
   @override
   State<NovelGoalHud> createState() => _NovelGoalHudState();
@@ -376,7 +725,9 @@ class _NovelGoalHudState extends State<NovelGoalHud> {
     final feedbackIcon = failed ? Icons.close_rounded : Icons.check_rounded;
     const activeGoalGold = Color(0xFFF1C36A);
 
-    return IgnorePointer(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onTap,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxGoalWidth),
         child: Padding(
@@ -424,25 +775,28 @@ class _NovelGoalHudState extends State<NovelGoalHud> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       if (!completed && !failed) ...<Widget>[
-                        Padding(
-                          padding: const EdgeInsets.only(top: 1.2),
-                          child: Text(
-                            '✦',
-                            style: TextStyle(
-                              color: activeGoalGold,
-                              fontSize: compact ? 10.8 : 11.6,
-                              height: 1.25,
-                              fontWeight: FontWeight.w800,
-                              shadows: const <Shadow>[
-                                Shadow(
-                                  color: Color(0xB8F1C36A),
-                                  blurRadius: 7,
-                                ),
-                                Shadow(
-                                  color: Color(0x66FFE7A1),
-                                  blurRadius: 13,
-                                ),
-                              ],
+                        SizedBox(
+                          width: compact ? 12 : 14,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 1.2),
+                            child: Text(
+                              '✦',
+                              style: TextStyle(
+                                color: activeGoalGold,
+                                fontSize: compact ? 10.8 : 11.6,
+                                height: 1.25,
+                                fontWeight: FontWeight.w800,
+                                shadows: const <Shadow>[
+                                  Shadow(
+                                    color: Color(0xB8F1C36A),
+                                    blurRadius: 7,
+                                  ),
+                                  Shadow(
+                                    color: Color(0x66FFE7A1),
+                                    blurRadius: 13,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -450,7 +804,7 @@ class _NovelGoalHudState extends State<NovelGoalHud> {
                       ],
                       Flexible(
                         child: Text(
-                          _displayText,
+                          _displayText + (widget.onTap != null && !completed && !failed ? '  ⓘ' : ''),
                           maxLines: compact ? 3 : 2,
                           softWrap: true,
                           overflow: TextOverflow.ellipsis,
@@ -970,13 +1324,14 @@ class NovelArchiveRail extends StatelessWidget {
               compact: compact,
               onTap: onCharacters,
             ),
-            SizedBox(height: compact ? 5 : 7),
-            _AlwaysWhiteStoryImageAction(
-              asset: 'assets/images/journey.webp',
-              label: '经历',
-              compact: compact,
-              onTap: onJourney,
-            ),
+            // 暂时隐藏「经历」入口：
+            // SizedBox(height: compact ? 5 : 7),
+            // _AlwaysWhiteStoryImageAction(
+            //   asset: 'assets/images/journey.webp',
+            //   label: '经历',
+            //   compact: compact,
+            //   onTap: onJourney,
+            // ),
             SizedBox(height: compact ? 5 : 7),
             _AlwaysWhiteStoryImageAction(
               asset: 'assets/images/inventory.webp',
@@ -1192,7 +1547,7 @@ class _NovelScoreChipState extends State<NovelScoreChip>
     return ValueListenableBuilder<int>(
       valueListenable: _novelPrimaryTabIndex,
       builder: (context, tabIndex, _) {
-        if (tabIndex != 0) return const SizedBox.shrink();
+        if (tabIndex != 0 && tabIndex != 4) return const SizedBox.shrink();
 
         return AnimatedBuilder(
           animation: _controller,
@@ -1670,3 +2025,83 @@ class _GlassSurface extends StatelessWidget {
 /// 选择面板 —— 去掉了闪电/体力消耗徽标，改为反光毛玻璃卡片，
 /// 三个选项自然贴底部展示，标题“请做出你的选择”置于选项上方。
 /// 用法：NovelChoicePanel(options: ['借势反咬…', '正大光明…', '偷看系统…'], onSelect: (text) {...})
+
+
+/// Server-owned survival values, compact text beside HP.
+class NovelSurvivalIndicators extends StatelessWidget {
+  const NovelSurvivalIndicators({super.key, required this.state, this.compact = false});
+  final JsonMap state;
+  final bool compact;
+  @override
+  Widget build(BuildContext context) {
+    final ready = state.isNotEmpty;
+    final hunger = double.tryParse('${state['hunger']}') ?? 0;
+    final satiety = (double.tryParse('${state['satiety']}') ?? 100-hunger).clamp(0,100);
+    final water = (double.tryParse('${state['hydration']}') ?? 100).clamp(0,100);
+    final body = double.tryParse('${state['body_temperature_c']}') ?? 37;
+    final stamina = (double.tryParse('${state['stamina']}') ?? 100).clamp(0,100);
+    final style = TextStyle(color:Colors.white.withOpacity(.95),fontSize:compact ? 9.5 : 10.5,
+      height:1.1,fontWeight:FontWeight.w800,shadows:const [Shadow(color:Colors.black87,blurRadius:4)]);
+    Widget line(String name,String value,{bool warning=false}) => Text('$name ${ready ? value : '—'}',
+      style:style.copyWith(color:warning ? const Color(0xFFFFBD72) : null));
+    // Two columns keep four readable labels within the existing top bar height.
+    return FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Row(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Tooltip(message:'每天饱食下降70%；0%开始缓慢扣血',child:line('饱食','${satiety.round()}%',warning:ready&&satiety<20)),
+        const SizedBox(height:3),
+        Tooltip(message:'100%不渴，0%缺水；每天水分下降50%',child:line('水分','${water.round()}%',warning:ready&&water<20)),
+      ]),
+      const SizedBox(width:8),
+      Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+        line('体温','${body.toStringAsFixed(1)}°C',warning:ready&&(body<35.5||body>38)),
+        const SizedBox(height:3),
+        Tooltip(message:'蹲下休息最多补到50%，睡7小时恢复100%；耗尽时移速20%',child:line('体力','${stamina.round()}%',warning:ready&&stamina<20)),
+      ]),
+    ]));
+  }
+}
+
+
+/// Small, scene-anchored actions. No panel or text card around the character.
+class NovelPlayerActionButtons extends StatelessWidget {
+  const NovelPlayerActionButtons({super.key, required this.resting, required this.onSelected});
+  final bool resting;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget action(String label,String value,IconData icon) => _NovelActorActionButton(
+      label:label,value:value,icon:icon,onSelected:onSelected);
+    return Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+      action(resting ? '起身' : '休息',resting ? 'stand' : 'rest',
+        resting ? Icons.accessibility_new_rounded : Icons.airline_seat_legroom_reduced),
+      const SizedBox(height:8),
+      action('睡觉','sleep',Icons.bedtime),
+    ]);
+  }
+}
+
+class NovelSleepOverlay extends StatelessWidget {
+  const NovelSleepOverlay({super.key,required this.visible,required this.opacity,
+    required this.cancellable,required this.onCancel});
+  final bool visible;
+  final double opacity;
+  final bool cancellable;
+  final VoidCallback onCancel;
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    ignoring:!visible,
+    child:GestureDetector(behavior:HitTestBehavior.opaque,
+      onTap:cancellable ? onCancel : null,
+      child:Stack(fit:StackFit.expand,children:[
+        AnimatedOpacity(opacity:opacity,duration:opacity > 0 ? const Duration(seconds:5) : const Duration(milliseconds:600),
+          curve:Curves.easeInOut,child:const ColoredBox(color:Colors.black)),
+        if (visible && cancellable)
+          const Positioned(left:0,right:0,bottom:64,
+            child:SafeArea(child:Text('点击画面取消睡眠',textAlign:TextAlign.center,
+              style:TextStyle(color:Colors.white,fontSize:13,fontWeight:FontWeight.w700,
+                shadows:[Shadow(color:Colors.black87,blurRadius:4)])))),
+      ]),
+    ),
+  );
+}

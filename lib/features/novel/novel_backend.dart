@@ -1,6 +1,11 @@
 import 'novel_models.dart';
 
 abstract class NovelBackend {
+  Future<JsonMap> generateItemModel(String sessionId, String itemId) => throw const NovelBackendException('当前后端不支持物品外观生成');
+
+  Future<JsonMap> tickWorld(String sessionId, {required bool active, bool moving = false, String action = 'tick', String? requestId}) => throw const NovelBackendException('当前后端不支持世界时钟');
+  Future<JsonMap> sendSceneTalk(JsonMap request) => throw const NovelBackendException('当前后端不支持场景交谈');
+
   Future<NovelScenario> fetchScenario(String scenarioId, {bool full = true});
 
   Future<NovelHistoryResult> fetchHistory(
@@ -33,6 +38,8 @@ abstract class NovelBackend {
 
   /// 获取当前位置与一跳相邻节点。后端不会返回完整世界地图或隐藏节点。
   Future<JsonMap> fetchSceneMap(String sessionId);
+
+  Future<JsonMap> acknowledgeSceneCharacterMotion(String sessionId, JsonMap motion) async => <String,dynamic>{};
 
   /// 校验一次节点点击并返回结构化 navigation_action；本接口不直接改位置。
   Future<JsonMap> createSceneMoveIntent(

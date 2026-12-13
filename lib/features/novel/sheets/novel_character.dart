@@ -1227,7 +1227,7 @@ class _CharacterGameCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fallbackAsset = character.gender.trim() == '女'
-        ? 'assets/images/portrait_female.webp'
+        ? 'assets/images/portrait_female.png'
         : 'assets/images/portrait_male.png';
     final imageUrl = character.avatarUrl.trim().isNotEmpty
         ? character.avatarUrl
@@ -1256,7 +1256,7 @@ class _CharacterGameCard extends StatelessWidget {
                   url: CdnUtil.resize(imageUrl, width: 420),
                   assetCandidates: <String>[
                     fallbackAsset,
-                    'assets/images/portrait_female.webp',
+                    'assets/images/portrait_female.png',
                     'assets/images/portrait_male.png',
                   ],
                   fit: BoxFit.cover,
@@ -1390,7 +1390,7 @@ class _CharacterSummonView extends StatelessWidget {
   final VoidCallback onDrawFive;
 
   Widget _buildBannerPortrait(NovelCharacter character, double width, double opacity, Alignment alignment) {
-    final fallbackAsset = character.gender.trim() == '男' ? 'assets/images/portrait_male.png' : 'assets/images/portrait_female.webp';
+    final fallbackAsset = character.gender.trim() == '男' ? 'assets/images/portrait_male.png' : 'assets/images/portrait_female.png';
     final imageUrl = character.portraitUrl.isNotEmpty ? character.portraitUrl : character.avatarUrl;
 
     return Align(
@@ -1421,7 +1421,7 @@ class _CharacterSummonView extends StatelessWidget {
               url: CdnUtil.resize(imageUrl, width: width.toInt() * 2),
               assetCandidates: <String>[
                 fallbackAsset,
-                'assets/images/portrait_female.webp',
+                'assets/images/portrait_female.png',
                 'assets/images/portrait_male.png',
               ],
               fit: BoxFit.contain,
@@ -1727,7 +1727,7 @@ class _CharacterDrawResultCardState extends State<_CharacterDrawResultCard> with
   @override
   Widget build(BuildContext context) {
     final character = widget.result.character;
-    final fallbackAsset = character.gender.trim() == '女' ? 'assets/images/portrait_female.webp' : 'assets/images/portrait_male.png';
+    final fallbackAsset = character.gender.trim() == '女' ? 'assets/images/portrait_female.png' : 'assets/images/portrait_male.png';
 
     return AnimatedOpacity(
       opacity: _visible ? 1 : 0, duration: const Duration(milliseconds: 260), curve: Curves.easeOut,
@@ -1798,7 +1798,7 @@ class _CharacterDrawResultCardState extends State<_CharacterDrawResultCard> with
                       ),
                       assetCandidates: <String>[
                         fallbackAsset,
-                        'assets/images/portrait_female.webp',
+                        'assets/images/portrait_female.png',
                         'assets/images/portrait_male.png',
                       ],
                       fit: BoxFit.cover,
@@ -1863,7 +1863,7 @@ class _CharacterPortraitRail extends StatelessWidget {
         final cooperating = !character.isMain &&
             (isCooperating?.call(character) ?? false);
         final fallbackAsset = character.gender.trim() == '女'
-            ? 'assets/images/portrait_female.webp'
+            ? 'assets/images/portrait_female.png'
             : 'assets/images/portrait_male.png';
         // 角色栏头像统一从立绘生成：顶部对齐后放大裁切头肩。
         // 不再优先使用 avatarUrl，保证头像和当前立绘始终一致。
@@ -1912,7 +1912,7 @@ class _CharacterPortraitRail extends StatelessWidget {
                                 url: CdnUtil.resize(imageUrl, width: 240),
                                 assetCandidates: <String>[
                                   fallbackAsset,
-                                  'assets/images/portrait_female.webp',
+                                  'assets/images/portrait_female.png',
                                   'assets/images/portrait_male.png',
                                 ],
                                 fit: BoxFit.cover,
@@ -2337,7 +2337,7 @@ class _CharacterHeroStageState extends State<_CharacterHeroStage> {
   Widget build(BuildContext context) {
     final fallbackAsset = widget.character.gender.trim() == '男'
         ? 'assets/images/portrait_male.png'
-        : 'assets/images/portrait_female.webp';
+        : 'assets/images/portrait_female.png';
     final imageUrl = widget.character.portraitUrl.trim().isNotEmpty
         ? widget.character.portraitUrl
         : widget.character.avatarUrl;
@@ -2408,7 +2408,7 @@ class _CharacterHeroStageState extends State<_CharacterHeroStage> {
           url: CdnUtil.resize(imageUrl, width: 1280),
           assetCandidates: <String>[
             fallbackAsset,
-            'assets/images/portrait_female.webp',
+            'assets/images/portrait_female.png',
             'assets/images/portrait_male.png',
           ],
           fit: BoxFit.contain,
@@ -6722,7 +6722,7 @@ class _CharacterGameDetail extends StatelessWidget {
   Widget build(BuildContext context) {
     final fallbackAsset = character.gender.trim() == '男'
         ? 'assets/images/portrait_male.png'
-        : 'assets/images/portrait_female.webp';
+        : 'assets/images/portrait_female.png';
     final identity = stringValue(
       character.status['identity'] ?? character.persona['identity'],
     ).trim();
@@ -6786,7 +6786,7 @@ class _CharacterGameDetail extends StatelessWidget {
               ),
               assetCandidates: <String>[
                     fallbackAsset,
-                    'assets/images/portrait_female.webp',
+                    'assets/images/portrait_female.png',
                     'assets/images/portrait_male.png',
                   ],
               fit: BoxFit.contain,

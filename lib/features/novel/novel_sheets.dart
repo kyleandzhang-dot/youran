@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
+import 'dart:ui' as ui;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -16,6 +18,19 @@ import 'novel_backend.dart';
 import 'novel_game_controller.dart';
 import 'novel_display_mode.dart';
 import 'novel_models.dart';
+import 'ranmai_opening_preview.dart';
+import 'item_models/item_model_icon.dart';
+import 'item_models/item_model_raster.dart';
+import 'item_models/item_model_preview.dart';
+import 'novel_scene_npc.dart';
+import 'novel_scene_bubble_paging.dart';
+import 'novel_scene_proximity.dart';
+import 'novel_scene_motion.dart';
+import 'novel_scene_lighting.dart';
+import 'novel_scene_water.dart';
+import 'novel_scene_walkability.dart';
+import 'novel_scene_scale.dart';
+import 'novel_scene_character_motion.dart';
 import 'novel_widgets.dart';
 import '../../vfx/procedural_skill_vfx.dart';
 

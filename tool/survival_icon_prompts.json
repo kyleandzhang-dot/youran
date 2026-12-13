@@ -1,0 +1,14 @@
+{
+  "generator": "Built-in image_gen tool",
+  "transparent_background": true,
+  "assets": [
+    {
+      "path": "/Users/rita/project/yoran/assets/images/survival_hunger.png",
+      "prompt": "A single polished hand-painted fantasy survival RPG HUD icon: a small golden bread loaf with one wheat accent, readable at 24 pixels, warm amber and cream highlights, dark subtle contour, isolated centered composition, no text, no letters, no frame, no tile, no shadow outside silhouette. Actual transparent background. Save-ready UI game asset."
+    },
+    {
+      "path": "/Users/rita/project/yoran/assets/images/survival_temperature.png",
+      "prompt": "A single polished hand-painted fantasy survival RPG HUD icon: an elegant compact glass thermometer with warm coral mercury bulb and cool blue upper glass, readable at 24 pixels, dark subtle contour, isolated centered composition, no text, no numbers, no letters, no frame, no tile, no shadow outside silhouette. Actual transparent background. Save-ready UI game asset."
+    }
+  ]
+}

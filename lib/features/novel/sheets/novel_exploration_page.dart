@@ -18,7 +18,6 @@ class _ScenePickupNotice {
 // 物品尺寸通常约为 1 格，因此 0.75 格已经足够靠近，同时保留一点操作余量。
 const double _sceneObjectInteractionDefaultRadius = .75;
 const double _sceneObjectInteractionMaxRadius = .9;
-const double _sceneLootPickupRadius = .65;
 
 /// 场景出口标记：画在可移动区域地面上的椭圆圈 + 地点名。
 /// 站进圈里才会出现右下角的「前往」按钮，点按钮才真正换场景。
@@ -33,6 +32,9 @@ class _SceneNavMarker {
 /// 在「开发者测试 → 场景 NPC」里打开，仅当前会话有效，不写存档。
 final ValueNotifier<bool> novelDevNpcPreviewEnabled = ValueNotifier<bool>(false);
 
+/// Visual preview of existing NPC sprites only; never changes story state or generates media.
+final ValueNotifier<String?> novelDevCharacterPosePreview = ValueNotifier<String?>(null);
+
 /// 场景 NPC：先复用主角的立绘与走路动画。
 /// - fixed = true：重要商人，固定在可移动区域最上沿，只做呼吸待机；
 /// - fixed = false：路人，在可移动区域中部随机游走。
@@ -43,7 +45,22 @@ class _SceneNpc {
     required this.fixed,
     required this.position,
     this.facing = 'S',
+    this.actor,
   });
+
+  JsonMap? actor;
+  dynamic image;
+  bool isAvatar = false;
+  String loadedPortraitUrl = '';
+  String pose = 'stand';
+  String poseUrl = '';
+  dynamic poseImage;
+  String previousPose = 'stand';
+  dynamic previousPoseImage;
+  double poseTransition = 1;
+  bool departing = false;
+  double departureOpacity = 1;
+  int poseLoadVersion = 0;
 
   final String id;
   final String name;
@@ -51,6 +68,8 @@ class _SceneNpc {
   Offset position;
   String facing;
   Offset? target;
+  String motionKey = '';
+  final List<Offset> motionPath = <Offset>[];
   // 路人专用：dir 为横穿方向（+1 向右 / -1 向左），pauseAtX 为路上随机停步点。
   double dir = 1.0;
   double? pauseAtX;
@@ -134,11 +153,20 @@ class NovelExplorationPage extends StatefulWidget {
     this.sessionId,
     this.initialSceneName = '斗破苍穹 乌坦城萧家坊市',
     this.onEntityTap,
+    this.onCharacterTap,
+    this.sceneCharacters = const <JsonMap>[],
+    this.showWeather = true,
+    this.onSceneLoadedChanged,
     this.asLayer = false, // 👈 优雅的核心：是否作为图层嵌入
     this.canExitStory = false,
     this.onExitStoryTriggered,
     this.joystickIntent,
     this.joystickActive,
+    this.timePeriod,
+    this.speechEnabled = true,
+    this.keyboardMovementEnabled = true,
+    this.textInputFocusNode,
+    this.movementEnabled = true,
   });
 
   final NovelBackend backend;
@@ -146,11 +174,20 @@ class NovelExplorationPage extends StatefulWidget {
   final String? sessionId;
   final String initialSceneName;
   final ValueChanged<JsonMap>? onEntityTap;
+  final ValueChanged<JsonMap>? onCharacterTap;
+  final List<JsonMap> sceneCharacters;
+  final bool showWeather;
+  final ValueChanged<bool>? onSceneLoadedChanged;
   final bool asLayer;
   final bool canExitStory;
   final VoidCallback? onExitStoryTriggered;
   final ValueNotifier<Offset>? joystickIntent;
   final ValueNotifier<bool>? joystickActive;
+  final NovelTimePeriod? timePeriod;
+  final bool speechEnabled;
+  final bool keyboardMovementEnabled;
+  final FocusNode? textInputFocusNode;
+  final bool movementEnabled;
 
   @override
   State<NovelExplorationPage> createState() => _NovelExplorationPageState();
@@ -182,6 +219,7 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
   // 跳过后续的立绘更新，玩家角色就会一直停留在占位符（小人）状态。
   String _loadedPlayerUrl = '';
   bool _playerPortraitSyncing = false;
+  bool? _lastReportedHasScene;
 
   @override
   void initState() {
@@ -229,8 +267,13 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
     _controllerSyncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _controllerSyncScheduled = false;
-      if (mounted) _syncAuthoritativeScene();
+      if (mounted) {
+        setState(() {});
+        _syncAuthoritativeScene();
+      }
     });
+    // Controller updates must also render when the scene has no active animation.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   JsonMap _currentPlayerAsset() {
@@ -291,7 +334,9 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
       asset['revision_id'],
       _sceneString(asset['task_id']),
     );
-    final loadIdentity = '$sceneIdentity|$revision|${_sceneString(_sceneMap(package['floor'])['url'])}';
+    final floor = _sceneMap(package['floor']);
+    final lighting = _sceneMap(floor['lighting']);
+    final loadIdentity = '$sceneIdentity|$revision|${_sceneString(floor['url'])}|${_sceneString(_sceneMap(lighting['night'])['url'])}|${jsonEncode(floor['stage'])}|${floor['walkability_verified']}';
     if (loadIdentity == _loadedSceneIdentity ||
         loadIdentity == _loadingSceneIdentity) {
       // 场景本身没变，但立绘 URL 可能是刚刚才就绪的（后端异步生成），
@@ -331,6 +376,7 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
       _loadingSceneIdentity = '';
       previous?.dispose();
       _scheduleUnanchoredGroundLootSync();
+      unawaited(_loadNightFloor(loaded, package));
     } catch (error) {
       if (!mounted || serial != _generationSerial) return;
       _loadingSceneIdentity = '';
@@ -338,6 +384,25 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
         _loading = false;
         _error = error is NovelBackendException ? error.message : '$error';
       });
+    }
+  }
+
+  Future<void> _loadNightFloor(_LoadedSceneImages loaded, JsonMap package) async {
+    final lighting = _sceneMap(_sceneMap(package['floor'])['lighting']);
+    final url = _sceneString(_sceneMap(lighting['night'])['url']);
+    if (url.isEmpty) return;
+    dynamic image;
+    try {
+      image = await _loadUiImage(url);
+      if (!mounted || !identical(_images, loaded) ||
+          image.width != loaded.floor.width || image.height != loaded.floor.height) {
+        _disposeUiImage(image);
+        return;
+      }
+      setState(() => loaded.nightFloor = image);
+    } catch (_) {
+      _disposeUiImage(image);
+      // Optional night loading must not clear the daytime Floor or stop movement.
     }
   }
 
@@ -355,7 +420,7 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
 
     _playerPortraitSyncing = true;
     try {
-      final image = await _loadUiImage(playerUrl);
+      final image = await _loadCharacterUiImage(playerUrl);
       if (!mounted || _images != images) {
         _disposeUiImage(image);
         return;
@@ -416,6 +481,16 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
           : 'assets/images/male.webp';
     }
 
+    // A missing portrait must never discard an otherwise valid saved Floor.
+    Future<dynamic> loadPlayer() async {
+      if (playerUrl.isEmpty) return null;
+      try {
+        return await _loadCharacterUiImage(playerUrl);
+      } catch (_) {
+        return null;
+      }
+    }
+
     dynamic floorImage;
     dynamic atlasImage;
     dynamic stripImage;
@@ -426,9 +501,10 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
         final values = await Future.wait<dynamic>(<Future<dynamic>>[
           _loadUiImage(floorUrl),
           ...spriteUrls.map(_loadUiImage),
-          if (playerUrl.isNotEmpty) _loadUiImage(playerUrl) else Future<dynamic>.value(null),
+          loadPlayer(),
         ]);
         floorImage = values.first;
+        if (floorImage != null) await cacheNovelSceneAmbient(floorImage);
         spriteImages.addAll(values.sublist(1, 1 + objectCount));
         playerImage = values.last;
 
@@ -463,9 +539,10 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
       if (metadataOnlyHotspots) {
         final values = await Future.wait<dynamic>(<Future<dynamic>>[
           _loadUiImage(floorUrl),
-          if (playerUrl.isNotEmpty) _loadUiImage(playerUrl) else Future<dynamic>.value(null),
+          loadPlayer(),
         ]);
         floorImage = values[0];
+        if (floorImage != null) await cacheNovelSceneAmbient(floorImage);
         playerImage = values[1];
 
         return _LoadedSceneImages(
@@ -486,9 +563,10 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
             _loadPreparedAtlas(atlasUrl, sheet, 1, 1)
           else
             Future<dynamic>.value(null),
-          if (playerUrl.isNotEmpty) _loadUiImage(playerUrl) else Future<dynamic>.value(null),
+          loadPlayer(),
         ]);
         floorImage = values[0];
+        if (floorImage != null) await cacheNovelSceneAmbient(floorImage);
         final preparedStrip = values[1] as _PreparedSceneAtlas?;
         stripImage = preparedStrip?.image;
         playerImage = values[2];
@@ -513,9 +591,10 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
           _loadPreparedAtlas(atlasUrl, sheet, cols, rows)
         else
           Future<dynamic>.value(null),
-        if (playerUrl.isNotEmpty) _loadUiImage(playerUrl) else Future<dynamic>.value(null),
+        loadPlayer(),
       ]);
       floorImage = values[0];
+        if (floorImage != null) await cacheNovelSceneAmbient(floorImage);
       final preparedAtlas = values[1] as _PreparedSceneAtlas?;
       atlasImage = preparedAtlas?.image;
       playerImage = values[2];
@@ -656,21 +735,6 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
       await widget.backend.cancelSceneAssetTask(taskId);
     } catch (_) {
       // 页面已经停止消费结果；后端取消失败不覆盖用户当前页面状态。
-    }
-  }
-
-  Future<dynamic> _loadUiImage(String url) async {
-    final file = await DefaultCacheManager().getSingleFile(url);
-    final bytes = await file.readAsBytes();
-    if (bytes.isEmpty) {
-      throw NovelBackendException('图片为空：$url');
-    }
-    final codec = await instantiateImageCodec(Uint8List.fromList(bytes));
-    try {
-      final frame = await codec.getNextFrame();
-      return frame.image;
-    } finally {
-      codec.dispose();
     }
   }
 
@@ -1496,6 +1560,14 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
   }
 
   void _handleEntityTap(JsonMap entity) {
+    if (entity['kind'] == 'ground_pickup') {
+      unawaited(_pickUpDroppedItem(stringValue(entity['ground_item_id'])));
+      return;
+    }
+    if (const {'scene_character','player_action','npc_action','item_drop','item_reference','ground_pickup'}.contains(entity['kind'])) {
+      (widget.onCharacterTap ?? widget.onEntityTap)?.call(entity);
+      return;
+    }
     final callback = widget.onEntityTap;
     if (callback != null) {
       callback(entity);
@@ -1626,26 +1698,6 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
         ),
         );
       },
-    );
-  }
-
-  static const JsonMap _emptyAssetPackage = <String, dynamic>{
-    'objects': <dynamic>[],
-  };
-
-  Widget _defaultSceneBackground() {
-    return const DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[
-            Color(0xFF20252A),
-            Color(0xFF111519),
-            Color(0xFF080A0D),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1902,6 +1954,24 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
     }
   }
 
+  Future<void> _pickUpDroppedItem(String id) async {
+    final controller=widget.controller;
+    if (controller == null || _sceneActionRunning || id.isEmpty) return;
+    setState(() => _sceneActionRunning=true);
+    final before=_inventoryAmounts();
+    try {
+      await controller.performSceneInteraction(action:'pickup',groundItemId:id);
+      if (!mounted) return;
+      final after=_inventoryAmounts();
+      _showPickupNotice([for (final entry in after.entries)
+        if (entry.value>(before[entry.key] ?? 0)) MapEntry(entry.key,entry.value-(before[entry.key] ?? 0))]);
+    } catch(error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$error')));
+    } finally {
+      if (mounted) setState(() => _sceneActionRunning=false);
+    }
+  }
+
   Future<void> _pickUpSceneLoot(JsonMap node) async {
     final controller = widget.controller;
     final id = _sceneString(node['id']);
@@ -2051,31 +2121,62 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
   Widget build(BuildContext context) {
     final package = _assetPackage;
     final images = _images;
-    final hasScene = package != null && images != null;
+    final hasScene = package != null && images != null && images.floor != null;
+    if (_lastReportedHasScene != hasScene) {
+      _lastReportedHasScene = hasScene;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onSceneLoadedChanged?.call(hasScene);
+      });
+    }
 
     final weatherKey = widget.controller?.world.weather ?? '';
     final weatherEffect = novelWeatherEffectFromKey(weatherKey);
+    final clock = widget.controller?.storyClock;
+    final staticLighting = _sceneMap(_sceneMap(package?['floor'])['lighting'])['status'] == 'static';
+    final nightMix = staticLighting ? 0.0 : novelSceneNightMix(
+      periodKey: widget.timePeriod?.name ?? widget.controller?.effectiveWorldTimePeriodKey ?? 'noon',
+      minuteOfDay: widget.timePeriod == null && clock?.timePrecision == 'clock'
+          ? clock?.minuteOfDay : null,
+    );
 
     Widget content = Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        if (!hasScene) _defaultSceneBackground(),
+        if (!hasScene) const ColoredBox(color: Colors.black),
 
         // 🌟 关键：用 IgnorePointer 保证底层画布不会吞掉问号的点击
-        Positioned.fill(
+        if (hasScene) Positioned.fill(
           child: IgnorePointer(
             ignoring: false, // 保证底下的移动和画布正常，但允许事件向上冒泡
             child: _SceneAssetCanvas(
-              assetPackage: hasScene ? package! : _emptyAssetPackage,
-              floorImage: hasScene ? images!.floor : null,
-              atlasImage: hasScene ? images!.atlas : null,
-              stripImage: hasScene ? images!.strip : null,
-              spriteImages: hasScene ? images!.sprites : const <dynamic>[],
-              playerImage: hasScene ? images!.player : null,
-              isFallbackPlayer: hasScene ? images!.isFallbackPlayer : false,
-              spriteRects: hasScene ? images!.spriteRects : const <Rect>[],
+              assetPackage: package!,
+              floorImage: images!.floor,
+              nightFloorImage: images.nightFloor,
+              nightMix: nightMix,
+              speechEnabled: widget.speechEnabled,
+              movementEnabled: widget.movementEnabled && (widget.controller?.protagonistHp ?? 100) > 0 && widget.controller?.isSurvivalActionBusy != true,
+              movementSpeedMultiplier: widget.controller?.survivalMovementMultiplier ?? 1.0,
+              textInputFocusNode: widget.textInputFocusNode,
+              keyboardMovementEnabled: widget.movementEnabled && widget.keyboardMovementEnabled && (!widget.asLayer || widget.canExitStory),
+              atlasImage: images.atlas,
+              stripImage: images.strip,
+              spriteImages: images.sprites,
+              playerImage: images.player,
+              playerPose: widget.controller?.playerScenePose ?? 'stand',
+              playerPoseAssets: widget.controller?.playerPoseAssets ?? <String,dynamic>{},
+              onPlayerMoveRequested: () {
+                final c = widget.controller;
+                if (c != null && c.playerScenePose == 'crouch' && !c.isSurvivalActionBusy) {
+                  unawaited(c.performSurvivalAction('stand').catchError((Object _) {}));
+                }
+              },
+              isFallbackPlayer: images.isFallbackPlayer,
+              spriteRects: images.spriteRects,
               showFootprints: _showFootprints,
               onEntityTap: _handleEntityTap,
+              sceneCharacters: widget.sceneCharacters,
+              onSpatialSnapshot: widget.controller?.recordSceneSpatialSnapshot,
+              onMotionFinished: widget.controller?.acknowledgeSceneCharacterMotion,
               isStoryActive: !widget.canExitStory,
               canExitStory: widget.canExitStory,
               onExitStoryTriggered: widget.onExitStoryTriggered ?? () {},
@@ -2088,7 +2189,7 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
               groundLoot: _groundLoot,
               navigationEnabled: widget.controller?.canRequestSceneMove == true &&
                   !_sceneActionRunning,
-              interactionEnabled: _debugInteractionEnabled(),
+              interactionEnabled: widget.movementEnabled && _debugInteractionEnabled(),
               onNavigationTarget: _moveThroughScene,
               onRevealInteraction: _revealSceneNode,
               onPickUpLoot: _pickUpSceneLoot,
@@ -2098,7 +2199,7 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
 
         // 【新增】：独立的天气特效层
         // 去掉了不存在的 timePeriod 参数，解决编译报错
-        if (widget.controller != null && weatherEffect != NovelWeatherEffect.none)
+        if (widget.showWeather && hasScene && widget.controller != null && weatherEffect != NovelWeatherEffect.none)
           Positioned.fill(
             child: IgnorePointer(
               child: NovelWeatherOverlay(
@@ -2107,7 +2208,7 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
             ),
           ),
 
-        if (!hasScene && (_loading || _error != null))
+        if (!hasScene && _loading && !widget.asLayer)
           Positioned(
             left: 0,
             right: 0,
@@ -2319,6 +2420,7 @@ class _LoadedSceneImages {
   });
 
   final dynamic floor;
+  dynamic nightFloor;
   final dynamic atlas;
   final dynamic strip;
   final List<dynamic> sprites;
@@ -2328,6 +2430,7 @@ class _LoadedSceneImages {
 
   void dispose() {
     _disposeUiImage(floor);
+    _disposeUiImage(nightFloor);
     _disposeUiImage(atlas);
     _disposeUiImage(strip);
     for (final image in sprites) {
@@ -2337,7 +2440,21 @@ class _LoadedSceneImages {
   }
 }
 
+Future<dynamic> _loadCharacterUiImage(String url) async {
+  var source = await _loadUiImage(url);
+  try {
+    source = await softenNovelSceneMatte(source);
+    return await trimNovelSceneCharacterPadding(source);
+  }
+  catch (_) { return source; }
+}
+
 Future<dynamic> _loadUiImage(String url) async {
+  if (url.startsWith(ItemModelRaster.prefix)) {
+    final codec = await instantiateImageCodec(await ItemModelRaster.png(url));
+    try { return (await codec.getNextFrame()).image; } finally { codec.dispose(); }
+  }
+
   // ✨ 新增：支持读取本地 assets 兜底头像
   if (url.startsWith('assets/')) {
     final completer = Completer<dynamic>();
@@ -2345,7 +2462,7 @@ Future<dynamic> _loadUiImage(String url) async {
     late ImageStreamListener listener;
     listener = ImageStreamListener((info, _) {
       stream.removeListener(listener);
-      completer.complete(info.image);
+      completer.complete(info.image.clone());
     }, onError: (e, s) {
       stream.removeListener(listener);
       completer.completeError(e);
@@ -2395,14 +2512,25 @@ class _SceneAssetCanvas extends StatefulWidget {
   const _SceneAssetCanvas({
     required this.assetPackage,
     required this.floorImage,
+    required this.nightFloorImage,
+    required this.nightMix,
+    required this.speechEnabled,
+    required this.keyboardMovementEnabled,
+    this.textInputFocusNode,
+    required this.movementEnabled,
+    this.movementSpeedMultiplier = 1.0,
     required this.atlasImage,
     required this.stripImage,
     required this.spriteImages,
     required this.playerImage,
+    this.playerPose = 'stand',
+    this.playerPoseAssets = const <String,dynamic>{},
+    this.onPlayerMoveRequested,
     required this.isFallbackPlayer,
     required this.spriteRects,
     required this.showFootprints,
     required this.onEntityTap,
+    this.sceneCharacters = const <JsonMap>[],
     required this.isStoryActive,
     required this.canExitStory,
     required this.onExitStoryTriggered,
@@ -2416,18 +2544,33 @@ class _SceneAssetCanvas extends StatefulWidget {
     required this.onPickUpLoot,
     this.joystickIntent,
     this.joystickActive,
+    this.onSpatialSnapshot,
+    this.onMotionFinished,
   });
 
+  final ValueChanged<JsonMap>? onSpatialSnapshot;
+  final ValueChanged<JsonMap>? onMotionFinished;
   final JsonMap assetPackage;
   final dynamic floorImage;
+  final dynamic nightFloorImage;
+  final double nightMix;
+  final bool speechEnabled;
+  final bool keyboardMovementEnabled;
+  final FocusNode? textInputFocusNode;
+  final bool movementEnabled;
+  final double movementSpeedMultiplier;
   final dynamic atlasImage;
   final dynamic stripImage;
   final List<dynamic> spriteImages;
   final dynamic playerImage;
+  final String playerPose;
+  final JsonMap playerPoseAssets;
+  final VoidCallback? onPlayerMoveRequested;
   final bool isFallbackPlayer;
   final List<Rect> spriteRects;
   final bool showFootprints;
   final ValueChanged<JsonMap> onEntityTap;
+  final List<JsonMap> sceneCharacters;
   final bool isStoryActive;
   final bool canExitStory;
   final VoidCallback onExitStoryTriggered;
@@ -2446,9 +2589,83 @@ class _SceneAssetCanvas extends StatefulWidget {
   State<_SceneAssetCanvas> createState() => _SceneAssetCanvasState();
 }
 
-class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
+class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindingObserver {
+  final Map<String,dynamic> _groundItemImages = {};
+  final Set<String> _groundImagesLoading = {};
+  List<JsonMap> get _paintedGroundItems {
+    final visible = widget.interactionNodes.map((n) => stringValue(n['id'])).toSet();
+    return [
+      ...asJsonList(novelSceneGroundItems.value['items']).where((g) => g['scene_id']==widget.assetPackage['scene_id']),
+      for (final entry in widget.groundLoot.entries) if (visible.contains(entry.key))
+        {'id':'explore:${entry.key}','x':entry.value.position.dx/_gridWidth,'y':entry.value.position.dy/_gridHeight,
+          'item':{..._sceneMap(entry.value.node['reward_preview']),..._sceneMap(entry.value.node['reward']),
+            'name':stringValue(entry.value.node['label'],'物品')}},
+    ];
+  }
+  void _syncGroundItemImages() {
+    for (final ground in _paintedGroundItems) {
+      final item=NovelInventoryItem.fromJson(asJsonMap(ground['item']));
+      final source=item.visualAsset;
+      if (source.isEmpty || _groundItemImages.containsKey(source) || !_groundImagesLoading.add(source)) continue;
+      unawaited(() async {
+        try {
+          final image=await _loadUiImage(source);
+          if (!mounted) { _disposeUiImage(image); return; }
+          setState(() => _groundItemImages[source]=image);
+        } catch (_) {} finally { _groundImagesLoading.remove(source); }
+      }());
+    }
+  }
+  final GlobalKey _itemDropCanvasKey = GlobalKey();
+  void _onGroundItemsChanged() { if (mounted) { _syncGroundItemImages(); setState(() {}); } }
+
+  bool _playerActionsVisible = false;
+  String _visualPlayerPose = 'stand';
+  dynamic _visualPlayerPoseImage;
+  String _previousPlayerPose = 'stand';
+  dynamic _previousPlayerPoseImage;
+  double _playerPoseMix = 1;
+  void _syncPlayerVisualPose() {
+    final nextPose = widget.playerPose;
+    final nextImage = nextPose == 'stand' ? null : _playerPoseImage;
+    if (nextPose != 'stand' && nextImage == null) return;
+    if (_visualPlayerPose == nextPose && identical(_visualPlayerPoseImage,nextImage)) return;
+    if (_playerPoseMix < 1 && nextPose == _previousPlayerPose && identical(nextImage,_previousPlayerPoseImage)) {
+      // Reverse an interrupted blend (for example cancelling sleep) without a pop.
+      _previousPlayerPose = _visualPlayerPose;
+      _previousPlayerPoseImage = _visualPlayerPoseImage;
+      _visualPlayerPose = nextPose;
+      _visualPlayerPoseImage = nextImage;
+      _playerPoseMix = 1-_playerPoseMix;
+      return;
+    }
+    _previousPlayerPose = _visualPlayerPose;
+    _previousPlayerPoseImage = _visualPlayerPoseImage;
+    _visualPlayerPose = nextPose;
+    _visualPlayerPoseImage = nextImage;
+    _playerPoseMix = 0;
+  }
+
+  final Map<String,dynamic> _playerPoseCache = {};
+  final Set<String> _playerPosesLoading = {};
+  dynamic get _playerPoseImage => _playerPoseCache[_sceneString(_sceneMap(widget.playerPoseAssets[widget.playerPose])['url'])];
+  void _syncPlayerPoseImages() {
+    for (final raw in widget.playerPoseAssets.values) {
+      final url = _sceneString(_sceneMap(raw)['url']);
+      if (url.isEmpty || _playerPoseCache.containsKey(url) || !_playerPosesLoading.add(url)) continue;
+      unawaited(() async {
+        try {
+          final image = await _loadCharacterUiImage(url);
+          if (!mounted) { _disposeUiImage(image); return; }
+          setState(() { _playerPoseCache[url] = image; _syncPlayerVisualPose(); });
+        } catch (_) {} finally { _playerPosesLoading.remove(url); }
+      }());
+    }
+  }
   static const double _playerRadius = .28;
-  static const double _maxMoveSpeedPx = 165.0;
+  static const double _movementSpeedScale = .70;
+  static const double _sceneNpcMoveSpeedPx = 100.0 * _movementSpeedScale;
+  double get _maxMoveSpeedPx => widget.playerPose == 'stand' ? 165.0 * _movementSpeedScale * widget.movementSpeedMultiplier.clamp(0.0, 1.0) : 0.0;
 
   // Camera state lives in projected world coordinates. Keeping it independent
   // from the player lets small movements stay inside the deadzone and lets
@@ -2466,6 +2683,34 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
   Offset? _searchEffectPosition;
   int _searchEffectSerial = 0;
   final List<_StepDustParticle> _dustParticles = <_StepDustParticle>[];
+
+  NovelSceneWater? _waterEffect;
+  String _waterKey = '';
+  int _waterEpoch = 0;
+  double _waterSeconds = 0;
+  bool _waterReducedMotion = false;
+  bool _waterPaused = false;
+
+  void _loadWaterEffect() {
+    final floor = _sceneMap(widget.assetPackage['floor']);
+    final key = jsonEncode(floor);
+    if (_waterKey == key) return;
+    _waterKey = key;
+    final epoch = ++_waterEpoch;
+    _waterEffect?.dispose();
+    _waterEffect = null;
+    _waterSeconds = 0;
+    unawaited(NovelSceneWater.load(floor).then((effect) {
+      if (!mounted || epoch != _waterEpoch) { effect?.dispose(); return; }
+      setState(() => _waterEffect = effect);
+    }));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _waterReducedMotion = MediaQuery.disableAnimationsOf(context);
+  }
 
   final Set<LogicalKeyboardKey> _pressedKeys = <LogicalKeyboardKey>{};
   Offset _joystickIntent = Offset.zero;
@@ -2490,7 +2735,6 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
   // 再切回去即可。）
   Timer? _motionTimer;
   DateTime? _lastMotionAt;
-  bool _autoPickupRunning = false;
 
   void _stopMotionLoop() {
     _motionTimer?.cancel();
@@ -2500,19 +2744,206 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
   @override
   void initState() {
     super.initState();
+    novelSceneGroundItems.addListener(_onGroundItemsChanged);
+    FocusManager.instance.addEarlyKeyEventHandler(_handleMovementKey);
+    FocusManager.instance.addListener(_checkKeyboardFocus);
+    WidgetsBinding.instance.addObserver(this);
     _resetPlayer();
+    _syncPlayerPoseImages();
+    _loadWaterEffect();
+    _syncSceneCharacters();
     _ensureIdleLoop();
     widget.joystickIntent?.addListener(_onExternalJoystickIntent);
     widget.joystickActive?.addListener(_onExternalJoystickActive);
     novelDevNpcPreviewEnabled.addListener(_onNpcFlagChanged);
+    novelDevCharacterPosePreview.addListener(_onCharacterPosePreviewChanged);
     if (novelDevNpcPreviewEnabled.value) _startNpcs();
   }
 
   // ---------------------------------------------------------------------
-  // 场景 NPC（开发者开关控制）
+  // 权威场景角色；演示 NPC 另由开发者开关控制。
   // ---------------------------------------------------------------------
-  static const double _npcWalkSpeedPx = 62.0;
+  static const double _npcWalkSpeedPx = 62.0 * _movementSpeedScale;
   final List<_SceneNpc> _npcs = <_SceneNpc>[];
+  final List<_SceneNpc> _sceneCharacters = <_SceneNpc>[];
+  String _sceneCharactersKey = '';
+  int _sceneCharactersEpoch = 0;
+  final NovelNpcSpeechScheduler _characterSpeech = NovelNpcSpeechScheduler();
+  bool _sceneConversationWasActive = false;
+  Rect? _visibleSceneRect;
+
+  void _syncSceneCharacters() {
+    final sceneId = _sceneString(widget.assetPackage['scene_id']);
+    final actors = widget.sceneCharacters.where((actor) =>
+        _sceneString(actor['id']).isNotEmpty &&
+        _sceneString(actor['name']).isNotEmpty).toList()
+      ..sort((a, b) => _sceneString(a['id']).compareTo(_sceneString(b['id'])));
+    final key = '$sceneId|${widget.assetPackage['asset_revision_id']}|${_gridWidth}x$_gridHeight|${jsonEncode(actors)}|${novelDevCharacterPosePreview.value}';
+    if (key == _sceneCharactersKey) return;
+    final sameScene = _sceneCharactersKey.startsWith('$sceneId|');
+    _sceneCharactersKey = key;
+    final epoch = ++_sceneCharactersEpoch;
+    final previous = List<_SceneNpc>.of(_sceneCharacters);
+    _sceneCharacters.clear();
+    final seen = <String>{};
+    for (final actor in actors) {
+      final id = _sceneString(actor['id']);
+      if (!seen.add(id)) continue;
+      final desired = novelSceneNpcAnchor(
+        sceneId, id, Size(_gridWidth.toDouble(), _gridHeight.toDouble()),
+      );
+      final oldMatches = previous.where((old) => sameScene && old.id == id).toList();
+      final npc = oldMatches.isNotEmpty ? oldMatches.first : _SceneNpc(
+        id: id, name: _sceneString(actor['name']), fixed: true,
+        position: _nearestWalkable(desired), actor: actor,
+      );
+      previous.remove(npc);
+      npc.actor = actor;
+      if (npc.departing) {
+        npc.target = null; npc.motionPath.clear(); npc.motionKey = '';
+      }
+      npc.departing = false;
+      npc.departureOpacity = 1;
+      final behavior = _sceneMap(actor['scene_behavior']);
+      final motion = _sceneMap(behavior['movement']);
+      if (_sceneString(motion['scene_id']) == sceneId && motion['x'] is num && motion['y'] is num) {
+        final motionKey = '$sceneId|${motion['source_turn']}';
+        final target = _nearestWalkable(Offset(
+          _sceneNum(motion['x'], .5).clamp(0.0, 1.0) * _gridWidth,
+          _sceneNum(motion['y'], .5).clamp(0.0, 1.0) * _gridHeight));
+        if (npc.motionKey != motionKey) {
+          npc.motionKey = motionKey;
+          npc.motionPath.clear();
+          if (_sceneString(motion['status']) != 'pending') {
+            if (oldMatches.isEmpty) npc.position = target;
+            npc.target = null;
+          } else {
+            if (oldMatches.isEmpty) {
+              final origin = _sceneMap(motion['origin']);
+              npc.position = _nearestWalkable(Offset(
+                _sceneNum(origin['x'], .5) * _gridWidth,
+                _sceneNum(origin['y'], .5) * _gridHeight));
+            }
+            npc.motionPath.addAll(novelSceneFindPath(npc.position, target,
+              width: _gridWidth, height: _gridHeight, canStand: _canStand));
+            npc.target = npc.motionPath.isEmpty ? null : target;
+            if (npc.target == null) _finishSceneMotion(npc, arrived: (npc.position-target).distance < .1);
+          }
+        }
+      } else if (_sceneString(behavior['scene_id']) != sceneId) {
+        npc.target = null;
+        npc.motionPath.clear();
+      }
+      _sceneCharacters.add(npc);
+      final portrait = _sceneString(actor['portrait_url'], _sceneString(actor['avatar_url']));
+      if (npc.image == null || npc.loadedPortraitUrl != portrait) {
+        unawaited(_loadSceneCharacter(npc, epoch));
+      } else {
+        unawaited(_loadScenePose(npc, epoch));
+      }
+    }
+    for (final npc in previous) {
+      if (sameScene && npc.image != null) {
+        if (!npc.departing) {
+          npc.departing = true;
+          npc.line = null; npc.lineLeft = 0;
+          final goLeft = npc.position.dx <= _gridWidth / 2;
+          final destination = _nearestWalkable(Offset(
+            goLeft ? _playerRadius : _gridWidth - _playerRadius, npc.position.dy));
+          npc.motionPath.clear();
+          npc.motionPath.addAll(novelSceneFindPath(npc.position, destination,
+            canStand: _canStand, width: _gridWidth, height: _gridHeight));
+          npc.target = npc.motionPath.isEmpty ? null : destination;
+          npc.facing = goLeft ? 'W' : 'E';
+        }
+        _sceneCharacters.add(npc);
+      } else {
+        _disposeSceneCharacter(npc);
+      }
+    }
+  }
+
+  void _disposeSceneCharacter(_SceneNpc npc) {
+    npc.poseLoadVersion++;
+    _disposeUiImage(npc.image);
+    _disposeUiImage(npc.poseImage);
+    _disposeUiImage(npc.previousPoseImage);
+  }
+
+  void _activateScenePose(_SceneNpc npc, String pose, dynamic image, String url) {
+    _disposeUiImage(npc.previousPoseImage);
+    npc.previousPose = npc.pose;
+    npc.previousPoseImage = npc.poseImage;
+    npc.pose = pose;
+    npc.poseImage = image;
+    npc.poseUrl = url;
+    npc.poseTransition = 0;
+  }
+
+  Future<void> _loadScenePose(_SceneNpc npc, int epoch) async {
+    final state = _sceneMap(npc.actor?['scene_behavior']);
+    final wanted = npc.target != null || npc.departing ? 'stand' :
+        novelDevCharacterPosePreview.value ?? _sceneString(state['pose'], 'stand');
+    final pose = const {'sit', 'crouch', 'sleep'}.contains(wanted) ? wanted : 'stand';
+    final version = ++npc.poseLoadVersion;
+    if (pose == 'stand') {
+      if (npc.pose != 'stand') setState(() => _activateScenePose(npc, 'stand', null, ''));
+      return;
+    }
+    final asset = _sceneMap(_sceneMap(npc.actor?['pose_assets'])[pose]);
+    final url = _sceneString(asset['url']);
+    if (url.isEmpty || (npc.pose == pose && npc.poseUrl == url)) return;
+    try {
+      final image = await _loadCharacterUiImage(url);
+      if (!mounted || epoch != _sceneCharactersEpoch || version != npc.poseLoadVersion) {
+        _disposeUiImage(image);
+        return;
+      }
+      setState(() => _activateScenePose(npc, pose, image, url));
+    } catch (_) {
+      // Keep the current usable sprite when optional media is unavailable.
+    }
+  }
+
+  void _onCharacterPosePreviewChanged() {
+    if (!mounted) return;
+    _syncSceneCharacters();
+  }
+
+  Future<void> _loadSceneCharacter(_SceneNpc npc, int epoch) async {
+    final actor = npc.actor!;
+    final portrait = _sceneString(actor['portrait_url']);
+    final avatar = _sceneString(actor['avatar_url']);
+    for (final url in <String>{portrait, avatar}..remove('')) {
+      try {
+        final image = await _loadCharacterUiImage(url);
+        if (!mounted || epoch != _sceneCharactersEpoch) {
+          _disposeUiImage(image);
+          return;
+        }
+        setState(() {
+          _disposeUiImage(npc.image);
+          if (npc.loadedPortraitUrl.isNotEmpty && npc.loadedPortraitUrl != url) {
+            _disposeUiImage(npc.poseImage);
+            _disposeUiImage(npc.previousPoseImage);
+            npc.poseImage = null;
+            npc.previousPoseImage = null;
+            npc.pose = 'stand';
+            npc.previousPose = 'stand';
+            npc.poseTransition = 1;
+            npc.poseUrl = '';
+          }
+          npc.image = image;
+          npc.loadedPortraitUrl = url;
+          npc.isAvatar = portrait.isEmpty || url != portrait;
+        });
+        unawaited(_loadScenePose(npc, epoch));
+        return;
+      } catch (_) {
+        // Name and click target remain available even without a portrait.
+      }
+    }
+  }
   // 路人走出画面后，隔一段时间会有新的路人从两侧走进来，这里是各自的倒计时。
   final List<double> _pendingWanderers = <double>[];
   int _wandererSerial = 0;
@@ -2662,7 +3093,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
     }
     npc.line = text.trim();
     npc.lineAge = 0.0;
-    npc.lineLeft = 2.6 + npc.line!.length * .16;
+    npc.lineLeft = novelSceneBubblePages(npc.line!).length * novelSceneBubblePageMilliseconds / 1000.0;
   }
 
   void _npcTick() {
@@ -2777,16 +3208,51 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
   @override
   void didUpdateWidget(covariant _SceneAssetCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _loadWaterEffect();
+    _syncPlayerPoseImages();
+    _syncPlayerVisualPose();
+    if (!oldWidget.movementEnabled && widget.movementEnabled && widget.playerPose == 'stand') {
+      _onExternalJoystickActive();
+      _onExternalJoystickIntent();
+      if (_keyboardMovementAllowed) {
+        _pressedKeys.addAll(HardwareKeyboard.instance.logicalKeysPressed.where(_isMoveKey));
+        if (_combinedMoveIntent().distance > .03) _ensureMotionLoop();
+      }
+    }
+    if (!widget.movementEnabled) {
+      _pressedKeys.clear();
+      _joystickActive = false;
+      _joystickIntent = Offset.zero;
+      _stopMotionImmediately(repaint: false);
+    }
+    if (!widget.keyboardMovementEnabled) _clearKeyboardMovement();
     if (_sceneString(oldWidget.assetPackage['scene_id']) !=
         _sceneString(widget.assetPackage['scene_id'])) {
+      _playerActionsVisible = false;
       _resetPlayer();
       if (novelDevNpcPreviewEnabled.value) _spawnNpcs();
     }
+    _syncSceneCharacters();
   }
 
   @override
   void dispose() {
+    for (final image in _groundItemImages.values) { _disposeUiImage(image); }
+    _groundItemImages.clear();
+    novelSceneGroundItems.removeListener(_onGroundItemsChanged);
+    ++_waterEpoch;
+    _waterEffect?.dispose();
+    for (final image in _playerPoseCache.values) { _disposeUiImage(image); }
+    _playerPoseCache.clear();
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleMovementKey);
+    FocusManager.instance.removeListener(_checkKeyboardFocus);
+    WidgetsBinding.instance.removeObserver(this);
+    _sceneCharactersEpoch++;
+    for (final npc in _sceneCharacters) {
+      _disposeSceneCharacter(npc);
+    }
     novelDevNpcPreviewEnabled.removeListener(_onNpcFlagChanged);
+    novelDevCharacterPosePreview.removeListener(_onCharacterPosePreviewChanged);
     _npcTimer?.cancel();
     widget.joystickIntent?.removeListener(_onExternalJoystickIntent);
     widget.joystickActive?.removeListener(_onExternalJoystickActive);
@@ -2807,9 +3273,15 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
     if (_idleTimer != null) return;
     _idleTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
       if (!mounted) return;
+      if (_waterEffect != null && !_waterReducedMotion && !_waterPaused) _waterSeconds += .04;
+      final poseChanged = _playerPoseMix < 1;
+      if (poseChanged) _playerPoseMix = math.min(1.0,_playerPoseMix+.04/.65);
+      final approachChanged = _tickPlayerApproach(.04);
+      final characterChanged = _tickSceneCharacters(.04) || approachChanged || poseChanged;
       final isIdle = _driveVelocityPx == Offset.zero && _walkStrength <= .01;
       if (!isIdle) {
         _idlePhase = 0.0;
+        if (characterChanged) setState(() {});
         return;
       }
       setState(() {
@@ -2817,8 +3289,247 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
         // for a sub-pixel idle motion and cheaper than the 60 fps move loop).
         _idlePhase = ((_idlePhase ?? 0.0) + math.pi / 30) %
             (math.pi * 2);
+        for (final npc in _sceneCharacters) {
+          npc.idlePhase = _idlePhase!;
+        }
       });
     });
+  }
+
+  Object? _approachNonce;
+  Offset? _approachDestination;
+  final List<Offset> _approachPath = <Offset>[];
+
+  bool _tickPlayerApproach(double dt) {
+    final request = novelSceneApproach.value;
+    if (request['status'] != 'walking') {
+      _approachPath.clear();
+      return false;
+    }
+    void finish(String status) {
+      _approachPath.clear();
+      _walkStrength = 0;
+      _walkPhase = 0;
+      novelSceneApproach.value = {...request, 'status': status};
+    }
+    if (request['scene_id'] != _sceneString(widget.assetPackage['scene_id']) ||
+        _combinedMoveIntent().distance > .03) {
+      finish('cancelled'); return true;
+    }
+    final matches = _sceneCharacters.where((n) => n.id == '${request['target_id']}');
+    if (matches.isEmpty) { finish('cancelled'); return true; }
+    final npc = matches.first;
+    final snapshot = <String,dynamic>{'player': {'x':_player.dx/_gridWidth,'y':_player.dy/_gridHeight},
+      'actors':[{'id':npc.id,'x':npc.position.dx/_gridWidth,'y':npc.position.dy/_gridHeight}],
+      'sound_blockers':[for (final o in _objects) if (_sceneString(o['movement'])=='blocked')
+        {'x':_sceneNum(o['x'])/_gridWidth,'y':_sceneNum(o['y'])/_gridHeight,
+         'w':_sceneNum(o['width'],1)/_gridWidth,'h':_sceneNum(o['height'],1)/_gridHeight}]};
+    final distance = Offset((_player.dx-npc.position.dx)/_gridWidth,
+        (_player.dy-npc.position.dy)/_gridHeight).distance;
+    if (distance >= .11 && distance <= .14 && novelCanPrivateTalk(snapshot,npc.id)) {
+      finish('arrived'); return true;
+    }
+    if (!widget.movementEnabled || widget.isStoryActive || _waterPaused) {
+      finish('cancelled'); return true;
+    }
+    if (_approachNonce != request['nonce'] || _approachDestination == null ||
+        (_approachDestination!-npc.position).distance > .4) {
+      _approachNonce = request['nonce'];
+      _approachDestination = npc.position;
+      _approachPath.clear();
+      final dx=(_player.dx-npc.position.dx)/_gridWidth;
+      final dy=(_player.dy-npc.position.dy)/_gridHeight;
+      final length=math.sqrt(dx*dx+dy*dy);
+      final end = _nearestWalkable(npc.position + Offset(
+          (length>.001 ? dx/length : 1)*.13*_gridWidth,
+          (length>.001 ? dy/length : 0)*.13*_gridHeight));
+      _approachPath.addAll(novelSceneFindPath(_player,end,
+        width:_gridWidth,height:_gridHeight,canStand:_canStand));
+    }
+    if (_approachPath.isEmpty) { finish('cancelled'); return true; }
+    final next = _approachPath.first;
+    final delta = next-_player;
+    final metrics = _sceneMetrics();
+    final pixels = (metrics.project(next.dx,next.dy)-metrics.project(_player.dx,_player.dy)).distance;
+    final fraction = pixels <= .01 ? 1.0 : math.min(1.0,_maxMoveSpeedPx*dt/pixels);
+    final candidate = _player+delta*fraction;
+    if (!_canStand(candidate)) { finish('cancelled'); return true; }
+    _player = candidate;
+    final screenDelta=metrics.project(candidate.dx,candidate.dy)-metrics.project((_player-delta*fraction).dx,(_player-delta*fraction).dy);
+    if (screenDelta.dx.abs() > math.max(.3,screenDelta.distance*.25)) {
+      _facing=screenDelta.dx>=0?'E':'W';
+    }
+    _walkStrength = .75;
+    _walkPhase = (_walkPhase+math.min(pixels,_maxMoveSpeedPx*dt)*.10)%(math.pi*2);
+    if (fraction>=1) _approachPath.removeAt(0);
+    _updateCamera(dt,metrics);
+    return true;
+  }
+
+  void _finishSceneMotion(_SceneNpc npc, {required bool arrived}) {
+    if (npc.departing) return;
+    final motion = _sceneMap(_sceneMap(npc.actor?['scene_behavior'])['movement']);
+    if (motion['source_turn'] == null) return;
+    widget.onMotionFinished?.call(<String, dynamic>{
+      'scene_id': _sceneString(widget.assetPackage['scene_id']),
+      'character_id': int.tryParse(npc.id), 'source_turn': motion['source_turn'],
+      'x': npc.position.dx / _gridWidth, 'y': npc.position.dy / _gridHeight,
+      'arrived': arrived,
+    });
+  }
+
+  bool _tickSceneCharacters(double dt) {
+    var changed = _characterSpeech.active != null;
+    final metrics = _sceneMetrics();
+    final completedDepartures = <_SceneNpc>[];
+    final visible = <String>{};
+    final nearby = <String>{};
+    final playerPoint = metrics.project(_player.dx, _player.dy, .03);
+    for (final npc in _sceneCharacters) {
+      if (npc.departing) {
+        changed = true;
+        final point = metrics.project(npc.position.dx, npc.position.dy, .03);
+        final offscreen = _visibleSceneRect != null && !_visibleSceneRect!.inflate(60).contains(point);
+        if (npc.target == null || offscreen) {
+          npc.departureOpacity = math.max(0, npc.departureOpacity - dt / .55);
+          if (npc.departureOpacity <= 0) completedDepartures.add(npc);
+        }
+      }
+      if (npc.target != null) {
+        final movement = _sceneMap(_sceneMap(npc.actor?['scene_behavior'])['movement']);
+        final conversationMove = movement['kind'] != 'pickup' &&
+            (npc.motionKey.startsWith('dialogue|') || _sceneInt(movement['source_turn']) < 0);
+        final currentGap = (metrics.project(npc.position.dx,npc.position.dy)-playerPoint).distance;
+        final destinationGap = (metrics.project(npc.target!.dx,npc.target!.dy)-playerPoint).distance;
+        final personalSpace = math.max(48.0, metrics.canvasSize.height *
+          novelSceneCharacterHeightRatio(_sceneMap(_sceneMap(widget.assetPackage['floor'])['stage'])) * .65);
+        if (!npc.departing && conversationMove && currentGap <= personalSpace && destinationGap < currentGap) {
+          _finishSceneMotion(npc,arrived:false);
+          npc.target=null;npc.motionPath.clear();npc.walkStrength=0;changed=true;
+        }
+      }
+      if (npc.target != null && (!widget.isStoryActive || npc.departing) && !_waterPaused) {
+        if (npc.pose != 'stand') {
+          _activateScenePose(npc, 'stand', null, '');
+        }
+        if (npc.poseTransition >= 1 && npc.motionPath.isNotEmpty) {
+          final next = npc.motionPath.first;
+          final delta = next - npc.position;
+          final pixels = (metrics.project(next.dx, next.dy) -
+              metrics.project(npc.position.dx, npc.position.dy)).distance;
+          final fraction = pixels <= .01 ? 1.0 : math.min(1.0, _sceneNpcMoveSpeedPx * dt / pixels);
+          final candidate = npc.position + delta * fraction;
+          if (_canStand(candidate)) {
+            npc.position = candidate;
+            npc.facing = delta.dx.abs() > delta.dy.abs()
+                ? (delta.dx >= 0 ? 'E' : 'W') : (delta.dy >= 0 ? 'S' : 'N');
+            npc.walkStrength = .75;
+            npc.walkPhase = (npc.walkPhase + math.min(pixels, _sceneNpcMoveSpeedPx * dt) * .10) % (math.pi * 2);
+            if (fraction >= 1.0) npc.motionPath.removeAt(0);
+          } else {
+            npc.motionPath.clear();
+          }
+          changed = true;
+        }
+        if (npc.motionPath.isEmpty) {
+          _finishSceneMotion(npc, arrived: (npc.position-npc.target!).distance < .1);
+          npc.target = null;
+          npc.walkStrength = 0;
+          unawaited(_loadScenePose(npc, _sceneCharactersEpoch));
+        }
+      } else {
+        npc.walkStrength = 0;
+      }
+      final point = metrics.project(npc.position.dx, npc.position.dy, .03);
+      if (_visibleSceneRect == null || _visibleSceneRect!.inflate(80).contains(point)) visible.add(npc.id);
+      if ((point - playerPoint).distance < metrics.tileWidth * 3.2) nearby.add(npc.id);
+      if (npc.poseTransition < 1) {
+        npc.poseTransition = (npc.poseTransition + dt / .32).clamp(0.0, 1.0).toDouble();
+        if (npc.poseTransition == 1) {
+          _disposeUiImage(npc.previousPoseImage);
+          npc.previousPoseImage = null;
+          npc.previousPose = npc.pose;
+        }
+        changed = true;
+      }
+    }
+    final dialogue = novelSceneConversation.value;
+    final conversationActive = novelSceneConversationActive(dialogue,DateTime.now().millisecondsSinceEpoch,
+        sceneId:_sceneString(widget.assetPackage['scene_id']));
+    if (_sceneConversationWasActive != conversationActive) changed = true;
+    _sceneConversationWasActive = conversationActive;
+    _characterSpeech.tick(dt, enabled: widget.speechEnabled && !conversationActive,
+      sceneId: _sceneString(widget.assetPackage['scene_id']),
+      actors: [for (final npc in _sceneCharacters.where((npc) => !npc.departing)) <String, dynamic>{
+        ...?npc.actor,
+        'scene_behavior': <String, dynamic>{
+          ..._sceneMap(npc.actor?['scene_behavior']),
+          if (npc.pose == 'sleep') 'pose': 'sleep',
+        },
+      }],
+      visibleIds: visible, nearbyIds: nearby);
+    for (final npc in completedDepartures) {
+      _sceneCharacters.remove(npc);
+      _disposeSceneCharacter(npc);
+    }
+    final active = _characterSpeech.active;
+    for (final npc in _sceneCharacters) {
+      final live = conversationActive;
+      if (npc.departing) continue;
+      final reply = live ? asJsonList(dialogue['replies']).where((r) => '${r['id']}' == npc.id).firstOrNull : null;
+      if (reply != null) {
+        changed = true;
+        final addressed = '${reply['addressed_to'] ?? ''}';
+        final partner = _sceneCharacters.where((other) => other.id == addressed && !other.departing).firstOrNull;
+        final lookAt = partner?.position ?? _player;
+        if ((lookAt.dx - npc.position.dx).abs() > .02) {
+          npc.facing = lookAt.dx < npc.position.dx ? 'W' : 'E';
+        }
+        // Dialogue is painted from its timed playback only. Caching it in the
+        // ambient slot made it flash once as a normal bubble when the painter's
+        // clock crossed the end before the next simulation tick cleared it.
+        npc.line = null; npc.lineAge = 0; npc.lineLeft = 0;
+        final pose = _sceneString(reply['pose'], 'stand');
+        npc.actor = {...?npc.actor, 'scene_behavior': {..._sceneMap(npc.actor?['scene_behavior']), 'pose': pose, if (reply['movement'] is Map) 'movement': reply['movement']}};
+        final motionKey = 'dialogue|${dialogue['at']}';
+        if (npc.motionKey != motionKey) {
+          npc.motionKey = motionKey;
+          if (reply['approach'] == true || reply['movement'] is Map) {
+            final movement = _sceneMap(reply['movement']);
+            final destination = _nearestWalkable(Offset(
+              _sceneNum(movement['x'], _player.dx/_gridWidth)*_gridWidth,
+              _sceneNum(movement['y'], _player.dy/_gridHeight)*_gridHeight));
+            npc.motionPath.clear();
+            npc.motionPath.addAll(novelSceneFindPath(npc.position, destination,
+              canStand: _canStand, width: _gridWidth, height: _gridHeight));
+            npc.target = npc.motionPath.isEmpty ? null : destination;
+            if (npc.target == null) {
+              _finishSceneMotion(npc, arrived: (npc.position-destination).distance < .1);
+            }
+          }
+          unawaited(_loadScenePose(npc, _sceneCharactersEpoch));
+        }
+        continue;
+      }
+      npc.line = active?.actorId == npc.id ? active!.text : null;
+      npc.lineAge = active?.actorId == npc.id ? active!.age : 0;
+      npc.lineLeft = active?.actorId == npc.id ? active!.remaining : 0;
+    }
+    widget.onSpatialSnapshot?.call(<String, dynamic>{
+      'scene_id': _sceneString(widget.assetPackage['scene_id']),
+      'captured_at_ms': DateTime.now().millisecondsSinceEpoch,
+      'player': <String, dynamic>{'x': _player.dx / _gridWidth, 'y': _player.dy / _gridHeight,
+        'moving': _driveVelocityPx.distance > .5 || _walkStrength > .03},
+      'sound_blockers': [for (final object in _objects)
+        if (_sceneString(object['movement']) == 'blocked') <String,dynamic>{
+          'x': _sceneNum(object['x'])/_gridWidth, 'y': _sceneNum(object['y'])/_gridHeight,
+          'w': _sceneNum(object['width'],1)/_gridWidth, 'h': _sceneNum(object['height'],1)/_gridHeight}],
+      'actors': [for (final npc in _sceneCharacters.where((npc) => !npc.departing)) <String, dynamic>{
+        'id': npc.id, 'name': npc.name, 'x': npc.position.dx / _gridWidth,
+        'y': npc.position.dy / _gridHeight, 'pose': npc.pose,
+      }],
+    });
+    return changed || active != null || conversationActive;
   }
 
   JsonMap get _grid => _sceneMap(widget.assetPackage['grid']);
@@ -2987,17 +3698,21 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
     final needsRepaint = _driveVelocityPx != Offset.zero ||
         _velocityPx != Offset.zero ||
         _walkStrength > .001;
-    if (repaint && needsRepaint && mounted) {
-      setState(() {
-        _moveHint = '正在停步…';
-      });
-    }
-    // Keep ticking so the drive velocity, walk pose and camera can all settle.
-    _ensureMotionLoop();
+    _driveVelocityPx = Offset.zero;
+    _velocityPx = Offset.zero;
+    _smoothedVelocity = Offset.zero;
+    _walkStrength = 0;
+    _walkPhase = 0;
+    _dustParticles.clear();
+    _stopMotionLoop();
+    _lastMotionAt = null;
+    _moveHint = '左下摇杆移动 · WASD / 方向键移动 · 长按物件查看';
+    if (repaint && needsRepaint && mounted) setState(() {});
   }
 
   void _setJoystickActive(bool active) {
-    _joystickActive = active;
+    _joystickActive = active && widget.movementEnabled;
+    active = _joystickActive;
     if (!active) {
       _joystickIntent = Offset.zero;
       if (_keyboardIntent() == Offset.zero) {
@@ -3007,7 +3722,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
   }
 
   void _setJoystickIntent(Offset value) {
-    if (!_joystickActive) {
+    if (!widget.movementEnabled || !_joystickActive) {
       _joystickIntent = Offset.zero;
       return;
     }
@@ -3019,6 +3734,8 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
       }
       return;
     }
+    if (_playerActionsVisible) setState(() => _playerActionsVisible = false);
+    if (widget.playerPose == 'crouch') widget.onPlayerMoveRequested?.call();
     _ensureMotionLoop();
   }
 
@@ -3135,6 +3852,8 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
       _stopMotionLoop();
       return;
     }
+    if (!widget.movementEnabled) { _stopMotionImmediately(); return; }
+    if (_pressedKeys.isNotEmpty && !_keyboardMovementAllowed) _clearKeyboardMovement();
 
     final now = DateTime.now();
     final last = _lastMotionAt ?? now;
@@ -3148,12 +3867,15 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
 
     if (!hasInput) _joystickIntent = Offset.zero;
 
-    // Ease the actual drive velocity. Acceleration is deliberately softer
-    // than braking: the portrait leans into a walk but still stops promptly.
+    // Smooth acceleration only. Releasing input never produces another movement step.
+    if (!hasInput) {
+      _stopMotionImmediately();
+      return;
+    }
     final targetVelocity = hasInput
         ? Offset(intent.dx * _maxMoveSpeedPx, intent.dy * _maxMoveSpeedPx)
         : Offset.zero;
-    final velocityResponse = hasInput ? 13.0 : 20.0;
+    const velocityResponse = 13.0;
     final velocityFactor = 1.0 - math.exp(-velocityResponse * dt);
     _driveVelocityPx = Offset(
       _driveVelocityPx.dx +
@@ -3161,13 +3883,10 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
       _driveVelocityPx.dy +
           (targetVelocity.dy - _driveVelocityPx.dy) * velocityFactor,
     );
-    if (!hasInput && _driveVelocityPx.distance < .5) {
-      _driveVelocityPx = Offset.zero;
-    }
 
     final hasMotion = _driveVelocityPx != Offset.zero;
     final nextWalkStrength =
-        (_driveVelocityPx.distance / _maxMoveSpeedPx)
+        (_driveVelocityPx.distance / math.max(1.0, _maxMoveSpeedPx))
             .clamp(0.0, 1.0)
             .toDouble();
     final walkStrengthChanged =
@@ -3269,47 +3988,69 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
             : '正在停步…';
       });
 
-      _tryAutoPickUpLoot();
 
     } else {
       _velocityPx = actualVelocity;
       _walkStrength = nextWalkStrength;
       if (_updateCamera(dt, metrics)) setState(() {});
-      _tryAutoPickUpLoot();
     }
   }
 
-  void _tryAutoPickUpLoot() {
-    if (!widget.interactionEnabled || _autoPickupRunning) return;
-    final nearestLoot = _nearbyGroundLoot();
-    if (nearestLoot == null) return;
-    final distance = (_player - nearestLoot.position).distance;
-    if (distance <= _sceneLootPickupRadius) {
-      _autoPickupRunning = true;
-      unawaited(
-        widget.onPickUpLoot(nearestLoot.node).whenComplete(() {
-          if (mounted) _autoPickupRunning = false;
-        }),
-      );
-    }
+  bool get _keyboardMovementAllowed {
+    if (!mounted || !widget.keyboardMovementEnabled || widget.textInputFocusNode?.hasFocus == true ||
+        ModalRoute.of(context)?.isCurrent == false) return false;
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext != null && focusContext.mounted && (focusContext.widget is EditableText ||
+        focusContext.findAncestorWidgetOfExactType<EditableText>() != null ||
+        focusContext.findAncestorWidgetOfExactType<Drawer>() != null)) return false;
+    final scaffold = Scaffold.maybeOf(context);
+    return scaffold?.isDrawerOpen != true && scaffold?.isEndDrawerOpen != true;
   }
 
-  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+  void _checkKeyboardFocus() {
+    if (mounted && !_keyboardMovementAllowed) _clearKeyboardMovement();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _waterPaused = state != AppLifecycleState.resumed;
+    if (_waterPaused) _clearKeyboardMovement();
+  }
+
+  KeyEventResult _handleMovementKey(KeyEvent event) {
+    // An early handler runs before EditableText/IME. Never consume even a
+    // repeat or key-up while the composer owns focus.
+    if (!_keyboardMovementAllowed) {
+      _clearKeyboardMovement();
+      return KeyEventResult.ignored;
+    }
     final key = event.logicalKey;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isMetaPressed || keyboard.isAltPressed) {
+      _clearKeyboardMovement();
+      return KeyEventResult.ignored;
+    }
     if (!_isMoveKey(key)) return KeyEventResult.ignored;
 
     if (event is KeyUpEvent) {
-      _pressedKeys.remove(key);
+      if (!_pressedKeys.remove(key)) return KeyEventResult.ignored;
       if (_combinedMoveIntent().distance <= .03) {
         _stopMotionImmediately();
       } else {
         _ensureMotionLoop();
       }
     } else if (event is KeyDownEvent) {
+      if (!_keyboardMovementAllowed) {
+        _clearKeyboardMovement();
+        return KeyEventResult.ignored;
+      }
+      if (_pressedKeys.isEmpty && widget.canExitStory) widget.onExitStoryTriggered();
       _pressedKeys.add(key);
+      if (_playerActionsVisible) setState(() => _playerActionsVisible = false);
+      if (widget.playerPose == 'crouch') widget.onPlayerMoveRequested?.call();
       _ensureMotionLoop();
     } else {
-      return KeyEventResult.ignored;
+      return _pressedKeys.contains(key) ? KeyEventResult.handled : KeyEventResult.ignored;
     }
     return KeyEventResult.handled;
   }
@@ -3523,6 +4264,10 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
     return nearest;
   }
 
+  double _pickupDistance(Offset position) => novelScenePickupDistance(_player,position,
+      _sceneMap(widget.assetPackage['floor']),_gridWidth,_gridHeight);
+  double get _pickupReach => novelScenePickupReach(_sceneMap(widget.assetPackage['floor']),_gridWidth);
+
   _SceneGroundLoot? _nearbyGroundLoot() {
     _SceneGroundLoot? nearest;
     var bestDistance = double.infinity;
@@ -3530,11 +4275,23 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
         .map((node) => _sceneString(node['id'])).toSet();
     for (final entry in widget.groundLoot.entries) {
       if (!visibleIds.contains(entry.key)) continue;
-      final distance = (_player - entry.value.position).distance;
-      if (distance <= _sceneLootPickupRadius && distance < bestDistance) {
+      final distance = _pickupDistance(entry.value.position);
+      if (distance <= _pickupReach && distance < bestDistance) {
         nearest = entry.value;
         bestDistance = distance;
       }
+    }
+    return nearest;
+  }
+
+  JsonMap? _nearbyDroppedItem() {
+    JsonMap? nearest;
+    var best = _pickupReach;
+    for (final ground in asJsonList(novelSceneGroundItems.value['items'])) {
+      if (ground['scene_id'] != widget.assetPackage['scene_id']) continue;
+      final point = Offset(doubleValue(ground['x'])*_gridWidth,doubleValue(ground['y'])*_gridHeight);
+      final distance = _pickupDistance(point);
+      if (distance <= best) { best=distance; nearest=ground; }
     }
     return nearest;
   }
@@ -3562,50 +4319,14 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
     });
   }
 
-  IconData _surroundRewardIcon(String itemType) {
-    return switch (itemType.trim().toLowerCase()) {
-      'score' => Icons.star_outline_rounded,
-      'consumable' => Icons.medication_liquid_outlined,
-      'health_potion' => Icons.medication_liquid_outlined,
-      'energy_potion' => Icons.medication_liquid_outlined,
-      'weapon' => Icons.gavel_outlined,
-      'armor' => Icons.shield_outlined,
-      'accessory' => Icons.diamond_outlined,
-      'gift' => Icons.card_giftcard_rounded,
-      'lucky_card' => Icons.style_outlined,
-      'skill_book' => Icons.menu_book_outlined,
-      'cat_eye_stone' => Icons.visibility_outlined,
-      'enhance_stone' => Icons.diamond_outlined,
-      'blind_box' => Icons.inventory_2_outlined,
-      _ => Icons.circle_outlined,
-    };
-  }
-
-  Widget _buildLootIcon(JsonMap node) {
-    final reward = _sceneMap(node['reward_preview']).isNotEmpty
-        ? _sceneMap(node['reward_preview'])
-        : _sceneMap(node['reward']);
-    final rewardType = _sceneString(
-      reward['type'] ??
-          reward['item_type'] ??
-          reward['kind'] ??
-          node['item_type'] ??
-          node['type'],
-    ).trim().toLowerCase();
-    return Icon(
-      _surroundRewardIcon(rewardType),
-      color: const Color(0xFFE7E4DD),
-      size: 18,
-    );
-  }
-
-  Widget _buildSceneMarkers(_IsoMetrics metrics, JsonMap? nearbyInteraction) {
+  Widget _buildSceneMarkers(_IsoMetrics metrics) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
         final world = metrics.canvasSize;
         final scale = math.max(viewport.width / world.width,
-                viewport.height / world.height) * 1.34;
+                viewport.height / world.height) * novelSceneCameraZoom(
+                    _sceneMap(_sceneMap(widget.assetPackage['floor'])['stage']));
         final camera = _cameraOffsetFor(viewport, metrics, scale);
         Offset onScreen(Offset position) {
           final projected = metrics.project(position.dx, position.dy);
@@ -3613,18 +4334,27 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
               projected.dy * scale + camera.dy);
         }
 
-        final visibleIds = widget.interactionNodes
-            .map((node) => _sceneString(node['id'])).toSet();
-        final anchor = nearbyInteraction == null
-            ? null : _interactionAnchor(nearbyInteraction);
-        final marker = anchor == null ? null : onScreen(anchor);
         final searchEffect = _searchEffectPosition == null
             ? null : onScreen(_searchEffectPosition!);
 
+        final playerBounds = _playerSpriteBounds(metrics);
+        final actionsLeft = (playerBounds.right*scale+camera.dx+8)
+            .clamp(8.0,math.max(8.0,viewport.width-86)).toDouble();
+        final actionsTop = (playerBounds.center.dy*scale+camera.dy-42)
+            .clamp(8.0,math.max(8.0,viewport.height-92)).toDouble();
+        final actionTargetId = novelSceneShowActorActions(novelSceneApproach.value)
+            ? stringValue(novelSceneApproach.value['target_id']) : '';
+        final actionNpcs = _sceneCharacters.where((npc) => npc.id == actionTargetId).toList();
         return Stack(
           fit: StackFit.expand,
           clipBehavior: Clip.none,
           children: <Widget>[
+            if (actionNpcs.isNotEmpty && widget.interactionEnabled)
+              Positioned(left:(onScreen(actionNpcs.first.position).dx+28).clamp(8.0,math.max(8.0,viewport.width-88)),
+                top:(onScreen(actionNpcs.first.position).dy-115).clamp(8.0,math.max(8.0,viewport.height-125)),
+                child:NovelNpcActionButtons(onSelected:(action) => widget.onEntityTap(
+                  {'kind':'npc_action','action':action,'character_id':actionNpcs.first.id}))),
+
             if (searchEffect != null)
               Positioned(
                 left: searchEffect.dx - 17,
@@ -3650,170 +4380,12 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
                   ),
                 ),
               ),
-            for (final entry in widget.groundLoot.entries)
-              if (visibleIds.contains(entry.key))
-                Positioned(
-                  // ⚠️ 修改：因为加入了文字需要更宽的空间，将 dx/dy 的偏移量稍微调整以保持整体居中
-                  left: onScreen(entry.value.position).dx - 40,
-                  top: onScreen(entry.value.position).dy - 32,
-                  child: TweenAnimationBuilder<double>(
-                    key: ValueKey<String>('fall-${entry.key}'),
-                    tween: Tween<double>(begin: 0, end: 1),
-                    duration: const Duration(milliseconds: 700),
-                    curve: Curves.easeOutBack,
-                    builder: (context, progress, child) {
-                      final bounce = math.sin(progress * math.pi);
-                      final offsetY = bounce * -35.0;
-                      final itemScale = progress < .25 ? progress * 4.0 : 1.0;
-                      final opacity = (progress * 5).clamp(0.0, 1.0);
-                      return Opacity(
-                        opacity: opacity.toDouble(),
-                        child: Transform.translate(
-                          offset: Offset(0, offsetY),
-                          child: Transform.scale(
-                            scale: itemScale,
-                            alignment: Alignment.bottomCenter,
-                            child: child,
-                          ),
-                        ),
-                      );
-                    },
-                    child: Semantics(
-                      button: true,
-                      label:
-                          '拾取 ${_sceneString(entry.value.node['label'], '物品')}',
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: widget.interactionEnabled
-                            ? () {
-                                // 物理距离由探索画布校验；父状态只负责结算。
-                                if ((_player - entry.value.position).distance >
-                                    _sceneLootPickupRadius) {
-                                  return;
-                                }
-                                unawaited(
-                                  widget.onPickUpLoot(entry.value.node),
-                                );
-                              }
-                            : null,
-                        // ⚠️ 修改：使用 SizedBox 限制宽度，并使用 Column 垂直排列图标和文字
-                        child: SizedBox(
-                          width: 80,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 36,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: const Color(0x401A1D22),
-                                  border: Border.all(
-                                    color: const Color(0x4DFFFFFF),
-                                    width: 0.8,
-                                  ),
-                                  boxShadow: const <BoxShadow>[
-                                    BoxShadow(
-                                      color: Color(0x4DFFD700),
-                                      blurRadius: 15,
-                                      spreadRadius: 2,
-                                    ),
-                                  ],
-                                ),
-                                child: Center(
-                                  child: _buildLootIcon(entry.value.node),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              // ⚠️ 修改：在下方添加物体的名称
-                              Text(
-                                _sceneString(entry.value.node['label'], '物品'),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  // 加入阴影防止文字在复杂背景下看不清
-                                  shadows: [
-                                    Shadow(color: Colors.black87, blurRadius: 3, offset: Offset(0, 1)),
-                                  ],
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            if (marker != null && nearbyInteraction != null)
-              Positioned(
-                // 恢复适合单图标的偏移量
-                left: marker.dx - 26,
-                top: marker.dy - 58,
-                child: Semantics(
-                  button: true,
-                  label: '${boolValue(nearbyInteraction['collectible']) ? '发现' : '调查'} ${_sceneString(nearbyInteraction['label'], '附近物件')}',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.interactionEnabled
-                        ? () {
-                            final sourcePosition = anchor ??
-                                _nearestWalkable(
-                                  _player + const Offset(1.0, 0),
-                                );
-                            if (!boolValue(nearbyInteraction['collectible'])) {
-                              _showSearchEffect(sourcePosition);
-                            }
-                            widget.onRevealInteraction(
-                              nearbyInteraction,
-                              sourcePosition,
-                            );
-                          }
-                        : null,
-                    // ⚠️ 修改：去掉了 Column 和 Text，只保留和掉落物同款的“圆形问号”
-                    child: Container(
-                      width: 52,
-                      height: 52,
-                      alignment: Alignment.center,
-                      child: AnimatedOpacity(
-                        duration: const Duration(milliseconds: 150),
-                        opacity: widget.interactionEnabled ? 1.0 : 0.32,
-                        child: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle, // 圆形
-                            color: const Color(0xD91A1D22),
-                            border: Border.all(
-                              color: widget.interactionEnabled
-                                  ? const Color(0x3DFFFFFF)
-                                  : const Color(0x24FFFFFF),
-                              width: .8,
-                            ),
-                            boxShadow: const <BoxShadow>[
-                              BoxShadow(
-                                color: Color(0x33000000),
-                                blurRadius: 10,
-                                offset: Offset(0, 3),
-                              ),
-                            ],
-                          ),
-                          child: Icon(
-                            Icons.question_mark_rounded, // 变成问号
-                            color: widget.interactionEnabled
-                                ? const Color(0xFFE7E4DD)
-                                : const Color(0xFF8E9094),
-                            size: 20,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            if (_playerActionsVisible && widget.canExitStory && widget.movementEnabled)
+              Positioned(left:actionsLeft,top:actionsTop,
+                child:NovelPlayerActionButtons(resting:widget.playerPose == 'crouch',onSelected:(action) {
+                  setState(() => _playerActionsVisible = false);
+                  widget.onEntityTap({'kind':'player_action','action':action});
+                })),
           ],
         );
       },
@@ -3828,8 +4400,93 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
     }
   }
 
+  Rect _playerSpriteBounds(_IsoMetrics metrics) {
+    final foot = metrics.project(_player.dx,_player.dy,.03);
+    final image = widget.playerImage;
+    final standingSize = image == null ? const Size(56,112) : novelSceneStandingSize(
+      canvasSize:metrics.canvasSize,imageSize:Size(image.width.toDouble(),image.height.toDouble()),
+      groundWidth:metrics.groundWidth,sideScroll:metrics.sideScroll,
+      stage:_sceneMap(_sceneMap(widget.assetPackage['floor'])['stage']));
+    final pose = _playerPoseImage;
+    return pose != null && image != null && widget.playerPose != 'stand'
+      ? novelScenePoseRect(ground:foot,standingSize:Size(image.width.toDouble(),image.height.toDouble()),
+          spriteSize:Size(pose.width.toDouble(),pose.height.toDouble()),standingDrawWidth:standingSize.width,pose:widget.playerPose).inflate(10)
+      : Rect.fromLTWH(foot.dx-standingSize.width/2-8,foot.dy-standingSize.height,standingSize.width+16,standingSize.height+12);
+  }
+
+  _SceneNpc? _hitNpcAt(Offset position, _IsoMetrics metrics) {
+    final frontToBack = List<_SceneNpc>.of(_sceneCharacters.where((npc) => !npc.departing))
+      ..sort((a, b) => b.position.dy.compareTo(a.position.dy));
+    for (final npc in frontToBack) {
+      final foot = metrics.project(npc.position.dx, npc.position.dy, .03);
+      final width = npc.isAvatar
+          ? metrics.tileWidth * .9
+          : novelSceneStandingSize(canvasSize: metrics.canvasSize,
+              imageSize: npc.image == null ? const Size(1, 2) : Size(npc.image.width.toDouble(), npc.image.height.toDouble()),
+              groundWidth: metrics.groundWidth, sideScroll: metrics.sideScroll,
+              stage: _sceneMap(_sceneMap(widget.assetPackage['floor'])['stage'])).width;
+      final height = npc.image == null ? 70.0 : npc.isAvatar
+          ? width + 12 : width * (npc.image.height as int) / (npc.image.width as int);
+      var bounds = Rect.fromLTRB(
+        foot.dx - width / 2 - 10, foot.dy - height - 28,
+        foot.dx + width / 2 + 10, foot.dy + 12,
+      );
+      if (npc.pose != 'stand' && npc.poseImage != null && npc.image != null) {
+        bounds = novelScenePoseRect(ground: foot,
+            standingSize: Size(npc.image.width.toDouble(), npc.image.height.toDouble()),
+            spriteSize: Size(npc.poseImage.width.toDouble(), npc.poseImage.height.toDouble()),
+            standingDrawWidth: width, pose: npc.pose).inflate(12);
+      }
+      if (bounds.contains(position)) {
+        return npc;
+      }
+    }
+    return null;
+  }
+
+  bool _canPlacePhysicalItem(Offset global, _IsoMetrics metrics) {
+    if (!widget.canExitStory || !widget.interactionEnabled) return false;
+    final box=_itemDropCanvasKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box==null) return false;
+    final local=box.globalToLocal(global);
+    if (_playerSpriteBounds(metrics).contains(local) || _hitNpcAt(local,metrics) != null) return true;
+    return _canStand(metrics.unproject(local));
+  }
+
+  void _acceptPhysicalItem(NovelInventoryItem item, Offset global, _IsoMetrics metrics) {
+    if (!_canPlacePhysicalItem(global,metrics)) return;
+    final box = _itemDropCanvasKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final local = box.globalToLocal(global);
+    final selfTarget = _playerSpriteBounds(metrics).contains(local);
+    final npc = selfTarget ? null : _hitNpcAt(local, metrics);
+    if (selfTarget || npc != null) {
+      widget.onEntityTap({'kind':'item_reference','item_id':item.id,
+        'target_id':selfTarget ? 'self' : npc!.id});
+      return;
+    }
+    final logical = metrics.unproject(local);
+    widget.onEntityTap({'kind':'item_drop','item_id':item.id,
+      'target_id':npc?.id ?? '',
+      'point':{'x':logical.dx/_gridWidth,'y':logical.dy/_gridHeight}});
+  }
+
+  void _handleCharacterTap(Offset position, _IsoMetrics metrics) {
+    if (!widget.canExitStory) return;
+    if (_playerSpriteBounds(metrics).contains(position)) {
+      if (widget.movementEnabled) setState(() => _playerActionsVisible = !_playerActionsVisible);
+      return;
+    }
+    final npc = _hitNpcAt(position, metrics);
+    if (npc != null) {
+      widget.onEntityTap({...npc.actor!, 'kind':'scene_character','character_id':npc.id});
+    }
+    if (_playerActionsVisible) setState(() => _playerActionsVisible = false);
+  }
+
  @override
   Widget build(BuildContext context) {
+    _syncGroundItemImages();
     final metrics = _sceneMetrics();
     final objects = _objects;
     final floorSpec = _sceneMap(widget.assetPackage['floor']);
@@ -3837,6 +4494,13 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
     final nearbyTarget = _nearbyNavigationTarget();
     final navMarkers = _navMarkers();
     final nearbyInteraction = _nearbySceneInteraction();
+    final nearbyDroppedItem = _nearbyDroppedItem();
+    final nearbyLoot = _nearbyGroundLoot();
+    final preferDropped = nearbyDroppedItem != null && (nearbyLoot == null ||
+      _pickupDistance(Offset(doubleValue(nearbyDroppedItem['x'])*_gridWidth,doubleValue(nearbyDroppedItem['y'])*_gridHeight))
+        <= _pickupDistance(nearbyLoot.position));
+    final pickupName = preferDropped ? stringValue(asJsonMap(nearbyDroppedItem['item'])['name'])
+        : (nearbyLoot == null ? '' : stringValue(nearbyLoot.node['label']));
 
     // ==========================================
     // 专属的“圆形、毛玻璃、白边”底层按钮组件
@@ -3871,7 +4535,11 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
       );
     }
 
-    return ColoredBox(
+    return NovelItemPlacementTarget(
+      enabled:widget.canExitStory && widget.interactionEnabled,
+      canPlace:(offset) => _canPlacePhysicalItem(offset,metrics),
+      onPlaced:(item,offset) => _acceptPhysicalItem(item,offset,metrics),
+      child:ColoredBox(
       color: const Color(0xFF111315),
       child: Stack(
         children: <Widget>[
@@ -3880,11 +4548,8 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
           // ==========================================
           Positioned.fill(
             child: Focus(
-              autofocus: true,
-              onFocusChange: (hasFocus) {
-                if (!hasFocus) _clearKeyboardMovement();
-              },
-              onKeyEvent: _handleKey,
+              canRequestFocus: false,
+              skipTraversal: true,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final viewport = Size(
@@ -3897,50 +4562,79 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
                     viewport.width / world.width,
                     viewport.height / world.height,
                   );
-                  final cameraScale = coverScale * 1.34;
+                  final cameraScale = coverScale * novelSceneCameraZoom(
+                      _sceneMap(_sceneMap(widget.assetPackage['floor'])['stage']));
                   final cameraOffset =
                       _cameraOffsetFor(viewport, metrics, cameraScale);
+                  _visibleSceneRect = Rect.fromLTWH(-cameraOffset.dx / cameraScale,
+                      -cameraOffset.dy / cameraScale, viewport.width / cameraScale, viewport.height / cameraScale);
 
                   return ClipRect(
-                    child: Transform.translate(
-                      offset: cameraOffset,
-                      child: Transform.scale(
-                        scale: cameraScale,
-                        alignment: Alignment.topLeft,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onLongPressStart: (details) => _handleLongPress(
-                            details.localPosition,
-                            metrics,
-                          ),
-                          child: SizedBox(
-                            width: world.width,
-                            height: world.height,
-                            child: CustomPaint(
-                              painter: _SceneAssetPainter(
-                                gridWidth: _gridWidth,
-                                gridHeight: _gridHeight,
-                                objects: objects,
-                                floorImage: widget.floorImage,
-                                floorSpec: floorSpec,
-                                atlasImage: widget.atlasImage,
-                                stripImage: widget.stripImage,
-                                spriteImages: widget.spriteImages,
-                                playerImage: widget.playerImage,
-                                isFallbackPlayer: widget.isFallbackPlayer,
-                                spriteRects: widget.spriteRects,
-                                player: _player,
-                                facing: _facing,
-                                metrics: metrics,
-                                showFootprints: widget.showFootprints,
-                                walkPhase: _walkPhase,
-                                walkStrength: _walkStrength,
-                                idlePhase: _idlePhase ?? 0.0,
-                                dustParticles: _dustParticles,
-                                nearbyBuilding: nearbyBuilding,
-                                npcs: _npcs,
-                                navMarkers: navMarkers,
-                                activeNavSceneId: nearbyTarget?.sceneId,
+                    child: OverflowBox(
+                      alignment: Alignment.topLeft,
+                      minWidth: world.width,
+                      maxWidth: world.width,
+                      minHeight: world.height,
+                      maxHeight: world.height,
+                      child: Transform.translate(
+                        offset: cameraOffset,
+                        child: Transform.scale(
+                          scale: cameraScale,
+                          alignment: Alignment.topLeft,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTapUp: (details) => _handleCharacterTap(details.localPosition, metrics),
+                            onLongPressStart: (details) => _handleLongPress(
+                              details.localPosition,
+                              metrics,
+                            ),
+                            child: SizedBox(
+                              key: _itemDropCanvasKey,
+                              width: world.width,
+                              height: world.height,
+                              child: TweenAnimationBuilder<double>(
+                                tween: Tween<double>(begin: widget.nightMix, end: widget.nightMix),
+                                duration: MediaQuery.disableAnimationsOf(context)
+                                    ? Duration.zero : const Duration(milliseconds: 1800),
+                                builder: (context, nightMix, child) => CustomPaint(
+                                painter: _SceneAssetPainter(
+                                  sceneId:_sceneString(widget.assetPackage['scene_id']),
+                                  gridWidth: _gridWidth,
+                                  gridHeight: _gridHeight,
+                                  objects: objects,
+                                  floorImage: widget.floorImage,
+                                  nightFloorImage: widget.nightFloorImage,
+                                  nightMix: nightMix,
+                                  floorSpec: floorSpec,
+                                  waterEffect: _waterReducedMotion ? null : _waterEffect,
+                                  waterSeconds: _waterSeconds,
+                                  atlasImage: widget.atlasImage,
+                                  stripImage: widget.stripImage,
+                                  spriteImages: widget.spriteImages,
+                                  playerImage: widget.playerImage,
+                                  playerPose: _visualPlayerPose,
+                                  playerPoseImage: _visualPlayerPoseImage,
+                                  previousPlayerPose: _previousPlayerPose,
+                                  previousPlayerPoseImage: _previousPlayerPoseImage,
+                                  playerPoseMix: _playerPoseMix,
+                                  isFallbackPlayer: widget.isFallbackPlayer,
+                                  spriteRects: widget.spriteRects,
+                                  player: _player,
+                                  facing: _facing,
+                                  metrics: metrics,
+                                  showFootprints: widget.showFootprints,
+                                  walkPhase: _walkPhase,
+                                  walkStrength: _walkStrength,
+                                  idlePhase: _idlePhase ?? 0.0,
+                                  dustParticles: _dustParticles,
+                                  nearbyBuilding: nearbyBuilding,
+                                  groundItems: _paintedGroundItems,
+                                  groundItemImages: Map<String,dynamic>.of(_groundItemImages),
+                                  npcs: <_SceneNpc>[..._sceneCharacters, ..._npcs],
+                                  navMarkers: navMarkers,
+                                  activeNavSceneId: nearbyTarget?.sceneId,
+                                ),
+                                ),
                               ),
                             ),
                           ),
@@ -3956,48 +4650,56 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
           // ==========================================
           // 2. 中层：场景里的问号/掉落物标记
           // ==========================================
-          Positioned.fill(child: _buildSceneMarkers(metrics, nearbyInteraction)),
+          Positioned.fill(child: _buildSceneMarkers(metrics)),
 
           // ==========================================
           // 3. 上层右下角：交互按钮面板 (带 Column 定位)
           // ==========================================
-          if (nearbyTarget != null || nearbyInteraction != null)
+          if (nearbyTarget != null || nearbyInteraction != null || nearbyDroppedItem != null || nearbyLoot != null)
             Positioned(
-              right: 90, 
+              right: 154,
               bottom: MediaQuery.paddingOf(context).bottom + 95, 
               child: SafeArea(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    // 场景调查按钮（这里使用你的透明 PNG 切图）
-                    if (nearbyInteraction != null)
+                    // One stable hand button: collect the nearest item first, then
+                    // reveal/investigate when no loose item remains in reach.
+                    if (nearbyDroppedItem != null || nearbyLoot != null || nearbyInteraction != null)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 16.0),
-                        child: buildActionButton(
-                          child: Image.asset(
-                            'assets/images/icon_investigate.webp', // 👈 你的放大镜图片
-                            width: 28,
-                            height: 28,
-                            fit: BoxFit.contain,
-                          ),
-                          onPressed: widget.interactionEnabled
-                              ? () {
-                                  final anchor = _interactionAnchor(nearbyInteraction);
-                                  final sourcePosition = anchor ??
-                                      _nearestWalkable(_player + const Offset(1.0, 0));
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: Semantics(
+                          button: true,
+                          label: pickupName.isNotEmpty ? '拾取 $pickupName' : '调查附近物件',
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            buildActionButton(
+                              child: Image.asset('assets/images/icon_investigate.webp',
+                                width: 28, height: 28, fit: BoxFit.contain),
+                              onPressed: widget.interactionEnabled ? () {
+                                if (preferDropped) {
+                                  widget.onEntityTap({'kind': 'ground_pickup',
+                                    'ground_item_id': nearbyDroppedItem!['id']});
+                                } else if (nearbyLoot != null) {
+                                  unawaited(widget.onPickUpLoot(nearbyLoot.node));
+                                } else if (nearbyInteraction != null) {
+                                  final source = _interactionAnchor(nearbyInteraction) ??
+                                      _nearestWalkable(_player + const Offset(1, 0));
                                   if (!boolValue(nearbyInteraction['collectible'])) {
-                                    _showSearchEffect(sourcePosition);
+                                    _showSearchEffect(source);
                                   }
-                                  widget.onRevealInteraction(
-                                    nearbyInteraction,
-                                    sourcePosition,
-                                  );
+                                  widget.onRevealInteraction(nearbyInteraction, source);
                                 }
-                              : null,
+                              } : null,
+                            ),
+                            Text(nearbyDroppedItem != null || nearbyLoot != null ? '拾取' : '调查',
+                              style: const TextStyle(color: Colors.white, fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                shadows: [Shadow(color: Colors.black87, blurRadius: 3)])),
+                          ]),
                         ),
                       ),
-                      
+
                     // 导航目标按钮（自带白色 Icon）
                     if (nearbyTarget != null)
                       Padding(
@@ -4017,7 +4719,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
           // ==========================================
           // 4. 上层左下角：移动摇杆
           // ==========================================
-          if (widget.joystickIntent == null)
+          if (widget.movementEnabled && widget.joystickIntent == null)
             AnimatedPositioned(
               duration: const Duration(milliseconds: 250),
               curve: Curves.easeOutCubic,
@@ -4044,6 +4746,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> {
             ),
         ],
       ),
+    ),
     );
   }
 }
@@ -4218,13 +4921,11 @@ class _IsoMetrics {
       final designHeight = _sceneNum(stage['design_height'], 864)
           .clamp(360.0, 2160.0)
           .toDouble();
-      // Current side-scroll tuning: the walk band is the bottom ~25% and spans
-      // the full width. Keep this client-side floor so older asset packages also
-      // immediately use the lower layout without requiring paid regeneration.
-      const left = 0.0;
-      const right = 1.0;
-      const top = .75;
-      const bottom = 1.0;
+      final normalizedWalk = novelSceneWalkRect(floorSpec);
+      final left = normalizedWalk.left;
+      final right = normalizedWalk.right;
+      final top = normalizedWalk.top;
+      final bottom = normalizedWalk.bottom;
       final walkRect = Rect.fromLTRB(
         designWidth * left,
         designHeight * top,
@@ -4300,15 +5001,23 @@ class _IsoMetrics {
 }
 class _SceneAssetPainter extends CustomPainter {
   _SceneAssetPainter({
+    required this.sceneId,
     required this.gridWidth,
     required this.gridHeight,
     required this.objects,
     required this.floorImage,
+    required this.nightFloorImage,
+    required this.nightMix,
     required this.floorSpec,
     required this.atlasImage,
     required this.stripImage,
     required this.spriteImages,
     required this.playerImage,
+    this.playerPose = 'stand',
+    this.playerPoseImage,
+    this.previousPlayerPose = 'stand',
+    this.previousPlayerPoseImage,
+    this.playerPoseMix = 1,
     required this.isFallbackPlayer,
     required this.spriteRects,
     required this.player,
@@ -4319,12 +5028,19 @@ class _SceneAssetPainter extends CustomPainter {
     required this.walkStrength,
     required this.idlePhase,
     required this.dustParticles,
+    this.waterEffect,
+    this.waterSeconds = 0,
     this.nearbyBuilding,
+    this.groundItems = const <JsonMap>[],
+    this.groundItemImages = const <String,dynamic>{},
     this.npcs = const <_SceneNpc>[],
     this.navMarkers = const <_SceneNavMarker>[],
     this.activeNavSceneId,
   });
 
+  final String sceneId;
+  final List<JsonMap> groundItems;
+  final Map<String,dynamic> groundItemImages;
   final List<_SceneNpc> npcs;
   final List<_SceneNavMarker> navMarkers;
   final String? activeNavSceneId;
@@ -4332,11 +5048,18 @@ class _SceneAssetPainter extends CustomPainter {
   final int gridHeight;
   final List<JsonMap> objects;
   final dynamic floorImage;
+  final dynamic nightFloorImage;
+  final double nightMix;
   final JsonMap floorSpec;
   final dynamic atlasImage;
   final dynamic stripImage;
   final List<dynamic> spriteImages;
   final dynamic playerImage;
+  final String playerPose;
+  final dynamic playerPoseImage;
+  final String previousPlayerPose;
+  final dynamic previousPlayerPoseImage;
+  final double playerPoseMix;
   final bool isFallbackPlayer;
   final List<Rect> spriteRects;
   final Offset player;
@@ -4348,14 +5071,28 @@ class _SceneAssetPainter extends CustomPainter {
   final double idlePhase;
   final List<_StepDustParticle> dustParticles;
   final JsonMap? nearbyBuilding;
+  final NovelSceneWater? waterEffect;
+  final double waterSeconds;
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (floorImage == null) {
+      canvas.drawColor(Colors.black, BlendMode.src);
+      return;
+    }
     canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF111315));
     final floorMode = _sceneString(floorSpec['mode'], 'material_texture').toLowerCase();
     
     if (floorMode == 'side_scroll_backdrop') {
       _drawSideScrollBackdrop(canvas);
+      final fullScene = _sceneString(floorSpec['render_mode']) == 'full_scene_plate' ||
+          _sceneString(floorSpec['source_sheet_mode']) == 'full_scene_composite';
+      paintNovelSceneNight(canvas, Offset.zero & metrics.canvasSize,
+          amount: nightMix, nightImage: fullScene ? nightFloorImage : null);
+      if (fullScene) {
+        waterEffect?.paint(canvas, Offset.zero & metrics.canvasSize,
+            day: floorImage, night: nightFloorImage, nightMix: nightMix, seconds: waterSeconds);
+      }
     } else if (floorMode == 'room_surface_atlas') {
       _drawRoomSurfaceAtlas(canvas);
     } else if (floorMode == 'room_shell') {
@@ -4367,7 +5104,13 @@ class _SceneAssetPainter extends CustomPainter {
     if (showFootprints) _drawFootprints(canvas);
     _drawNavMarkers(canvas); // 出口圈贴在地面上，角色/NPC 画在它上面
     
+    if (nightMix > 0) {
+      canvas.saveLayer(Offset.zero & size, Paint()..colorFilter = ColorFilter.mode(
+        Color.lerp(Colors.white, const Color(0xFF8496B5), nightMix)!, BlendMode.modulate,
+      ));
+    }
     _drawDepthSortedEntities(canvas);
+    if (nightMix > 0) canvas.restore();
     _drawDustParticles(canvas); // 绘制步尘
     _drawNpcBubbles(canvas);
     
@@ -4375,14 +5118,7 @@ class _SceneAssetPainter extends CustomPainter {
     if (highlighted != null) _drawBuildingHighlight(canvas, highlighted);
   }
 
-  /// Soft glowing white outline around the approximate facade box of the
-  /// building the player is currently near. This is a code-drawn overlay on
-  /// top of the baked scene image, NOT a real pixel-accurate silhouette --
-  /// the backdrop is one flat generated PNG with no per-building alpha mask,
-  /// so an exact-contour outline is not available without a separate
-  /// segmentation pass. A rounded rect approximation reads fine at this
-  /// interaction distance.
-  /// 靠近建筑时显示的提示标签
+  /// Compact text-only name for the building nearest to the player.
   void _drawBuildingHighlight(Canvas canvas, JsonMap object) {
     final x = _sceneNum(object['x']);
     final width = math.max(1.0, _sceneNum(object['width'], 1));
@@ -4399,68 +5135,30 @@ class _SceneAssetPainter extends CustomPainter {
     final name = _sceneString(object['display_name'], _sceneString(object['name'], '未知区域'));
     if (name.isEmpty) return;
 
-    const textColor = Color(0xFFF2F2F2);
-    const textShadows = [
-      Shadow(color: Color(0x99000000), blurRadius: 3, offset: Offset(0, 1)),
-    ];
-
-    // 1. 去掉放大镜，仅保留名称文字 Painter
     final textPainter = TextPainter(
       text: TextSpan(
         text: name,
         style: const TextStyle(
-          color: textColor,
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 1.2, // 增加一点字间距，纯文字时会显得更优雅
-          shadows: textShadows,
+          color: Color(0xFFF2F0E9),
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: .4,
+          shadows: [
+            Shadow(color: Color(0xCC000000), blurRadius: 3, offset: Offset(0, 1)),
+          ],
         ),
       ),
       textDirection: TextDirection.ltr,
-    )..layout();
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: (right - left).clamp(60.0, 180.0).toDouble());
 
-    final contentWidth = textPainter.width;
-    final contentHeight = textPainter.height;
-
-    // 2. 位置放得更高一些：从 - 45 改为 - 85 (数字越大越靠上，可微调)
     final labelCenter = Offset(centerX, buildingBaseline - 85);
-
-    // ==========================================
-    // 绘制：极透白底 + 胶囊圆角 + 细白边
-    // ==========================================
-    final boxHeight = contentHeight + 14.0;
-    final rrect = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: labelCenter,
-        width: contentWidth + 28, // 左右留出各 14px 的 Padding
-        height: boxHeight,
-      ),
-      Radius.circular(boxHeight / 2),
-    );
-
-    // 内部高透底色
-    canvas.drawRRect(
-      rrect,
-      Paint()..color = const Color(0x26FFFFFF), 
-    );
-
-    // 白色描边
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..color = const Color(0x80FFFFFF)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0, 
-    );
-
-    // ==========================================
-    // 3. 完美居中绘制文字
-    // ==========================================
-    final startX = labelCenter.dx - contentWidth / 2;
     textPainter.paint(
       canvas,
-      Offset(startX, labelCenter.dy - contentHeight / 2),
+      Offset(labelCenter.dx - textPainter.width / 2, labelCenter.dy - textPainter.height / 2),
     );
+    textPainter.dispose();
   }
 
   Path _groundPath() {
@@ -5158,6 +5856,10 @@ class _SceneAssetPainter extends CustomPainter {
             : metrics.project(x + width / 2, y + height / 2).dy,
       });
     }
+    for (final ground in groundItems) {
+      entries.add({'kind':'ground_item','ground':ground,
+        'depth':metrics.project(doubleValue(ground['x'])*gridWidth,doubleValue(ground['y'])*gridHeight).dy});
+    }
     entries.add(<String, dynamic>{
       'kind': 'player',
       'depth': metrics.project(player.dx, player.dy).dy,
@@ -5169,17 +5871,61 @@ class _SceneAssetPainter extends CustomPainter {
         'depth': metrics.project(npc.position.dx, npc.position.dy).dy,
       });
     }
-    entries.sort((a, b) => _sceneNum(a['depth']).compareTo(_sceneNum(b['depth'])));
-
-    for (final entry in entries) {
+    for (final entry in novelSceneDepthOrder(entries)) {
       if (entry['kind'] == 'player') {
         _drawPlayer(canvas);
       } else if (entry['kind'] == 'npc') {
         _drawNpc(canvas, entry['npc'] as _SceneNpc);
+      } else if (entry['kind'] == 'ground_item') {
+        _drawGroundItem(canvas, _sceneMap(entry['ground']));
       } else {
         _drawObject(canvas, _sceneMap(entry['object']));
       }
     }
+  }
+
+  void _drawGroundItem(Canvas canvas, JsonMap ground) {
+    final item=NovelInventoryItem.fromJson(asJsonMap(ground['item']));
+    final foot=metrics.project(doubleValue(ground['x'])*gridWidth,doubleValue(ground['y'])*gridHeight);
+    final width=(metrics.tileWidth*.62).clamp(18.0,30.0);
+    final rect=Rect.fromLTWH(foot.dx-width/2,foot.dy-width,width,width);
+    canvas.drawOval(Rect.fromCenter(center:foot,width:width*.7,height:4),
+      Paint()..color=const Color(0x55000000)..maskFilter=const MaskFilter.blur(BlurStyle.normal,2));
+    final source=item.visualAsset;
+    final image=groundItemImages[source];
+    if (image!=null) {
+      paintImage(canvas:canvas,rect:rect,image:image,fit:BoxFit.contain,filterQuality:FilterQuality.medium);
+    } else {
+      final kind=item.itemType;
+      final icon=switch(kind) {
+        'score' || 'currency' => Icons.star_outline_rounded,
+        'gift' => Icons.card_giftcard_rounded,
+        'weapon' => Icons.gavel_outlined,
+        'armor' => Icons.shield_outlined,
+        'accessory' => Icons.diamond_outlined,
+        'lucky_card' => Icons.style_outlined,
+        'skill_book' => Icons.menu_book_outlined,
+        'blind_box' => Icons.inventory_2_outlined,
+        'cat_eye_stone' => Icons.visibility_outlined,
+        'enhance_stone' => Icons.diamond_outlined,
+        _ => null,
+      };
+      final glyph=icon==null ? '?' : String.fromCharCode(icon.codePoint);
+      final base=TextStyle(fontSize:width,fontWeight:icon==null ? FontWeight.w800 : FontWeight.normal,
+        fontFamily:icon?.fontFamily,package:icon?.fontPackage,height:1);
+      final border=TextPainter(text:TextSpan(text:glyph,style:base.copyWith(
+        foreground:Paint()..style=PaintingStyle.stroke..strokeWidth=1.8..color=Colors.white)),textDirection:TextDirection.ltr)..layout();
+      final position=rect.center-Offset(border.width/2,border.height/2);
+      if (icon==null) border.paint(canvas,position);
+      final fill=TextPainter(text:TextSpan(text:glyph,style:base.copyWith(color:icon==null ? const Color(0xFF69A986) : const Color(0xFFE7E4DD))),
+        textDirection:TextDirection.ltr)..layout();
+      fill.paint(canvas,rect.center-Offset(fill.width/2,fill.height/2));
+    }
+    final label=TextPainter(text:TextSpan(text:item.inventoryDisplayName,
+      style:const TextStyle(color:Colors.white,fontSize:10,fontWeight:FontWeight.w600,
+        shadows:[Shadow(color:Colors.black87,blurRadius:3,offset:Offset(0,1))])),
+      maxLines:1,ellipsis:'…',textDirection:TextDirection.ltr)..layout(maxWidth:90);
+    label.paint(canvas,Offset(foot.dx-label.width/2,foot.dy+4));
   }
 
   void _drawObject(Canvas canvas, JsonMap object) {
@@ -5304,30 +6050,95 @@ class _SceneAssetPainter extends CustomPainter {
     }
   }
 
-  void _drawPlayer(Canvas canvas) => _drawCharacter(
-        canvas,
-        player: player,
-        facing: facing,
-        walkPhase: walkPhase,
-        walkStrength: walkStrength,
-        idlePhase: idlePhase,
-      );
+  void _drawPlayer(Canvas canvas) {
+    void draw(String pose,dynamic sprite,double opacity) {
+      if (opacity <= 0) return;
+      if (opacity < 1) { canvas.saveLayer(null,Paint()..color=Colors.white.withOpacity(opacity)); } else { canvas.save(); }
+      if (pose != 'stand' && sprite != null && playerImage != null) {
+        final ground = metrics.project(player.dx,player.dy,.03);
+        final standing = novelSceneStandingSize(canvasSize:metrics.canvasSize,
+          imageSize:Size(playerImage.width.toDouble(),playerImage.height.toDouble()),
+          groundWidth:metrics.groundWidth,sideScroll:metrics.sideScroll,stage:_sceneMap(floorSpec['stage']));
+        final rect = novelScenePoseRect(ground:ground,
+          standingSize:Size(playerImage.width.toDouble(),playerImage.height.toDouble()),
+          spriteSize:Size(sprite.width.toDouble(),sprite.height.toDouble()),
+          standingDrawWidth:standing.width,pose:pose);
+        paintNovelSceneGroundShadow(canvas,ground,rect.size);
+        canvas.saveLayer(rect.inflate(2),_characterAmbientPaint());
+        if (facing == 'W') { canvas.translate(ground.dx*2,0); canvas.scale(-1,1); }
+        canvas.drawImageRect(sprite,Rect.fromLTWH(0,0,sprite.width.toDouble(),sprite.height.toDouble()),
+          rect,Paint()..filterQuality=FilterQuality.high);
+        canvas.restore();
+      } else {
+        _drawCharacter(canvas,player:player,facing:facing,walkPhase:walkPhase,
+          walkStrength:walkStrength,idlePhase:idlePhase);
+      }
+      canvas.restore();
+    }
+    final t = playerPoseMix.clamp(0.0,1.0).toDouble();
+    final eased = t*t*(3-2*t);
+    if (eased < 1) draw(previousPlayerPose,previousPlayerPoseImage,1-eased);
+    draw(playerPose,playerPoseImage,eased);
+  }
 
   /// NPC 先完全复用主角的立绘与走路/待机动画，只是换了位置与状态。
+  Paint _characterAmbientPaint() {
+    // Very subtle ground bounce; existing nightMix layer supplies night exposure.
+    final tint = Color.lerp(novelSceneAmbientTint(floorImage), const Color(0xFFF1F4F9), nightMix * .25)!;
+    return Paint()..colorFilter = ColorFilter.mode(tint, BlendMode.modulate);
+  }
+
   void _drawNpc(Canvas canvas, _SceneNpc npc) {
-    _drawCharacter(
+    if (npc.departureOpacity < 1) canvas.saveLayer(null, Paint()..color = Colors.white.withOpacity(npc.departureOpacity));
+    void draw(String pose, dynamic sprite, double opacity) {
+      if (opacity <= 0) return;
+      if (opacity < 1) canvas.saveLayer(null, Paint()..color = Colors.white.withOpacity(opacity));
+      if (pose != 'stand' && sprite != null && npc.image != null) {
+        final p = metrics.project(npc.position.dx, npc.position.dy, .03);
+        final width = novelSceneStandingSize(canvasSize: metrics.canvasSize,
+            imageSize: Size(npc.image.width.toDouble(), npc.image.height.toDouble()),
+            groundWidth: metrics.groundWidth, sideScroll: metrics.sideScroll,
+            stage: _sceneMap(floorSpec['stage'])).width;
+        final rect = novelScenePoseRect(ground: p,
+            standingSize: Size(npc.image.width.toDouble(), npc.image.height.toDouble()),
+            spriteSize: Size(sprite.width.toDouble(), sprite.height.toDouble()),
+            standingDrawWidth: width, pose: pose);
+        paintNovelSceneGroundShadow(canvas, p, rect.size);
+        canvas.saveLayer(rect.inflate(2), _characterAmbientPaint());
+        canvas.save();
+        if (npc.facing == 'W') { canvas.translate(p.dx * 2, 0); canvas.scale(-1, 1); }
+        canvas.drawImageRect(sprite, Rect.fromLTWH(0, 0, sprite.width.toDouble(), sprite.height.toDouble()),
+            rect, Paint()..filterQuality = FilterQuality.high);
+        canvas.restore();
+        canvas.restore();
+      } else {
+        _drawCharacter(
       canvas,
       player: npc.position,
       facing: npc.facing,
       walkPhase: npc.walkPhase,
       walkStrength: npc.walkStrength,
       idlePhase: npc.idlePhase,
-    );
+      characterImage: npc.image,
+      characterIsAvatar: npc.isAvatar,
+      useCharacterImage: npc.actor != null,
+        );
+      }
+      if (opacity < 1) canvas.restore();
+    }
+    if (npc.poseTransition < .5) {
+      draw(npc.previousPose, npc.previousPoseImage, 1 - npc.poseTransition * 2);
+    } else {
+      draw(npc.pose, npc.poseImage, (npc.poseTransition * 2 - 1).clamp(0.0, 1.0));
+    }
     if (npc.fixed) _drawNpcLabel(canvas, npc);
+    if (npc.departureOpacity < 1) canvas.restore();
   }
 
   /// 商人头顶的名牌（路人不显示，避免画面杂乱）。
   double _npcHeadY(_SceneNpc npc) {
+    final playerImage = npc.actor == null ? this.playerImage : npc.image;
+    final isFallbackPlayer = npc.actor == null ? this.isFallbackPlayer : npc.isAvatar;
     final p = metrics.project(npc.position.dx, npc.position.dy, .03);
     double headY;
     if (playerImage == null) {
@@ -5337,12 +6148,15 @@ class _SceneAssetPainter extends CustomPainter {
     } else {
       final sw = (playerImage.width as int).toDouble();
       final sh = (playerImage.height as int).toDouble();
-      final scale = metrics.sideScroll ? 1.40 : 1.20;
-      final base = (metrics.groundWidth * .052 * scale)
-          .clamp(58.0, metrics.sideScroll ? 126.0 : 106.0)
-          .toDouble();
-      final drawWidth = base * 0.81;
-      headY = p.dy - drawWidth * sh / sw * .93;
+      final drawWidth = novelSceneStandingSize(canvasSize: metrics.canvasSize,
+          imageSize: Size(sw, sh), groundWidth: metrics.groundWidth,
+          sideScroll: metrics.sideScroll, stage: _sceneMap(floorSpec['stage'])).width;
+      headY = p.dy - drawWidth * sh / sw * novelSceneCharacterFootAnchor(playerImage);
+      if (npc.pose != 'stand' && npc.poseImage != null) {
+        headY = novelScenePoseRect(ground: p, standingSize: Size(sw, sh),
+            spriteSize: Size(npc.poseImage.width.toDouble(), npc.poseImage.height.toDouble()),
+            standingDrawWidth: drawWidth, pose: npc.pose).top;
+      }
     }
     return headY;
   }
@@ -5405,11 +6219,29 @@ class _SceneAssetPainter extends CustomPainter {
   }
 
   void _drawNpcBubbles(Canvas canvas) {
-    for (final npc in npcs) {
-      final text = npc.line;
-      if (text == null) continue;
-      final fadeIn = (npc.lineAge / .18).clamp(0.0, 1.0).toDouble();
-      final fadeOut = (npc.lineLeft / .35).clamp(0.0, 1.0).toDouble();
+    final dialogue = novelSceneConversation.value;
+    final live = novelSceneConversationActive(dialogue,DateTime.now().millisecondsSinceEpoch,
+        sceneId:sceneId);
+    final playerBubble = _SceneNpc(id: 'player-dialogue', name: '', fixed: false, position: player)
+      ..line = live ? dialogue['player_text'] as String? : null
+      ..lineAge = 1 ..lineLeft = 2 ..image = playerImage;
+    for (final npc in [...npcs, playerBubble]) {
+      final isDialogue = npc.id == 'player-dialogue' ||
+        (live && asJsonList(dialogue['replies']).any((r) => '${r['id']}' == npc.id));
+      if (!isDialogue && live) continue;
+      final playback=isDialogue ? novelSceneBubblePlayback(dialogue,npc.id,
+          DateTime.now().millisecondsSinceEpoch) : null;
+      if(isDialogue && playback==null) continue;
+      final private = playback?.isPrivate ?? false;
+      final elapsedMs=(npc.lineAge*1000).floor();
+      final pages=novelSceneBubblePages(npc.line ?? '',private:private);
+      final page=elapsedMs~/novelSceneBubblePageMilliseconds;
+      if(!isDialogue && (page<0 || page>=pages.length))continue;
+      final text=playback?.text ?? pages[page];
+      if(text.trim().isEmpty)continue;
+      final pageAge=playback?.age ?? (elapsedMs%novelSceneBubblePageMilliseconds)/1000.0;
+      final fadeIn = (pageAge / .18).clamp(0.0, 1.0).toDouble();
+      final fadeOut = ((novelSceneBubblePageMilliseconds/1000.0 - pageAge) / .20).clamp(0.0, 1.0).toDouble();
       final alpha = math.min(fadeIn, fadeOut);
       if (alpha <= 0) continue;
 
@@ -5422,21 +6254,20 @@ class _SceneAssetPainter extends CustomPainter {
         text: TextSpan(
           text: text,
           style: TextStyle(
-            color: Color.fromRGBO(34, 38, 43, alpha),
-            fontSize: 12,
+            color: private ? Color.fromRGBO(255, 255, 255, alpha) : Color.fromRGBO(34, 38, 43, alpha),
+            fontSize: private ? 13 : 12,
             height: 1.3,
             fontWeight: FontWeight.w600,
           ),
         ),
         textDirection: TextDirection.ltr,
         maxLines: 3,
-        ellipsis: '…',
-      )..layout(maxWidth: 136);
+      )..layout(maxWidth: private ? 168 : 136);
 
       const padX = 10.0;
       const padY = 7.0;
       const tail = 7.0;
-      final bw = tp.width + padX * 2;
+      final bw = math.max(tp.width + padX * 2, private ? 40.0 : 0.0);
       final bh = tp.height + padY * 2;
       final body = RRect.fromRectAndRadius(
         Rect.fromLTWH(p.dx - bw / 2, tailTipY - tail - bh, bw, bh),
@@ -5452,10 +6283,20 @@ class _SceneAssetPainter extends CustomPainter {
         ..color = Color.fromRGBO(0, 0, 0, .22 * alpha)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0);
       canvas.drawRRect(body.shift(const Offset(0, 1.5)), shadow);
-      final fill = Paint()..color = Color.fromRGBO(255, 255, 255, .97 * alpha);
+      final fill = Paint()..color = (private ? Color.fromRGBO(22, 22, 24, .98 * alpha) : Color.fromRGBO(255, 255, 255, .97 * alpha));
       canvas.drawRRect(body, fill);
       canvas.drawPath(tailPath, fill);
-      tp.paint(canvas, Offset(body.left + padX, body.top + padY));
+      if (npc.id != 'player-dialogue') {
+        final visible=novelSceneTypewriterText(text,pageAge);
+        final originalStyle=(tp.text as TextSpan).style;
+        tp.text=TextSpan(style:originalStyle,children:[
+          TextSpan(text:visible),
+          TextSpan(text:text.substring(visible.length),style:const TextStyle(color:Colors.transparent)),
+        ]);
+        tp.layout(maxWidth:private ? 168 : 136);
+      }
+      tp.paint(canvas, Offset(body.left + (bw-tp.width)/2, body.top + padY));
+      tp.dispose();
     }
   }
 
@@ -5492,40 +6333,26 @@ class _SceneAssetPainter extends CustomPainter {
     required double walkPhase,
     required double walkStrength,
     required double idlePhase,
+    dynamic characterImage,
+    bool characterIsAvatar = false,
+    bool useCharacterImage = false,
   }) {
+    final playerImage = useCharacterImage ? characterImage : this.playerImage;
+    final isFallbackPlayer = useCharacterImage ? characterIsAvatar : this.isFallbackPlayer;
     final p = metrics.project(player.dx, player.dy, .03);
     
     final cycle = math.sin(walkPhase);
     final isMoving = walkStrength > .01;
     final idleWave = isMoving ? 0.0 : (1.0 - math.cos(idlePhase)) * .5;
-    final idleUpperLift = idleWave * 1.0;
-    final idleUpperStretch = 1.0 + idleWave * .004;
-    
-    // 1. 沉稳的上下起伏幅度
-    final bob = isMoving
-        ? -math.pow(cycle.abs(), 1.55).toDouble() * 2.2 * walkStrength
-        : 0.0;
-
-    final lift = isMoving
-        ? (-bob / (2.2 * walkStrength)).clamp(0.0, 1.0).toDouble()
-        : 0.0;
-        
-    // 🌟 强化版阴影参数
-    final shadowScale = 1.0 - lift * 0.25; 
-    final shadowAlpha = (0.65 - lift * 0.25).clamp(0.15, 0.75).toDouble();
-    final playerShadowWidth = (metrics.tileWidth * 1.25 * shadowScale * 0.9).clamp(28.0, 58.0).toDouble();
-    final playerShadowHeight = (metrics.tileHeight * .38 * shadowScale * 0.9).clamp(7.0, 18.0).toDouble();
-    
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(p.dx, p.dy + metrics.tileHeight * .07),
-        width: playerShadowWidth,
-        height: playerShadowHeight,
-      ),
-      Paint()
-        ..color = Color.fromRGBO(0, 0, 0, shadowAlpha)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.2),
-    );
+    final bodySize = playerImage != null && !isFallbackPlayer
+        ? novelSceneStandingSize(canvasSize: metrics.canvasSize,
+            imageSize: Size(playerImage.width.toDouble(), playerImage.height.toDouble()),
+            groundWidth: metrics.groundWidth, sideScroll: metrics.sideScroll,
+            stage: _sceneMap(floorSpec['stage']))
+        : const Size(56, 112);
+    final bob = isMoving ? -math.pow(cycle.abs(), 1.55).toDouble() * 2.2 * walkStrength : 0.0;
+    final idleUpperLift = idleWave * .4;
+    paintNovelSceneGroundShadow(canvas, p, bodySize, lift: isMoving ? cycle.abs() : 0);
 
     if (playerImage != null) {
       final sourceWidth = (playerImage.width as int).toDouble();
@@ -5536,13 +6363,10 @@ class _SceneAssetPainter extends CustomPainter {
       canvas.translate(p.dx, p.dy + bob); 
 
       if (isMoving) {
-        final leanForward = 0.045 * walkStrength; 
-        final swayAngle = math.cos(walkPhase) * 0.02 * walkStrength + leanForward;
-        canvas.rotate(swayAngle);
+        canvas.rotate(.008 * walkStrength * faceSign);
       }
 
-      final squash = isMoving ? (bob * 0.012) : 0.0; 
-      canvas.scale(faceSign, 1.0 + squash);
+      canvas.scale(faceSign, 1.0 + (isMoving ? bob * .012 : 0));
 
       if (isFallbackPlayer) {
         final radius = metrics.tileWidth * 0.45; 
@@ -5577,180 +6401,23 @@ class _SceneAssetPainter extends CustomPainter {
             ..strokeWidth = 1.2,
         );
       } else {
-        final playerDisplayScale = metrics.sideScroll ? 1.40 : 1.20;
-        final baseDrawWidth = (metrics.groundWidth * .052 * playerDisplayScale)
-            .clamp(58.0, metrics.sideScroll ? 126.0 : 106.0)
-            .toDouble();
-        
-        // 缩小 10%（原系数 0.90 改为 0.81）
-        final drawWidth = baseDrawWidth * 0.81;
-        final drawHeight = drawWidth * sourceHeight / sourceWidth;
-        final sourceRect = Rect.fromLTWH(0, 0, sourceWidth, sourceHeight);
-        final destination = Rect.fromLTWH(
-          -drawWidth / 2,
-          -drawHeight * .93,
-          drawWidth,
-          drawHeight,
-        );
-        final imagePaint = Paint()..filterQuality = FilterQuality.high;
+        final standingSize = novelSceneStandingSize(canvasSize: metrics.canvasSize,
+            imageSize: Size(sourceWidth, sourceHeight), groundWidth: metrics.groundWidth,
+            sideScroll: metrics.sideScroll, stage: _sceneMap(floorSpec['stage']));
+        final drawWidth = standingSize.width;
+        final drawHeight = standingSize.height;
+        final breathingHeight = drawHeight * (1 + idleWave * .002);
+        final destination = Rect.fromLTWH(-drawWidth / 2, -breathingHeight * novelSceneCharacterFootAnchor(playerImage),
+            drawWidth, breathingHeight);
+        canvas.saveLayer(destination.inflate(3), _characterAmbientPaint());
+        paintNovelSceneCharacter(canvas, playerImage, destination,
+            phase: walkPhase, strength: isMoving ? walkStrength : 0);
+        canvas.drawRect(destination, Paint()
+          ..blendMode = BlendMode.srcATop
+          ..shader = ui.Gradient.linear(destination.topCenter, destination.bottomCenter,
+            const [Color(0x001E241D), Color(0x001E241D), Color(0x201E241D)], [0, .86, 1]));
+        canvas.restore();
 
-        if (!isMoving) {
-          final idleSplit = destination.top + destination.height * .56;
-          final idleOverlap = destination.height * .04;
-
-          canvas.save();
-          canvas.clipRect(
-            Rect.fromLTRB(
-              destination.left - 2,
-              idleSplit - idleOverlap,
-              destination.right + 2,
-              destination.bottom + 2,
-            ),
-          );
-          canvas.drawImageRect(
-            playerImage,
-            sourceRect,
-            destination,
-            imagePaint,
-          );
-          canvas.restore();
-
-          canvas.save();
-          canvas.clipRect(
-            Rect.fromLTRB(
-              destination.left - 2,
-              destination.top - 3,
-              destination.right + 2,
-              idleSplit + idleOverlap,
-            ),
-          );
-          canvas.translate(0, -idleUpperLift);
-          canvas.translate(0, idleSplit);
-          canvas.scale(1.0, idleUpperStretch);
-          canvas.translate(0, -idleSplit);
-          canvas.drawImageRect(
-            playerImage,
-            sourceRect,
-            destination,
-            imagePaint,
-          );
-          canvas.restore();
-        } else {
-          final legTop = destination.top + destination.height * .70;
-          final overlap = destination.height * .025;
-          final centerX = destination.center.dx;
-
-          final phase01 = (math.sin(walkPhase) + 1.0) * .5;
-          final stridePhase = math.cos(walkPhase);
-
-          void drawLeg(
-            double left,
-            double right,
-            double footAlpha,
-            double liftY,
-            double strideX,
-            double backness, // 新增：当前腿往后退的程度 (0.0 到 1.0)
-          ) {
-            final bounds = Rect.fromLTRB(
-              left,
-              legTop - overlap,
-              right,
-              destination.bottom,
-            );
-            canvas.saveLayer(bounds, Paint());
-            canvas.save();
-            canvas.clipRect(bounds);
-            
-            // 🌟 加入景深透视和阴影：往后跨的腿会稍微缩小并变暗
-            final scale = 1.0 - backness * 0.05; 
-            final darken = backness * 0.35; 
-            
-            final legCenterX = left + (right - left) / 2;
-            // 改变缩放中心，使形变从大腿根部开始
-            canvas.translate(legCenterX + strideX, legTop - liftY);
-            canvas.scale(scale, scale);
-            canvas.translate(-legCenterX, -legTop);
-
-            canvas.drawImageRect(playerImage, sourceRect, destination, imagePaint);
-            
-            // 为处于后方的腿绘制黑色遮罩（变暗）
-            if (darken > 0.01) {
-              canvas.drawRect(
-                destination, 
-                Paint()
-                  ..color = Colors.black.withOpacity(darken)
-                  ..blendMode = BlendMode.srcATop
-              );
-            }
-            canvas.restore();
-
-            canvas.drawRect(
-              bounds,
-              Paint()
-                ..shader = LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: <Color>[
-                    Colors.white,
-                    Color.fromRGBO(255, 255, 255, footAlpha),
-                  ],
-                ).createShader(bounds)
-                ..blendMode = BlendMode.dstIn,
-            );
-            canvas.restore();
-          }
-
-          // 计算左右两腿分别往后的程度
-          final leftBackness = math.max(0.0, -stridePhase);
-          final rightBackness = math.max(0.0, stridePhase);
-
-          drawLeg(
-            destination.left,
-            centerX,
-            .20 + .80 * phase01,
-            (1.0 - phase01) * 6.0 * walkStrength,
-            stridePhase * 5.0 * walkStrength,
-            leftBackness,
-          );
-          drawLeg(
-            centerX,
-            destination.right,
-            .20 + .80 * (1.0 - phase01),
-            phase01 * 6.0 * walkStrength,
-            -stridePhase * 5.0 * walkStrength,
-            rightBackness,
-          );
-
-          // 🌟 上半身羽化过渡：用渐变遮罩取代原本生硬的 clipRect
-          final upperBounds = Rect.fromLTRB(
-            destination.left - 2,
-            destination.top - 2,
-            destination.right + 2,
-            legTop + overlap + 6, // 稍微向下延伸以包覆渐变区域
-          );
-          
-          canvas.saveLayer(upperBounds, Paint());
-          canvas.drawImageRect(playerImage, sourceRect, destination, imagePaint);
-          
-          final gradientHeight = upperBounds.height;
-          final solidStop = ((legTop - overlap) - upperBounds.top) / gradientHeight;
-          canvas.drawRect(
-            upperBounds,
-            Paint()
-              ..shader = LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: [0.0, solidStop.clamp(0.0, 1.0), 1.0],
-                colors: const <Color>[
-                  Colors.white,
-                  Colors.white,
-                  Colors.transparent, // 底部渐隐，柔和地融入下方的双腿
-                ],
-              ).createShader(upperBounds)
-              ..blendMode = BlendMode.dstIn,
-          );
-          canvas.restore();
-        }
       }
       canvas.restore();
     }
@@ -5758,6 +6425,7 @@ class _SceneAssetPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SceneAssetPainter oldDelegate) {
+    if (oldDelegate.sceneId != sceneId) return true;
     // dustParticles is the same mutable list instance across frames (the
     // state field is mutated in place, never reassigned), so it can't be
     // compared by value here. While it's non-empty the particles are still
@@ -5768,8 +6436,18 @@ class _SceneAssetPainter extends CustomPainter {
     }
     // NPC 列表同样是原地修改的，存在时每次 setState 都要重绘。
     if (npcs.isNotEmpty || oldDelegate.npcs.isNotEmpty) return true;
+    if (groundItems.isNotEmpty || oldDelegate.groundItems.isNotEmpty) return true;
     if (navMarkers.isNotEmpty || oldDelegate.navMarkers.isNotEmpty) return true;
-    return oldDelegate.player != player ||
+    return oldDelegate.playerPoseMix != playerPoseMix ||
+        oldDelegate.previousPlayerPose != previousPlayerPose ||
+        !identical(oldDelegate.previousPlayerPoseImage,previousPlayerPoseImage) ||
+        oldDelegate.playerPose != playerPose ||
+        !identical(oldDelegate.playerPoseImage,playerPoseImage) ||
+        oldDelegate.waterSeconds != waterSeconds ||
+        !identical(oldDelegate.waterEffect, waterEffect) ||
+        oldDelegate.nightMix != nightMix ||
+        !identical(oldDelegate.nightFloorImage, nightFloorImage) ||
+        oldDelegate.player != player ||
         oldDelegate.facing != facing ||
         oldDelegate.walkPhase != walkPhase ||
         oldDelegate.walkStrength != walkStrength ||

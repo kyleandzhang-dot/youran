@@ -78,6 +78,8 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
   /// -1 表示当前没有真正激活的剧情。
   int _selectedGameIndex = -1;
   DrawerModule _selectedModule = DrawerModule.world;
+  bool _userPickedModule = false;
+  final DiscoverFeedController _discoverController = DiscoverFeedController();
 
   /// 只有用户点击剧情并且 setActiveScenario 成功后，才允许关闭空 Shell 的左侧抽屉。
   bool _scenarioSelectionCommitted = false;
@@ -120,6 +122,7 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     _creationPollEpoch++;
+    _discoverController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -225,10 +228,20 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
 
     if (_isLoggedIn) {
       await _refreshUserData(focusScenarioId: widget.activeScenarioId);
+    } else {
+      // 避免未登录分支在 initState 同步执行 setState 触发首帧异常。
+      await Future<void>.value();
     }
 
     if (!mounted) return;
-    setState(() => _loaded = true);
+    setState(() {
+      _loaded = true;
+      // 首页未进入剧本且没有任何本地世界时，优先默认落在「发现」页，
+      // 让右侧直接展示公开剧本广场，避免打开后右侧空荡或黑屏。
+      if (_mustKeepDrawerOpen && !_userPickedModule && _games.isEmpty) {
+        _selectedModule = DrawerModule.discover;
+      }
+    });
     _maybeAutoOpenDrawer();
     if (_isLoggedIn) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -363,6 +376,10 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
       setState(() {
         _games = games;
         _selectedGameIndex = selectedIndex;
+        if (_mustKeepDrawerOpen && !_userPickedModule) {
+          _selectedModule =
+              games.isEmpty ? DrawerModule.discover : DrawerModule.world;
+        }
       });
     } catch (error) {
       debugPrint('GameShell home data failed: $error');
@@ -872,6 +889,45 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
               status == 'stale' ||
               status == 'superseded' ||
               status == 'cancelled') {
+            final resumeRequest = statusData['resume_request'];
+            if (status == 'failed' && resumeRequest is Map) {
+              final resume = await showDialog<bool>(
+                context: context,
+                barrierDismissible: false,
+                builder: (dialogContext) => AlertDialog(
+                  title: const Text('生成暂时中断'),
+                  content: const Text('已保存完成的阶段。继续生成会从中断处重试，不会再次扣除创建积分。'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialogContext, false),
+                      child: const Text('结束本次创建'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(dialogContext, true),
+                      child: const Text('继续生成'),
+                    ),
+                  ],
+                ),
+              );
+              if (!mounted || pollEpoch != _creationPollEpoch) return;
+              if (resume == null) return;
+              if (resume) {
+                await ApiClient.instance.post(
+                  '/chat/ai/generate-scenario/submit',
+                  body: Map<String, dynamic>.from(resumeRequest),
+                );
+                if (!mounted || pollEpoch != _creationPollEpoch) return;
+                setState(() {
+                  _createWorldStep = '正在恢复已保存的生成阶段...';
+                  _createWorldError = false;
+                });
+                await Future<void>.delayed(const Duration(seconds: 2));
+                continue;
+              }
+              await _acknowledgeCreationTask(normalizedTaskId);
+              _clearLocalCreationState();
+              return;
+            }
             final backendMessage = statusData['error']?.toString().trim();
             var fallbackMessage = '世界创建失败，请稍后重试';
             if (status == 'stale') {
@@ -1072,8 +1128,36 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
     }
   }
 
+  Widget _buildHomeRightPane() {
+    final showDiscover = _selectedModule == DrawerModule.discover ||
+        (_selectedModule == DrawerModule.mine && _games.isEmpty);
+    if (showDiscover) {
+      return DiscoverRightPane(
+        controller: _discoverController,
+        isLoggedIn: _isLoggedIn,
+        currentUserId: _isLoggedIn ? _userId : null,
+        onScenarioLaunch: _onScenarioLaunch,
+      );
+    }
+
+    return WorldsRightPane(
+      games: _games,
+      selectedGameIndex: _selectedGameIndex,
+      onGameSelected: _onGameSelected,
+      onEditWorld: _onEditWorld,
+      onCreateWorld: _onCreateWorld,
+      onGoDiscover: () => setState(() {
+        _userPickedModule = true;
+        _selectedModule = DrawerModule.discover;
+      }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final useSplitHomeLayout =
+        _mustKeepDrawerOpen && MediaQuery.sizeOf(context).width >= 600;
+
     // 同一套导航：剧情中走 Scaffold.drawer，没选世界时固定为不透明侧栏。
     GameDrawer buildDrawer(GameDrawerPresentation presentation) => GameDrawer(
       presentation: presentation,
@@ -1100,11 +1184,16 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
       currentUserId: _isLoggedIn ? _userId : null,
       onScenarioLaunch: _onScenarioLaunch,
       selectedModule: _selectedModule,
-      onModuleSelected: (module) => setState(() => _selectedModule = module),
+      onModuleSelected: (module) => setState(() {
+        _userPickedModule = true;
+        _selectedModule = module;
+      }),
       isCreatingWorld: _isCreatingWorld,
       createWorldProgress: _createWorldProgress,
       createWorldStep: _createWorldStep,
       createWorldError: _createWorldError,
+      discoverController: _discoverController,
+      splitDiscoverMode: useSplitHomeLayout,
     );
 
     final pageBody = widget.builder(
@@ -1113,33 +1202,39 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
     );
 
     // 空 Shell 且没有已激活剧情时，左侧栏直接固定在页面上。
-    // 这样点击遮罩、返回键、侧滑都无法把它关闭；
-    // 用户必须真正选择一个剧情并激活成功后才会解锁。
+    // 宽屏下右侧直接展示「发现」或「我的世界」内容，不再保留黑屏遮罩。
     if (_loaded && _mustKeepDrawerOpen) {
       return PopScope(
         canPop: false,
         child: Scaffold(
           key: _scaffoldKey,
           resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
-          backgroundColor: const Color(0xFF171918),
-          body: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              pageBody,
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {},
-                child: ColoredBox(
-                  color: Colors.black.withOpacity(.58),
+          backgroundColor: const Color(0xFF0D100E),
+          body: useSplitHomeLayout
+              ? Row(
+                  children: <Widget>[
+                    buildDrawer(GameDrawerPresentation.sidebar),
+                    Expanded(child: _buildHomeRightPane()),
+                  ],
+                )
+              : Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    pageBody,
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {},
+                      child: ColoredBox(
+                        color: Colors.black.withOpacity(.58),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      // 不再外包 SizedBox，宽度和不透明深色底由 sidebar 自己决定
+                      child: buildDrawer(GameDrawerPresentation.sidebar),
+                    ),
+                  ],
                 ),
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                // 不再外包 SizedBox，宽度和不透明深色底由 sidebar 自己决定
-                child: buildDrawer(GameDrawerPresentation.sidebar),
-              ),
-            ],
-          ),
         ),
       );
     }

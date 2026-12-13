@@ -16,6 +16,8 @@ class NovelSceneBarkActor {
     this.priority = 50,
     this.source = '',
     this.ephemeral = false,
+    this.sceneBehavior = const <String, dynamic>{},
+    this.poseAssets = const <String, dynamic>{},
   });
 
   final String id;
@@ -29,6 +31,8 @@ class NovelSceneBarkActor {
   final String source;
   /// true 只表示结算窗口中的临时候选；仍然可以点击，不等于已永久在场。
   final bool ephemeral;
+  final Map<String, dynamic> sceneBehavior;
+  final Map<String, dynamic> poseAssets;
 
   String get cleanName => name.trim();
 
@@ -77,6 +81,8 @@ class NovelSceneBarkActor {
         'priority': priority,
         if (source.trim().isNotEmpty) 'source': source,
         if (ephemeral) 'ephemeral': true,
+        'scene_behavior': sceneBehavior,
+        'pose_assets': poseAssets,
       };
 
   static Map<String, dynamic> _mapOf(dynamic value) {
@@ -199,6 +205,8 @@ class NovelSceneBarkActor {
           priority: priority,
           source: source,
           ephemeral: ephemeral,
+          sceneBehavior: _mapOf(raw['scene_behavior']),
+          poseAssets: _mapOf(raw['pose_assets']),
         ),
       );
     }

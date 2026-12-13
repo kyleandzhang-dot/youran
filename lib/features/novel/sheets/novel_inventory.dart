@@ -95,7 +95,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
   String busy = '';
   bool _skillsExpanded = false;
   bool _equippedExpanded = false;
-  int _filterIndex = 0; // 0: 剧情, 1: 穿戴, 2: 道具
+  int _filterIndex = 0; // 0: 装备, 1: 任务道具, 2: 道具, 3: 商城道具
 
   static const Set<String> _wearableTypes = <String>{
     'weapon',
@@ -141,7 +141,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
           : '${item.itemType.trim()}:${item.name.trim()}';
       if (seen.add(key)) result.add(item);
     }
-    return result;
+    return novelInventoryDisplayItems(result);
   }
 
   String _itemSlot(NovelInventoryItem item) {
@@ -174,9 +174,9 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
 
   String _typeLabel(String type) {
     return switch (type.trim().toLowerCase()) {
-      'consumable' => '消耗品',
+      'consumable' => '道具',
       'material' => '材料',
-      'quest' => '剧情物品',
+      'quest' => '任务道具',
       'gift' => '赠礼',
       'blind_box' => '特殊物品',
       'lucky_card' => '特殊物品',
@@ -560,6 +560,8 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
     var enhancement = _equipmentEnhancement(item);
     var enhanceStoneQuantity = _enhanceStoneQuantity();
     var enhancing = false;
+    var generatingModel = false;
+    var displayItem = item;
     var flashText = '';
     bool? flashSuccess;
     var flashSerial = 0;
@@ -720,7 +722,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: <Widget>[
                                           Text(
-                                            item.name,
+                                            item.inventoryDisplayName,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
@@ -738,7 +740,9 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                                               Text(
                                                 wearable
                                                     ? '品质 $quality · ${affixes.length}条词条'
-                                                    : '品质 $quality',
+                                                    : item.potionEffect.isNotEmpty
+                                                        ? '等级 Lv.$quality'
+                                                        : '品质 $quality',
                                                 style: const TextStyle(
                                                   color: _inventoryMuted,
                                                   fontSize: 10.3,
@@ -796,6 +800,34 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: <Widget>[
+                                      if (displayItem.proceduralModelKey.isNotEmpty || displayItem.hasGeneratedModel) ...[
+                                        SizedBox(height: 170, width: double.infinity,
+                                          child: ItemModelPreview(modelKey: displayItem.proceduralModelKey, asset: displayItem.visualAsset, spec: displayItem.generatedModelSpec)),
+                                        const SizedBox(height: 8),
+                                      ],
+                                      if (item.canReference && item.potionEffect.isEmpty && !wearable && !displayItem.hasGeneratedModel)
+                                        TextButton.icon(
+                                          onPressed: generatingModel ? null : () async {
+                                            setDialogState(() => generatingModel = true);
+                                            try {
+                                              await widget.controller.generateItemModel(item);
+                                              if (!dialogContext.mounted) return;
+                                              final updated = widget.controller.inventory.storyItems
+                                                  .where((entry) => entry.id == item.id).firstOrNull;
+                                              setDialogState(() { displayItem = updated ?? item; });
+                                            } catch (error) {
+                                              if (dialogContext.mounted) showFlash(success: false,
+                                                text: error is NovelBackendException ? error.message : '外观生成失败，请稍后重试');
+                                            } finally {
+                                              if (dialogContext.mounted) setDialogState(() => generatingModel = false);
+                                            }
+                                          },
+                                          icon: generatingModel
+                                              ? const SizedBox(width: 14, height: 14,
+                                                  child: CircularProgressIndicator(strokeWidth: 2))
+                                              : const Icon(Icons.view_in_ar_rounded, size: 18),
+                                          label: Text(generatingModel ? '正在生成外观…' : '生成物品外观'),
+                                        ),
                                       Text(
                                         item.description.trim().isEmpty
                                             ? '暂无详细描述'
@@ -1334,7 +1366,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                       children: <Widget>[
                         Flexible(
                           child: Text(
-                            item.name,
+                            item.inventoryDisplayName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -1664,17 +1696,10 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
         final skills = _skills(host);
         final backpackItems = items.where((item) => !item.isEquipped).toList();
         final filteredItems = backpackItems.where((item) {
-          if (_filterIndex == 1) return _isWearable(item);
-          if (_filterIndex == 2) return !_isWearable(item) && _inventoryItemImageSource(item).isNotEmpty;
-          if (_filterIndex == 0) {
-            // “剧情”筛选逻辑：属于 storyItems、或者类型是 quest/story/material、或者没有图标的纯文本物品
-            final isStoryItem = data.storyItems.contains(item);
-            final type = item.itemType.trim().toLowerCase();
-            final isQuest = type == 'quest' || type == 'story' || type == 'material';
-            final noIconFallback = !_isWearable(item) && _inventoryItemImageSource(item).isEmpty;
-            return isStoryItem || isQuest || noIconFallback;
-          }
-          return false;
+          if (_isWearable(item)) return _filterIndex == 0;
+          if (item.isStoreItem) return _filterIndex == 3;
+          if (item.isQuestItem) return _filterIndex == 1;
+          return _filterIndex == 2;
         }).toList();
 
         return _InventoryBackdrop(
@@ -1758,11 +1783,13 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              _buildFilterBtn('剧情', 0, dense: dense),
+              _buildFilterBtn('装备', 0, dense: dense),
               const SizedBox(width: 4),
-              _buildFilterBtn('穿戴', 1, dense: dense),
+              _buildFilterBtn('任务道具', 1, dense: dense),
               const SizedBox(width: 4),
               _buildFilterBtn('道具', 2, dense: dense),
+              const SizedBox(width: 4),
+              _buildFilterBtn('商城道具', 3, dense: dense),
             ],
           ),
         ),
@@ -1780,7 +1807,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           padding: EdgeInsets.symmetric(
-            horizontal: dense ? 20 : 26,
+            horizontal: dense ? 8 : 12,
             vertical: dense ? 6 : 8,
           ),
           decoration: selected
@@ -2175,20 +2202,7 @@ class _InventoryHeader extends StatelessWidget {
 }
 
 String _inventoryItemImageSource(NovelInventoryItem item) {
-  final raw = item.raw;
-  for (final value in <dynamic>[
-    raw['image_asset'],
-    raw['imageAsset'],
-    raw['icon'],
-  ]) {
-    final source = stringValue(value).trim();
-    if (source.startsWith('assets/') ||
-        source.startsWith('http://') ||
-        source.startsWith('https://')) {
-      return source;
-    }
-  }
-
+  if (item.visualAsset.isNotEmpty) return item.visualAsset;
   return switch (item.itemType.trim().toLowerCase()) {
     'fate_card' => 'assets/images/fate_card.webp',
     'revert_card' => 'assets/images/revert_card.webp',
@@ -2237,7 +2251,9 @@ class _InventoryItemIcon extends StatelessWidget {
         borderRadius: BorderRadius.circular(5),
         border: Border.all(color: Colors.white.withOpacity(.07)),
       ),
-      child: source.startsWith('http://') || source.startsWith('https://')
+      child: source.startsWith(ItemModelRaster.prefix)
+          ? ItemModelIcon(source: source, fallback: fallback)
+          : source.startsWith('http://') || source.startsWith('https://')
           ? Image.network(
               source,
               fit: BoxFit.contain,
@@ -2527,7 +2543,7 @@ class _GameStyleInventoryRow extends StatelessWidget {
                       children: <Widget>[
                         Flexible(
                           child: Text(
-                            item.name,
+                            item.inventoryDisplayName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -2648,7 +2664,7 @@ class _GameStyleInventoryRow extends StatelessWidget {
                       )
                     : Align(
                         alignment: Alignment.centerLeft,
-                        child: item.quantity > 1
+                        child: (item.quantity > 1 || item.potionEffect.isNotEmpty)
                             ? Text(
                                 '×${item.quantity}',
                                 maxLines: 1,

@@ -442,6 +442,9 @@ class _SettingsPanelState extends State<_SettingsPanel> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
+        if(widget.controller.scenario?.title == '燃脉')
+          TextButton.icon(onPressed:()=>showRanmaiOpeningPreview(context),
+            icon:const Icon(Icons.movie_outlined),label:const Text('燃脉开场漫画 · 播放预览')),
         const _CleanSettingsHeader(
           icon: Icons.palette_outlined,
           title: '画面风格',

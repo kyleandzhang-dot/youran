@@ -8,6 +8,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'api_endpoint.dart';
 
 typedef UnauthorizedRefreshHandler = Future<String?> Function();
 
@@ -31,17 +33,13 @@ class ApiClient {
 
   static final ApiClient instance = ApiClient._();
 
-  /// 可在启动时使用：
-  /// flutter run --dart-define=API_BASE_URL=http://127.0.0.1:3000/api/v1上
-  ///    defaultValue: 'https://yoran.freedreamky.com/api/v1',
-  static const String _envBaseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://192.168.3.43:3000/api/v1',
-  );
+  /// Override with --dart-define=API_BASE_URL=... when needed.
+  static const String _envBaseUrl = String.fromEnvironment('API_BASE_URL');
 
   static final Object _suppressUnauthorizedRefreshZoneKey = Object();
 
-  static String get baseUrl => _trimTrailingSlash(_envBaseUrl);
+  static String get baseUrl => resolveApiBaseUrl(
+      configured: _envBaseUrl, pageUri: kIsWeb ? Uri.base : null);
 
   static String get webSocketBaseUrl {
     final uri = Uri.tryParse(baseUrl);
@@ -481,14 +479,6 @@ class ApiClient {
     }
 
     return '请求失败（HTTP $statusCode）';
-  }
-
-  static String _trimTrailingSlash(String value) {
-    var result = value.trim();
-    while (result.endsWith('/')) {
-      result = result.substring(0, result.length - 1);
-    }
-    return result;
   }
 
   String _queryValue(dynamic value) {

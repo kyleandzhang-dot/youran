@@ -139,6 +139,8 @@ Color _surroundQualityColor(int quality) {
 
 String _surroundRewardAsset(String itemType) {
   return switch (itemType.trim().toLowerCase()) {
+    'health_potion' => 'assets/images/health_potion.png',
+    'energy_potion' => 'assets/images/energy_potion.png',
     'score' => 'assets/images/xing.webp',
     'gift' => 'assets/images/gift.webp',
     'lucky_card' => 'assets/images/lucky_card.webp',

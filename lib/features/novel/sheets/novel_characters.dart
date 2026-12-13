@@ -779,7 +779,7 @@ class _CharacterShowcaseStageState extends State<_CharacterShowcaseStage> {
   Widget build(BuildContext context) {
     final fallbackAsset = widget.character.gender.trim() == '男'
         ? 'assets/images/portrait_male.png'
-        : 'assets/images/portrait_female.webp';
+        : 'assets/images/portrait_female.png';
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -807,7 +807,7 @@ class _CharacterShowcaseStageState extends State<_CharacterShowcaseStage> {
                   url: CdnUtil.resize(_portraitUrl, width: 800),
                   assetCandidates: <String>[
                     fallbackAsset,
-                    'assets/images/portrait_female.webp',
+                    'assets/images/portrait_female.png',
                     'assets/images/portrait_male.png',
                   ],
                   fit: BoxFit.contain,
@@ -946,7 +946,7 @@ class _CharacterShowcaseStageState extends State<_CharacterShowcaseStage> {
                                 url: CdnUtil.resize(_portraitUrl, width: 800),
                                 assetCandidates: <String>[
                                   fallbackAsset,
-                                  'assets/images/portrait_female.webp',
+                                  'assets/images/portrait_female.png',
                                   'assets/images/portrait_male.png',
                                 ],
                                 fit: BoxFit.contain,
@@ -1322,7 +1322,7 @@ class _CharacterQuickPortraitEditorState
 
     final fallbackAsset = character.gender.trim() == '男'
         ? 'assets/images/portrait_male.png'
-        : 'assets/images/portrait_female.webp';
+        : 'assets/images/portrait_female.png';
 
     final decision = await showGeneralDialog<bool>(
       context: context,
@@ -1391,7 +1391,7 @@ class _CharacterQuickPortraitEditorState
                                     url: portraitUrl,
                                     assetCandidates: <String>[
                                       fallbackAsset,
-                                      'assets/images/portrait_female.webp',
+                                      'assets/images/portrait_female.png',
                                       'assets/images/portrait_male.png',
                                     ],
                                     fit: BoxFit.contain,
@@ -1850,7 +1850,7 @@ class _CharacterThumbStrip extends StatelessWidget {
     Widget buildThumb(NovelCharacter character) {
       final selected = _keyOf(character) == selectedKey;
       final fallbackAsset = character.gender.trim() == '女'
-          ? 'assets/images/portrait_female.webp'
+          ? 'assets/images/portrait_female.png'
           : 'assets/images/portrait_male.png';
       final avatarImage = character.avatarUrl.trim();
       final portraitImage = character.portraitUrl.trim();
@@ -1895,7 +1895,7 @@ class _CharacterThumbStrip extends StatelessWidget {
                               url: CdnUtil.resize(portraitImage, width: 420),
                               assetCandidates: <String>[
                                 fallbackAsset,
-                                'assets/images/portrait_female.webp',
+                                'assets/images/portrait_female.png',
                                 'assets/images/portrait_male.png',
                               ],
                               fit: BoxFit.cover,
@@ -1931,7 +1931,7 @@ class _CharacterThumbStrip extends StatelessWidget {
                           url: resolvedAvatar,
                           assetCandidates: <String>[
                             fallbackAsset,
-                            'assets/images/portrait_female.webp',
+                            'assets/images/portrait_female.png',
                             'assets/images/portrait_male.png',
                           ],
                           fit: BoxFit.cover,

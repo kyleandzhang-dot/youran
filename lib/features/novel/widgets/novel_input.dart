@@ -20,6 +20,7 @@ class NovelInputBar extends StatefulWidget {
     this.targetActorAvatarUrl = '',
     this.targetActorPortraitUrl = '',
     this.targetActorPlaceholder = '',
+    this.targetActorMode = 'private',
     this.onClearTargetActor,
     this.onLayoutHeightChanged,
   });
@@ -38,6 +39,7 @@ class NovelInputBar extends StatefulWidget {
   final String targetActorAvatarUrl;
   final String targetActorPortraitUrl;
   final String targetActorPlaceholder;
+  final String targetActorMode;
   final VoidCallback? onClearTargetActor;
   /// 可选：输入区总高度发生变化时通知宿主。
   /// 宿主可据此同步增加剧情正文 / 选项区的 bottom inset，避免引用物品后发生遮挡。
@@ -54,6 +56,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
   late NovelAsrStreamService _asr;
 
   bool _hasText = false;
+  String? _externalReferenceId;
   bool _speechStarting = false;
   bool _isListening = false;
   bool _micHeld = false;
@@ -72,11 +75,25 @@ class _NovelInputBarState extends State<NovelInputBar> {
   final GlobalKey _textFieldKey = GlobalKey();
   double _lastReportedLayoutHeight = -1;
 
-  bool get _interactionEnabled =>
+  bool get _typingEnabled =>
       widget.enabled && !(widget.gameController?.forcedBattlePending ?? false);
+
+  bool get _interactionEnabled =>
+      _typingEnabled && !(widget.gameController?.isSceneTalking ?? false);
+
+  void _syncExternalReference() {
+    final item = widget.gameController?.interactionItem;
+    if (item != null) {
+      _referencedItemNames..clear()..add(item.name.trim());
+    } else if (_externalReferenceId != null) {
+      _referencedItemNames.clear();
+    }
+    _externalReferenceId = item?.id;
+  }
 
   void _onGameControllerChanged() {
     if (!mounted) return;
+    _syncExternalReference();
     if (widget.gameController?.forcedBattlePending == true) {
       _closeInventoryPicker();
       widget.focusNode.unfocus();
@@ -96,7 +113,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
   void _requestInputFocusAfterFrame() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
-          !_interactionEnabled ||
+          !_typingEnabled ||
           _isListening ||
           _micHeld ||
           _speechStarting ||
@@ -122,6 +139,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
     widget.controller.addListener(_update);
     widget.focusNode.addListener(_updateFocus);
     widget.gameController?.addListener(_onGameControllerChanged);
+    _syncExternalReference();
     _update();
   }
 
@@ -148,6 +166,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
     if (oldWidget.gameController != widget.gameController) {
       oldWidget.gameController?.removeListener(_onGameControllerChanged);
       widget.gameController?.addListener(_onGameControllerChanged);
+      _syncExternalReference();
     }
 
     if (oldWidget.enabled && !widget.enabled) {
@@ -212,69 +231,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
     };
   }
 
-  bool _isReferenceEquipment(NovelInventoryItem item) {
-    final type = item.itemType.trim().toLowerCase();
-    return const <String>{
-      'weapon',
-      'handheld',
-      'wearable',
-      'armor',
-      'accessory',
-      'head',
-      'face',
-      'upper',
-      'lower',
-      'feet',
-      'back',
-    }.contains(type);
-  }
-
-  bool _isReferenceStoreItem(NovelInventoryItem item) {
-    final type = item.itemType.trim().toLowerCase();
-
-    // 商城页明确使用的“特殊机会”类型不进入自由行动引用。
-    // gift 也属于商城可兑换类型；这里宁可收紧，避免把商城能力卡当作
-    // 剧情现场可拿出来使用的普通背包物品。
-    if (const <String>{
-      'fate_card',
-      'revert_card',
-      'gift',
-      'skill_book',
-      'image_card',
-      'lucky_card',
-    }.contains(type)) {
-      return true;
-    }
-
-    // 只读取“已经存在”的商城快照做名称排除，绝不为了引用主动请求商城。
-    // 用户之前打开过商城时，可以进一步挡住未来新增但 itemType 普通的商城物品。
-    final gameController = widget.gameController;
-    final name = item.name.trim().toLowerCase();
-    if (gameController == null || name.isEmpty) return false;
-    return gameController.shopItems.any(
-      (shopItem) => shopItem.name.trim().toLowerCase() == name,
-    );
-  }
-
-  bool _isReferenceRestrictedItem(NovelInventoryItem item) {
-    if (_isReferenceEquipment(item) || _isReferenceStoreItem(item)) return true;
-    final type = item.itemType.trim().toLowerCase();
-    return const <String>{
-      'quest',
-      'quest_item',
-      'mission',
-      'mission_item',
-      'blind_box',
-      'special',
-      'special_item',
-      'key',
-      'key_item',
-      'event',
-      'event_item',
-      'token',
-    }.contains(type);
-  }
-
+  bool _isReferenceRestrictedItem(NovelInventoryItem item) => !item.canReference;
 
   bool _isItemReferenced(NovelInventoryItem item) {
     final name = item.name.trim();
@@ -291,6 +248,9 @@ class _NovelInputBarState extends State<NovelInputBar> {
 
     unawaited(HapticFeedback.selectionClick());
     setState(() => _referencedItemNames.remove(name));
+    if (widget.gameController?.interactionItem?.id == item.id) {
+      widget.gameController?.referenceInteractionItem(null);
+    }
     _inventoryOverlay?.markNeedsBuild();
   }
 
@@ -306,6 +266,11 @@ class _NovelInputBarState extends State<NovelInputBar> {
         _referencedItemNames.add(name);
       }
     });
+    if (_referencedItemNames.contains(name)) {
+      widget.gameController?.referenceInteractionItem(item);
+    } else if (widget.gameController?.interactionItem?.id == item.id) {
+      widget.gameController?.referenceInteractionItem(null);
+    }
     _inventoryOverlay?.markNeedsBuild();
   }
 
@@ -403,7 +368,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
                                   const Text(
-                                    '引用物品',
+                                    '引用任务道具',
                                     style: TextStyle(
                                       color: Color(0xFF1C2227),
                                       fontSize: 14.5,
@@ -415,7 +380,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
                                   const SizedBox(height: 5),
                                   Text(
                                     items.isEmpty
-                                        ? '当前没有可引用物品'
+                                        ? '当前没有可引用的任务道具'
                                         : selectedCount > 0
                                             ? '已选择 $selectedCount 件 · 再次点击取消'
                                             : '只显示可在本次行动中使用的普通物品',
@@ -467,7 +432,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 28),
                           child: Text(
-                            '背包里暂无可引用物品',
+                            '背包里暂无可引用的任务道具',
                             style: TextStyle(
                               color: Color(0xFF8B949B),
                               fontSize: 11,
@@ -508,10 +473,24 @@ class _NovelInputBarState extends State<NovelInputBar> {
     unawaited(_refreshInventoryPicker());
   }
 
+  void _showSendNotice(String text) {
+    final box = _layoutMeasureKey.currentContext?.findRenderObject();
+    final bottom = box is RenderBox && box.hasSize ? box.size.height + 20 : 96.0;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: Text(text), duration: const Duration(milliseconds: 1600),
+      behavior: SnackBarBehavior.floating,
+      margin: EdgeInsets.fromLTRB(16, 0, 16, bottom),
+    ));
+  }
+
   void _submit() {
     _closeInventoryPicker();
     final visibleText = widget.controller.text.trim();
     final referencedItems = _activeReferencedItems();
+    if (!_interactionEnabled && visibleText.isNotEmpty && (widget.gameController?.isSceneTalking ?? false)) {
+      _showSendNotice('角色正在回应，请稍后再发送');
+      return;
+    }
     if (!_interactionEnabled ||
         _isListening ||
         _micHeld ||
@@ -524,25 +503,32 @@ class _NovelInputBarState extends State<NovelInputBar> {
     final references = referencedItems
         .map((item) => '〔${item.name.trim()}〕')
         .join();
-    final sendText = visibleText.isEmpty
+    final structuredUse = widget.gameController?.interactionItem != null &&
+        widget.targetActorMode == 'interaction' && widget.targetActorName.trim().isNotEmpty;
+    final sendText = structuredUse ? visibleText : visibleText.isEmpty
         ? '使用$references'
         : references.isEmpty
             ? visibleText
             : '$visibleText $references';
 
-    // 发送通常会让父层短暂进入 generating，从而把 widget.enabled 关掉。
-    // 记住“发送前正在输入”的意图，等可输入状态恢复后再安全回焦。
-    _restoreFocusWhenEnabled = widget.focusNode.hasFocus;
-    widget.onSend(sendText);
+    // A submitted message ends this editing session. Leave the keyboard for
+    // exploration; only a new tap should open the composer again.
+    _restoreFocusWhenEnabled = false;
+    try {
+      widget.onSend(sendText);
+    } catch (error) {
+      _showSendNotice('$error');
+      return;
+    }
+    widget.focusNode.unfocus();
     widget.controller.clear();
     if (_referencedItemNames.isNotEmpty) {
       setState(_referencedItemNames.clear);
     }
-    _requestInputFocusAfterFrame();
   }
 
   void _insertNewline() {
-    if (!_interactionEnabled || _isListening || _micHeld || _speechStarting || _speechFinishing) return;
+    if (!_typingEnabled || _isListening || _micHeld || _speechStarting || _speechFinishing) return;
 
     final value = widget.controller.value;
     final selection = value.selection;
@@ -559,7 +545,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
 
   KeyEventResult _handleInputKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent ||
-        !_interactionEnabled ||
+        !_typingEnabled ||
         _isListening ||
         _micHeld ||
         _speechStarting ||
@@ -886,11 +872,32 @@ class _NovelInputBarState extends State<NovelInputBar> {
 
  @override
   Widget build(BuildContext context) {
+    final input = _buildInput(context);
+    final controller = widget.gameController;
+    if (controller == null || !widget.isExploring) return input;
+    return NovelMovementFade(
+      snapshots: controller.scenePositionUpdates,
+      sceneId: controller.sceneMap.currentSceneId,
+      enabled: widget.isExploring,
+      child: input,
+    );
+  }
+
+  Widget _buildInput(BuildContext context) {
     // 用 LayoutBuilder 拿"父级实际分给自己的宽度"，而不是整个设备屏幕宽度。
     // 探索模式等场景下父级会把可用宽度压缩到 55%，这里必须跟着变窄，
     // 否则下面 screenWidth * 0.15 的 margin 算的是全屏比例，会和外层的
     // 压缩叠加，导致胶囊比预期窄得多、也不在父级分给的区域里居中。
-    return LayoutBuilder(
+    return NovelItemReferenceTarget(
+      enabled: _interactionEnabled,
+      onReferenced: (item) {
+        final owned = _referenceableInventoryItems().where((i) => i.id == item.id).firstOrNull;
+        if (owned == null) return;
+        setState(() => _referencedItemNames.add(owned.name.trim()));
+        widget.gameController?.referenceInteractionItem(owned);
+        _requestInputFocusAfterFrame();
+      },
+      child: LayoutBuilder(
       builder: (context, constraints) {
     final screenWidth = constraints.maxWidth.isFinite
         ? constraints.maxWidth
@@ -904,7 +911,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
         (_hasText || referencedItems.isNotEmpty) &&
         !speaking &&
         !_speechFinishing;
-    final focused = interactionEnabled && widget.focusNode.hasFocus;
+    final focused = _typingEnabled && widget.focusNode.hasFocus;
     final glassActive = focused;
     final lowPowerEffects = _useLowPowerNovelEffects(context);
     final micEnabled = interactionEnabled && !_speechFinishing;
@@ -921,6 +928,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
       if (targetActorActive)
         _TargetActorContextChip(
           name: targetActorName,
+          mode: widget.targetActorMode,
           avatarUrl: widget.targetActorAvatarUrl.trim(),
           portraitUrl: widget.targetActorPortraitUrl.trim(),
           onClear: widget.onClearTargetActor,
@@ -934,6 +942,10 @@ class _NovelInputBarState extends State<NovelInputBar> {
     // 探索场景只要未聚焦，幸运卡和输入框就保持同一套紧凑尺寸。
     final compactExploration = widget.isExploring && !focused;
     final capsuleRadius = isCapsule ? 26.0 : 10.0;
+    final inputMargin = compactExploration ? 0.0 : screenWidth *
+        (isCapsule ? .15 : (focused ? .025 : .05));
+    final avatarLeft = inputMargin + (widget.luckyCardCount > 0
+        ? (compactExploration ? 38.0 : (shortViewport ? 50.0 : 54.0)) : 0.0);
 
     // 提取输入框主体，以便根据聚焦状态动态决定是否包裹毛玻璃效果
     final Widget inputContent = AnimatedContainer(
@@ -976,7 +988,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
               child: CompositedTransformTarget(
                 link: _inventoryLink,
                 child: Tooltip(
-                  message: '引用物品',
+                  message: '引用任务道具',
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 140),
                     width: compactExploration ? 26 : (shortViewport ? 29 : 32),
@@ -1022,7 +1034,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
               child: TextField(
                 controller: widget.controller,
                 focusNode: widget.focusNode,
-                enabled: interactionEnabled && !speaking && !_speechFinishing,
+                enabled: _typingEnabled && !speaking && !_speechFinishing,
                 minLines: 1,
                 maxLines: 5,
                 keyboardType: TextInputType.multiline,
@@ -1045,7 +1057,9 @@ class _NovelInputBarState extends State<NovelInputBar> {
                           : speaking
                               ? '正在听… 松开后转成文字'
                               : targetActorActive
-                                  ? '输入要说的话…'
+                                  ? (widget.targetActorPlaceholder.trim().isNotEmpty
+                                      ? widget.targetActorPlaceholder
+                                      : widget.targetActorMode == 'interaction' ? '对$targetActorName做什么？' : '对$targetActorName说…')
                                   : (widget.luckyCardActive
                                       ? '运气已加持…'
                                       : '你想要说什么…'),
@@ -1168,7 +1182,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
             child: contextChips.isEmpty
                 ? const SizedBox.shrink()
                 : Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
+                    padding: EdgeInsets.only(bottom: 4, left: avatarLeft),
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       physics: const BouncingScrollPhysics(),
@@ -1183,9 +1197,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
             duration: const Duration(milliseconds: 160),
             curve: Curves.easeOutCubic,
             margin: EdgeInsets.symmetric(
-              horizontal: compactExploration
-                  ? 0
-                  : screenWidth * (isCapsule ? 0.15 : 0.05),
+              horizontal: inputMargin,
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -1275,7 +1287,10 @@ class _NovelInputBarState extends State<NovelInputBar> {
                   child: Listener(
                     key: _textFieldKey, // 将 Key 绑定在这里
                     behavior: HitTestBehavior.opaque,
-                    onPointerDown: (_) {
+                    // Complete the tap before focus expands the exploration composer.
+                    // A rebuild between down/up can otherwise move the field away
+                    // from the original gesture and leave its keyboard disconnected.
+                    onPointerUp: (_) {
                       if (interactionEnabled && !speaking && !_speechFinishing) {
                         widget.focusNode.requestFocus();
                       }
@@ -1309,6 +1324,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
       ),
     );
       },
+    ),
     );
   }
 }
@@ -1567,113 +1583,46 @@ class _TargetActorContextChip extends StatelessWidget {
   const _TargetActorContextChip({
     required this.name,
     this.avatarUrl = '',
+    this.mode = 'private',
     this.portraitUrl = '',
     this.onClear,
   });
 
   final String name;
+  final String mode;
   final String avatarUrl;
   final String portraitUrl;
   final VoidCallback? onClear;
 
   @override
   Widget build(BuildContext context) {
-    final viewport = NovelViewportMetrics.of(context);
-    final compact = viewport.compactChrome;
-    final shortWide = viewport.shortWide;
-    final textColor = Colors.white.withOpacity(.92);
-    final subtleColor = Colors.white.withOpacity(.58);
-    final avatarSize = shortWide ? 27.0 : (compact ? 25.0 : 27.0);
-    final prefixHeight = shortWide ? 35.0 : (compact ? 33.0 : 36.0);
-
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: shortWide ? 204 : (compact ? 190 : 224)),
-      child: Container(
-        height: prefixHeight,
-        padding: EdgeInsets.only(
-          left: compact ? 6 : 7,
-          right: onClear == null ? (compact ? 7 : 8) : 3,
-        ),
-        decoration: BoxDecoration(
-          color: Colors.white.withOpacity(.040),
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: Colors.white.withOpacity(.135),
-            width: .65,
+    final modeLabel = mode == 'interaction' ? '行动' : '私聊';
+    return Semantics(
+      button: true,
+      label: '取消与$name的$modeLabel',
+      child: Tooltip(
+        message: '点击取消与$name的$modeLabel',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onClear,
+          child: Row(mainAxisSize:MainAxisSize.min,children:[
+          Container(
+            width: 34,
+            height: 34,
+            padding: const EdgeInsets.all(.5),
+            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+            child: _TargetActorMiniAvatar(name: name, avatarUrl: avatarUrl,
+              portraitUrl: portraitUrl, size: 33),
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              '对',
-              style: TextStyle(
-                color: subtleColor,
-                fontSize: shortWide ? 11.5 : (compact ? 11.3 : 11.8),
-                height: 1,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(width: 5),
-            _TargetActorMiniAvatar(
-              name: name,
-              avatarUrl: avatarUrl,
-              portraitUrl: portraitUrl,
-              size: avatarSize,
-            ),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: textColor,
-                  fontSize: shortWide ? 13.0 : (compact ? 12.6 : 13.2),
-                  height: 1,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: .05,
-                ),
-              ),
-            ),
-            const SizedBox(width: 3),
-            Text(
-              '说：',
-              style: TextStyle(
-                color: subtleColor,
-                fontSize: shortWide ? 11.5 : (compact ? 11.3 : 11.8),
-                height: 1,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            if (onClear != null) ...<Widget>[
-              const SizedBox(width: 2),
-              Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: onClear,
-                  borderRadius: BorderRadius.circular(5),
-                  splashColor: Colors.white.withOpacity(.055),
-                  highlightColor: Colors.white.withOpacity(.035),
-                  child: SizedBox(
-                    width: shortWide ? 27 : (compact ? 25 : 28),
-                    height: prefixHeight,
-                    child: Center(
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: shortWide ? 15.5 : (compact ? 15 : 16),
-                        color: Colors.white.withOpacity(.62),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ],
+          const SizedBox(width:5),
+          Text(modeLabel,style:const TextStyle(color:Colors.white,fontSize:11,fontWeight:FontWeight.w700,
+            shadows:[Shadow(color:Colors.black87,blurRadius:3)])),
+          ]),
         ),
       ),
     );
   }
+
 }
 
 class _TargetActorMiniAvatar extends StatelessWidget {

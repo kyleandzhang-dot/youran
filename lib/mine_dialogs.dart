@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -1170,9 +1171,12 @@ class MineDialogs {
       return parts.isEmpty ? id : parts.last;
     }
 
-    await _showLight<void>(
+    var obscureApiKey = true;
+
+    await _showDarkModal<void>(
       context,
-      title: '接口设置',
+      title: 'API 设置',
+      subtitle: '默认模型节点与自定义密钥',
       maxWidth: 420,
       builder: (dialogContext, setState) {
         if (!loadStarted) {
@@ -1246,7 +1250,7 @@ class MineDialogs {
           if (enableOwnKey || models.isEmpty) return;
           final selected = await _pickModel(
             dialogContext,
-            title: '节点切换',
+            title: '选择系统模型节点',
             models: models,
             currentId: selectedModelId,
           );
@@ -1370,7 +1374,7 @@ class MineDialogs {
         Future<void> saveCustomApi() async {
           if (!enableOwnKey || saving || successMode) return;
           final apiKey = apiKeyController.text.trim();
-          
+
           // URL 来自后端下发的平台预设，模型来自选择，用户只需要填 Key
           final preset = currentPreset();
           if (preset == null) {
@@ -1439,54 +1443,53 @@ class MineDialogs {
           }
         }
 
-        const textPrimary = Color(0xFF303730);
-        const textSecondary = Color(0xFF70786F);
-        const textMuted = Color(0xFFA3AAA2);
-        const softBackground = Color(0xFFF4F6F2);
+        const accentGreen = Color(0xFF6FD35F);
+        const cardSurface = Color(0xFF161618);
+        const textPrimary = Color(0xFFFFFFFF);
+        const textSecondary = Color(0xFF8E8E93);
+        const textMuted = Color(0xFF5C5C62);
+        final dividerColor = Colors.white.withOpacity(0.06);
 
-        // 自定义的下来选择器 UI 组件
-        Widget buildSelector({
+        Widget buildRowSelector({
           required String title,
           required String value,
           required VoidCallback onTap,
         }) {
-          return Material(
-            color: softBackground,
-            borderRadius: BorderRadius.circular(8),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onTap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
-                child: Row(
-                  children: [
-                    Text(
-                      title,
+          return InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
+              child: Row(
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: textSecondary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      value,
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: textSecondary,
+                        color: textPrimary,
                         fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        value,
-                        textAlign: TextAlign.right,
-                        style: const TextStyle(
-                          color: textPrimary,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    const Icon(
-                      LucideIcons.chevronRight,
-                      size: 16,
-                      color: textMuted,
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(
+                    LucideIcons.chevronRight,
+                    size: 15,
+                    color: textMuted,
+                  ),
+                ],
               ),
             ),
           );
@@ -1498,7 +1501,7 @@ class MineDialogs {
             child: Center(
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                color: AppColors.accent,
+                color: accentGreen,
               ),
             ),
           );
@@ -1512,7 +1515,7 @@ class MineDialogs {
                 errorText!,
                 style: const TextStyle(
                   color: textSecondary,
-                  fontSize: 12.5,
+                  fontSize: 13,
                 ),
               ),
             ),
@@ -1525,141 +1528,307 @@ class MineDialogs {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Material(
-              color: enableOwnKey
-                  ? softBackground.withOpacity(0.72)
-                  : softBackground,
-              borderRadius: BorderRadius.circular(8),
+            // iOS 分组卡片：默认模型 + 自定义开关，无多余边框
+            Container(
+              decoration: BoxDecoration(
+                color: cardSurface,
+                borderRadius: BorderRadius.circular(14),
+              ),
               clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: enableOwnKey ? null : chooseModel,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: enableOwnKey ? null : chooseModel,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(15, 14, 13, 14),
+                        child: Row(
                           children: [
-                            const Text(
-                              '当前模型',
-                              style: TextStyle(
-                                color: textPrimary,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '系统默认模型',
+                                    style: TextStyle(
+                                      color: enableOwnKey
+                                          ? textSecondary
+                                          : textPrimary,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      if (!enableOwnKey) ...[
+                                        Container(
+                                          width: 6,
+                                          height: 6,
+                                          decoration: const BoxDecoration(
+                                            color: accentGreen,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                      ],
+                                      Expanded(
+                                        child: Text(
+                                          enableOwnKey
+                                              ? '已切至自定义接口'
+                                              : currentModelName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: enableOwnKey
+                                                ? textMuted
+                                                : accentGreen,
+                                            fontSize: 12,
+                                            fontWeight: enableOwnKey
+                                                ? FontWeight.w400
+                                                : FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              enableOwnKey ? '使用自定义接口' : currentModelName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: textSecondary,
-                                fontSize: 11.5,
+                            if (!enableOwnKey)
+                              const Icon(
+                                LucideIcons.chevronRight,
+                                size: 16,
+                                color: textMuted,
                               ),
-                            ),
                           ],
                         ),
                       ),
-                      if (!enableOwnKey)
-                        const Icon(
-                          LucideIcons.chevronRight,
-                          size: 15,
-                          color: textMuted,
-                        ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-              decoration: BoxDecoration(
-                color: softBackground,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
+                  Divider(height: 0.5, thickness: 0.5, color: dividerColor),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(15, 11, 13, 11),
+                    child: Row(
                       children: [
-                        Text(
-                          '自定义接口',
-                          style: TextStyle(
-                            color: textPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '自定义 API',
+                                style: TextStyle(
+                                  color: textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                '使用自有大模型密钥',
+                                style: TextStyle(
+                                  color: textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        SizedBox(height: 3),
-                        Text(
-                          '使用你自己的 API Key',
-                          style: TextStyle(
-                            color: textSecondary,
-                            fontSize: 11,
+                        Transform.scale(
+                          scale: 0.88,
+                          child: CupertinoSwitch(
+                            value: enableOwnKey,
+                            onChanged: toggling ? null : toggleOwnKey,
+                            activeTrackColor: accentGreen,
+                            inactiveTrackColor: Colors.white.withOpacity(0.14),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  Switch(
-                    value: enableOwnKey,
-                    onChanged: toggling ? null : toggleOwnKey,
-                    activeColor: Colors.white,
-                    activeTrackColor: AppColors.accent,
-                    inactiveThumbColor: Colors.white,
-                    inactiveTrackColor: const Color(0xFFE2E6DF),
-                    trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
-                  ),
                 ],
               ),
             ),
             AnimatedSize(
-              duration: const Duration(milliseconds: 180),
+              duration: const Duration(milliseconds: 200),
               curve: Curves.easeOutCubic,
               alignment: Alignment.topCenter,
               child: enableOwnKey
                   ? Padding(
                       padding: const EdgeInsets.only(top: 12),
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          buildSelector(
-                            title: '平台',
-                            value: currentPreset()?.label ?? '加载中...',
-                            onTap: (saving || successMode) ? () {} : chooseProvider,
-                          ),
-                          const SizedBox(height: 9),
-                          buildSelector(
-                            title: '模型',
-                            value: fetchingModels
-                                ? '正在获取模型...'
-                                : (selectedProviderModel.isEmpty
-                                    ? '请选择'
-                                    : selectedProviderModel),
-                            onTap: (saving || successMode) ? () {} : chooseProviderModel,
-                          ),
-                          const SizedBox(height: 9),
-                          _lightInput(
-                            controller: apiKeyController,
-                            // 动态提示当前平台要求的 API Key 格式
-                            hint: currentPreset()?.keyHint ?? '',
-                            enabled: !saving && !successMode,
-                            obscureText: true,
+                          Container(
+                            decoration: BoxDecoration(
+                              color: cardSurface,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: Material(
+                              color: Colors.transparent,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  buildRowSelector(
+                                    title: '平台',
+                                    value: currentPreset()?.label ?? '加载中...',
+                                    onTap: (saving || successMode)
+                                        ? () {}
+                                        : chooseProvider,
+                                  ),
+                                  Divider(
+                                    height: 0.5,
+                                    thickness: 0.5,
+                                    color: dividerColor,
+                                  ),
+                                  buildRowSelector(
+                                    title: '模型',
+                                    value: fetchingModels
+                                        ? '正在获取...'
+                                        : (selectedProviderModel.isEmpty
+                                            ? '请选择'
+                                            : selectedProviderModel),
+                                    onTap: (saving || successMode)
+                                        ? () {}
+                                        : chooseProviderModel,
+                                  ),
+                                  Divider(
+                                    height: 0.5,
+                                    thickness: 0.5,
+                                    color: dividerColor,
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      15,
+                                      4,
+                                      8,
+                                      4,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Text(
+                                          '密钥',
+                                          style: TextStyle(
+                                            color: textSecondary,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 14),
+                                        Expanded(
+                                          child: TextField(
+                                            controller: apiKeyController,
+                                            enabled: !saving && !successMode,
+                                            obscureText: obscureApiKey,
+                                            textAlign: TextAlign.right,
+                                            style: const TextStyle(
+                                              color: textPrimary,
+                                              fontSize: 13.5,
+                                            ),
+                                            cursorColor: accentGreen,
+                                            decoration: InputDecoration(
+                                              isDense: true,
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                vertical: 11,
+                                              ),
+                                              border: InputBorder.none,
+                                              hintText: (currentPreset()
+                                                              ?.keyHint ??
+                                                          '')
+                                                      .isEmpty
+                                                  ? '输入 API Key'
+                                                  : currentPreset()!.keyHint,
+                                              hintStyle: const TextStyle(
+                                                color: textMuted,
+                                                fontSize: 13,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          onPressed: () => setState(
+                                            () => obscureApiKey = !obscureApiKey,
+                                          ),
+                                          icon: Icon(
+                                            obscureApiKey
+                                                ? LucideIcons.eyeOff
+                                                : LucideIcons.eye,
+                                            size: 15,
+                                            color: textMuted,
+                                          ),
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 32,
+                                            minHeight: 32,
+                                          ),
+                                          tooltip:
+                                              obscureApiKey ? '显示密钥' : '隐藏密钥',
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                           const SizedBox(height: 14),
-                          _lightPrimaryButton(
-                            label: successMode
-                                ? '保存成功'
-                                : saving
-                                    ? '正在验证...'
-                                    : '保存',
-                            enabled: !saving && !successMode,
-                            onTap: saveCustomApi,
+                          SizedBox(
+                            height: 46,
+                            child: ElevatedButton(
+                              onPressed: (saving || successMode)
+                                  ? null
+                                  : saveCustomApi,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: accentGreen,
+                                disabledBackgroundColor: successMode
+                                    ? accentGreen.withOpacity(0.88)
+                                    : accentGreen.withOpacity(0.35),
+                                foregroundColor: const Color(0xFF070A07),
+                                disabledForegroundColor: const Color(0xFF070A07),
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (saving) ...[
+                                    const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Color(0xFF070A07),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ] else if (successMode) ...[
+                                    const Icon(
+                                      LucideIcons.check,
+                                      size: 16,
+                                      color: Color(0xFF070A07),
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Text(
+                                    successMode
+                                        ? '保存成功'
+                                        : (saving ? '正在验证...' : '验证并保存'),
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -1668,7 +1837,33 @@ class MineDialogs {
             ),
             if (errorText != null) ...[
               const SizedBox(height: 12),
-              _lightError(errorText!),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF453A).withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      LucideIcons.alertCircle,
+                      size: 15,
+                      color: Color(0xFFFF6961),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        errorText!,
+                        style: const TextStyle(
+                          color: Color(0xFFFF9B95),
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ],
         );
@@ -1685,15 +1880,15 @@ class MineDialogs {
     required List<ModelOption> models,
     required String currentId,
   }) {
-    return _showLight<ModelOption>(
+    return _showDarkModal<ModelOption>(
       context,
       title: title,
-      maxWidth: 410,
+      maxWidth: 400,
       builder: (dialogContext, setState) {
-        const textPrimary = Color(0xFF303730);
-        const textSecondary = Color(0xFF70786F);
-        const softBackground = Color(0xFFF4F6F2);
-        const selectedBackground = Color(0xFFEEF7EB);
+        const accentGreen = Color(0xFF6FD35F);
+        const cardSurface = Color(0xFF161618);
+        const textPrimary = Color(0xFFFFFFFF);
+        const textSecondary = Color(0xFF8E8E93);
 
         if (models.isEmpty) {
           return const SizedBox(
@@ -1712,56 +1907,223 @@ class MineDialogs {
 
         return ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 420),
-          child: ListView.separated(
-            shrinkWrap: true,
-            padding: EdgeInsets.zero,
-            itemCount: models.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 7),
-            itemBuilder: (_, index) {
-              final item = models[index];
-              final selected = item.id == currentId;
+          child: Container(
+            decoration: BoxDecoration(
+              color: cardSurface,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ListView.separated(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              itemCount: models.length,
+              separatorBuilder: (_, __) => Divider(
+                height: 0.5,
+                thickness: 0.5,
+                color: Colors.white.withOpacity(0.06),
+              ),
+              itemBuilder: (_, index) {
+                final item = models[index];
+                final selected = item.id == currentId;
 
-              return Material(
-                color: selected ? selectedBackground : softBackground,
-                borderRadius: BorderRadius.circular(8),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => Navigator.of(dialogContext).pop(item),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 13,
+                return Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () => Navigator.of(dialogContext).pop(item),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 15,
+                        vertical: 14,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: selected ? accentGreen : textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          if (selected)
+                            const Icon(
+                              LucideIcons.check,
+                              size: 16,
+                              color: accentGreen,
+                            ),
+                        ],
+                      ),
                     ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            item.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: textPrimary,
-                              fontSize: 13,
-                              fontWeight:
-                                  selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  static Future<T?> _showDarkModal<T>(
+    BuildContext context, {
+    required String title,
+    String? subtitle,
+    required Widget Function(
+      BuildContext context,
+      StateSetter setState,
+    ) builder,
+    double maxWidth = 420,
+  }) {
+    const background = Color(0xFF0C0C0E);
+    const textPrimary = Color(0xFFFFFFFF);
+    const textSecondary = Color(0xFF8E8E93);
+
+    return showGeneralDialog<T>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭',
+      barrierColor: Colors.black.withOpacity(0.68),
+      transitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (dialogContext, _, __) {
+        return Material(
+          color: Colors.transparent,
+          child: SafeArea(
+            child: StatefulBuilder(
+              builder: (context, setState) {
+                final media = MediaQuery.of(context);
+                final keyboard = media.viewInsets.bottom;
+                final isLandscape = media.size.width > media.size.height;
+                final isKeyboardVisible = keyboard > 0;
+
+                return AnimatedPadding(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  padding: EdgeInsets.fromLTRB(
+                    18,
+                    (isLandscape && isKeyboardVisible) ? 8 : 20,
+                    18,
+                    (isLandscape && isKeyboardVisible)
+                        ? keyboard + 8
+                        : 20 + keyboard,
+                  ),
+                  child: Align(
+                    alignment: (isLandscape && isKeyboardVisible)
+                        ? Alignment.topCenter
+                        : Alignment.center,
+                    child: SingleChildScrollView(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: maxWidth,
+                          maxHeight: isLandscape
+                              ? media.size.height * 0.95
+                              : media.size.height * 0.84,
+                        ),
+                        child: Container(
+                          width: media.size.width * 0.90,
+                          clipBehavior: Clip.antiAlias,
+                          decoration: BoxDecoration(
+                            color: background,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Colors.white.withOpacity(0.08),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.55),
+                                blurRadius: 36,
+                                offset: const Offset(0, 16),
+                              ),
+                            ],
+                          ),
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            title,
+                                            style: const TextStyle(
+                                              color: textPrimary,
+                                              fontSize: 17,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          if (subtitle != null &&
+                                              subtitle.isNotEmpty) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              subtitle,
+                                              style: const TextStyle(
+                                                color: textSecondary,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    Material(
+                                      color: const Color(0xFF202024),
+                                      shape: const CircleBorder(),
+                                      child: InkWell(
+                                        onTap: () => Navigator.of(
+                                          dialogContext,
+                                        ).pop(),
+                                        customBorder: const CircleBorder(),
+                                        child: const Padding(
+                                          padding: EdgeInsets.all(7),
+                                          child: Icon(
+                                            LucideIcons.x,
+                                            size: 15,
+                                            color: textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                                builder(dialogContext, setState),
+                              ],
                             ),
                           ),
                         ),
-                        if (selected)
-                          const Text(
-                            '当前',
-                            style: TextStyle(
-                              color: textSecondary,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (_, animation, __, child) {
+        return FadeTransition(
+          opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.96, end: 1.0).animate(
+              CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+            ),
+            child: child,
           ),
         );
       },

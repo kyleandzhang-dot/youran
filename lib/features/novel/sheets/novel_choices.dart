@@ -36,6 +36,7 @@ Future<void> showNovelChoicesSheet(
                 return _ActionTile(
                   icon: Icons.hourglass_empty_rounded,
                   title: '暂不行动',
+                  titleStyle: const TextStyle(color: novelChoiceTextColor, fontWeight: FontWeight.w700),
                   subtitle: '让角色或环境自然推进剧情',
                   onTap: () async {
                     Navigator.of(context).pop();
@@ -65,6 +66,7 @@ Future<void> showNovelChoicesSheet(
                 icon: fallbackIcon,
                 assetIconPath: choice.iconPath,
                 title: choice.text,
+                titleStyle: const TextStyle(color: novelChoiceTextColor, fontWeight: FontWeight.w700),
                 subtitle: previewOnly
                     ? '$typeLabel · ${choice.intent} · ${choice.role}'
                     : (choice.isProgress

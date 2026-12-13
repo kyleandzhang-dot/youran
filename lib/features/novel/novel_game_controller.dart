@@ -1,17 +1,51 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../api/message_api.dart';
 import 'novel_backend.dart';
 import 'novel_bgm_service.dart';
 import 'novel_image_provider.dart';
 import 'novel_models.dart';
+import 'novel_clock_sync.dart';
+import 'novel_scene_bubble_paging.dart';
+import 'novel_scene_chat_history.dart';
 import 'novel_settings_service.dart';
 import 'novel_socket_service.dart';
 import 'novel_text_parser.dart';
 import 'novel_tts_controller.dart';
+
+// Focused story illustrations coexist with permanent movable exploration scenes.
+const bool novelStoryboardEnabled = bool.fromEnvironment(
+  'NOVEL_STORYBOARD_ENABLED',
+  defaultValue: true,
+);
+
+/// Empty cells never have shot IDs. Historical single images remain uncropped.
+int novelStoryboardPanelIndexForShot(JsonMap payload, int shotId) {
+  if (shotId <= 0) return -1;
+  final sheets = payload['sheets'];
+  final rows = sheets is Map ? sheets.values : sheets is List ? sheets : const [];
+  final metas = <JsonMap>[
+    payload,
+    for (final row in rows) asJsonMap(asJsonMap(row)['storyboard']),
+  ];
+  for (final meta in metas) {
+    if (meta['panel_layout'] != 'grid_2x2' && meta['mode'] != 'quad_storyboard_sheet') continue;
+    final panels = meta['panels'] ?? meta['shots'];
+    if (panels is! List) continue;
+    for (var i = 0; i < panels.length && i < 4; i++) {
+      final panel = asJsonMap(panels[i]);
+      if (intValue(panel['shot_id']) == shotId) {
+        return intValue(panel['panel_index'], i).clamp(0, 3);
+      }
+    }
+  }
+  return -1;
+}
 
 RegExp _buildNovelReadableCharacterPattern() {
   try {
@@ -55,35 +89,69 @@ String novelTextWithoutSymbolOnlyLines(String value) {
   return normalized
       .split('\n')
       // 只清理行尾无意义空格；保留有效正文原本的行首排版。
-      .map((line) => line.trimRight())
+      .map((line) => line
+          // Markdown-like dialogue prefixes/suffixes are not prose punctuation.
+          .replaceFirst(RegExp(r'^[ \t]*-{2,}[ \t]*'), '')
+          .replaceFirst(RegExp(r'[ \t]*-{2,}[ \t]*$'), '')
+          // Keep the pause in a sentence, using standard Chinese punctuation.
+          .replaceAll(RegExp(r'[ \t]*-{2,}[ \t]*'), '——')
+          .trimRight())
       .where(novelTextHasReadableContent)
       .join('\n');
 }
 
-typedef NovelSceneMapLoader = Future<Map<String, dynamic>> Function(
-  String sessionId,
+typedef NovelSceneMapLoader =
+    Future<Map<String, dynamic>> Function(String sessionId);
+
+typedef NovelSceneMoveIntentCreator =
+    Future<Map<String, dynamic>> Function(
+      String sessionId,
+      String targetSceneId,
+    );
+
+typedef NovelNavigationStreamSender =
+    Stream<NovelStreamEvent> Function(
+      NovelSendRequest request,
+      Map<String, dynamic> navigationAction,
+    );
+
+typedef NovelDeveloperSkillAdder =
+    Future<Map<String, dynamic>> Function(String sessionId, String skillName);
+
+typedef NovelBattleStarter =
+    Future<JsonMap> Function(String sessionId, String battleOptionId);
+
+class NovelItemDragPath {
+  const NovelItemDragPath(this.origin, this.pointer, {this.canDrop = false});
+  final Offset origin;
+  final Offset pointer;
+  final bool canDrop;
+}
+
+void novelSetItemDropValidity(bool canDrop) {
+  final path = novelItemDragPath.value;
+  if (path != null && path.canDrop != canDrop) {
+    novelItemDragPath.value = NovelItemDragPath(
+      path.origin,
+      path.pointer,
+      canDrop: canDrop,
+    );
+  }
+}
+
+final ValueNotifier<NovelItemDragPath?> novelItemDragPath =
+    ValueNotifier<NovelItemDragPath?>(null);
+
+final ValueNotifier<JsonMap> novelSceneApproach = ValueNotifier<JsonMap>(
+  <String, dynamic>{},
 );
 
-typedef NovelSceneMoveIntentCreator = Future<Map<String, dynamic>> Function(
-  String sessionId,
-  String targetSceneId,
+final ValueNotifier<JsonMap> novelSceneGroundItems = ValueNotifier<JsonMap>(
+  <String, dynamic>{},
 );
-
-typedef NovelNavigationStreamSender = Stream<NovelStreamEvent> Function(
-  NovelSendRequest request,
-  Map<String, dynamic> navigationAction,
+final ValueNotifier<JsonMap> novelSceneConversation = ValueNotifier<JsonMap>(
+  <String, dynamic>{},
 );
-
-typedef NovelDeveloperSkillAdder = Future<Map<String, dynamic>> Function(
-  String sessionId,
-  String skillName,
-);
-
-typedef NovelBattleStarter = Future<JsonMap> Function(
-  String sessionId,
-  String battleOptionId,
-);
-
 
 class NovelPendingBattleStart {
   const NovelPendingBattleStart({
@@ -103,12 +171,13 @@ class NovelPendingBattleStart {
   final Future<JsonMap> Function() loadPayload;
 }
 
-typedef NovelBattleSettler = Future<JsonMap> Function(
-  String sessionId,
-  String battleId,
-  String outcome,
-  List<JsonMap> consumptions,
-);
+typedef NovelBattleSettler =
+    Future<JsonMap> Function(
+      String sessionId,
+      String battleId,
+      String outcome,
+      List<JsonMap> consumptions,
+    );
 
 Map<String, dynamic> _sceneJsonMap(dynamic value) {
   if (value is Map<String, dynamic>) return value;
@@ -122,8 +191,7 @@ Map<String, dynamic> _sceneJsonMap(dynamic value) {
 
 String _sceneString(dynamic value) => value?.toString().trim() ?? '';
 
-/// 地点 HUD 使用骨架中的地点层名称；具体活动点和环境描写留在原始 location。
-/// 只匹配当前地点，不按标点猜层级，也不把剧本标题当成地点。
+/// Show the actual current location, rather than replacing it with its atlas parent.
 String novelLocationHudTitle({
   required String location,
   required JsonMap worldSetting,
@@ -132,113 +200,38 @@ String novelLocationHudTitle({
   String currentSceneName = '',
   List<NovelWorldMapRegion> worldRegions = const <NovelWorldMapRegion>[],
 }) {
-  final rawLocation = location.trim();
-  if (rawLocation.isEmpty) return '';
-
-  String atlasTitleFor(String sceneId) {
-    if (sceneId.isEmpty) return '';
-    final places = <NovelWorldMapPlace>[
-      for (final region in worldRegions)
-        for (final place in region.places)
-          if (place.runtimeSceneIds.contains(sceneId)) place,
-    ];
-    return places.length == 1 ? places.single.node.name.trim() : '';
-  }
-  final authoritativeAtlasTitle = atlasTitleFor(currentSceneId);
-  if (authoritativeAtlasTitle.isNotEmpty) return authoritativeAtlasTitle;
-
-  String identity(String value) =>
-      value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
-
+  final raw = location.trim();
+  final mapName = currentSceneName.trim();
+  if (raw.isEmpty) return mapName;
+  String identity(String text) =>
+      text.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
   bool matches(dynamic value) {
     final label = identity(_sceneString(value));
-    final current = identity(rawLocation);
+    final current = identity(raw);
     if (label.isEmpty) return false;
     if (current == label) return true;
-    // 已注册地点后可以附带一段环境描述；分隔符只用于匹配边界。
-    if (!current.startsWith(label)) return false;
-    final suffix = current.substring(label.length);
-    return RegExp(r'^[，,。；;]').hasMatch(suffix);
+    return current.startsWith(label) &&
+        RegExp(r'^[，,。；;]').hasMatch(current.substring(label.length));
   }
 
-  final skeleton = _sceneJsonMap(worldSetting['scene_skeleton']);
-  final entries = <JsonMap>[];
-  final majors = skeleton['major_regions'];
-  if (majors is List) {
-    for (final rawMajor in majors) {
-      final parents = _sceneJsonMap(rawMajor)['parent_scenes'];
-      if (parents is! List) continue;
-      for (final rawParent in parents) {
-        final parent = _sceneJsonMap(rawParent);
-        final children = parent['child_scenes'];
-        if (children is! List) continue;
-        for (final rawChild in children) {
-          final child = _sceneJsonMap(rawChild);
-          if (child.isEmpty) continue;
-          final parentName = _sceneString(parent['name']);
-          final localName = _sceneString(child['local_name']);
-          entries.add(<String, dynamic>{
-            ...child,
-            'hud_name': parentName.isNotEmpty
-                ? parentName
-                : (localName.isNotEmpty ? localName : _sceneString(child['name'])),
-          });
-        }
-      }
-    }
-  }
-  final dynamicScenes = skeleton['dynamic_scenes'];
-  if (dynamicScenes is List) {
-    for (final rawScene in dynamicScenes) {
-      final scene = _sceneJsonMap(rawScene);
-      if (scene.isEmpty) continue;
-      final parentName = _sceneString(scene['parent_scene_name']);
-      entries.add(<String, dynamic>{
-        ...scene,
-        'hud_name': parentName.isNotEmpty ? parentName : _sceneString(scene['name']),
-      });
-    }
-  }
-
-  // WorldState 的当前场景 ID 优先于名称，同名子场景仍能定位到各自父场景。
-  if (currentSceneId.isNotEmpty) {
-    final byId = entries.where(
-      (entry) => _sceneString(entry['scene_id']) == currentSceneId,
-    ).toList();
-    if (byId.length == 1 && _sceneString(byId.single['hud_name']).isNotEmpty) {
-      return _sceneString(byId.single['hud_name']);
-    }
-  }
-
-  final byName = entries.where(
-    (entry) => matches(entry['name']) || matches(entry['local_name']),
-  ).toList();
-  if (byName.length == 1 && _sceneString(byName.single['hud_name']).isNotEmpty) {
-    return _sceneString(byName.single['hud_name']);
-  }
-  if (byName.length > 1) return rawLocation;
-
+  if (matches(mapName)) return mapName;
+  // Matching authoritative IDs can carry the new name before the old world label refreshes.
+  if (currentSceneId.isNotEmpty &&
+      currentSceneId == mapSceneId &&
+      mapName.isNotEmpty)
+    return mapName;
   final graph = _sceneJsonMap(worldSetting['scene_graph']);
-  final graphScenes = _sceneJsonMap(graph['scenes']);
-  final graphScene = _sceneJsonMap(graphScenes[mapSceneId]);
-  final aliases = graphScene['aliases'];
-  // 地图刷新可能晚于 world_state_update，旧地图 ID 必须有当前名称佐证。
-  final mapMatchesLocation = matches(currentSceneName) ||
-      matches(graphScene['name']) ||
-      (aliases is List && aliases.any(matches));
-  if (mapSceneId.isNotEmpty && mapMatchesLocation) {
-    final atlasTitle = atlasTitleFor(mapSceneId);
-    if (atlasTitle.isNotEmpty) return atlasTitle;
-    final byId = entries.where(
-      (entry) => _sceneString(entry['scene_id']) == mapSceneId,
-    ).toList();
-    if (byId.length == 1 && _sceneString(byId.single['hud_name']).isNotEmpty) {
-      return _sceneString(byId.single['hud_name']);
-    }
-  }
-
-  // 老存档或未登记动态地点没有可确认的层级，保留原名，不臆造父场景。
-  return rawLocation;
+  final scenes = _sceneJsonMap(graph['scenes']);
+  final entry = _sceneJsonMap(
+    scenes[currentSceneId.isNotEmpty ? currentSceneId : mapSceneId],
+  );
+  final aliases = entry['aliases'];
+  final canonical = _sceneString(entry['name']);
+  if (canonical.isNotEmpty &&
+      (matches(canonical) || aliases is List && aliases.any(matches)))
+    return canonical;
+  // A stale map cannot replace the new world location; region names stay in the world map.
+  return raw;
 }
 
 bool _sceneBool(dynamic value, {bool fallback = false}) {
@@ -258,9 +251,7 @@ String _sceneAssetImageUrl(JsonMap asset) {
   final package = _sceneJsonMap(asset['asset_package']);
   final floor = _sceneJsonMap(package['floor']);
   return _sceneString(
-    asset['backdrop_url'] ??
-        asset['scene_image_url'] ??
-        floor['url'],
+    asset['backdrop_url'] ?? asset['scene_image_url'] ?? floor['url'],
   );
 }
 
@@ -281,6 +272,7 @@ class NovelSceneMapNode {
     this.visited = false,
     this.unlocked = false,
     this.presentNpcs = const <String>[],
+    this.presentCharacters = const <JsonMap>[],
     this.sceneScope = 'major',
     this.parentSceneId = '',
     this.routeKind = '',
@@ -292,6 +284,7 @@ class NovelSceneMapNode {
   final String sceneId;
   final String name;
   final String regionId;
+
   /// 世界地图方形板块使用的场景图片；支持网络 URL 与 Flutter asset 路径。
   final String imageUrl;
   final String description;
@@ -304,6 +297,7 @@ class NovelSceneMapNode {
   final bool visited;
   final bool unlocked;
   final List<String> presentNpcs;
+  final List<JsonMap> presentCharacters;
   final String sceneScope;
   final String parentSceneId;
   final String routeKind;
@@ -316,11 +310,13 @@ class NovelSceneMapNode {
   bool get isLocked => !isAvailable && !isRisky;
   bool get isUnlocked => unlocked || visited || isAvailable || isRisky;
   bool get isMajorScene => sceneScope == 'major';
-  String get triggerType => _sceneString(navigationTrigger['type']).toLowerCase();
-  String get triggerSide => _sceneString(navigationTrigger['side']).toLowerCase();
+  String get triggerType =>
+      _sceneString(navigationTrigger['type']).toLowerCase();
+  String get triggerSide =>
+      _sceneString(navigationTrigger['side']).toLowerCase();
   String get triggerObjectId => _sceneString(
-        navigationTrigger['scene_object_id'] ?? navigationTrigger['object_id'],
-      );
+    navigationTrigger['scene_object_id'] ?? navigationTrigger['object_id'],
+  );
 
   factory NovelSceneMapNode.fromDynamic(dynamic value) {
     final data = _sceneJsonMap(value);
@@ -352,14 +348,16 @@ class NovelSceneMapNode {
       visited: _sceneBool(data['visited']),
       unlocked: data.containsKey('unlocked')
           ? _sceneBool(data['unlocked'])
-          : const <String>{'available', 'risky'}.contains(
-              _sceneString(data['move_state']).toLowerCase(),
-            ),
+          : const <String>{
+              'available',
+              'risky',
+            }.contains(_sceneString(data['move_state']).toLowerCase()),
+      presentCharacters: asJsonList(data['present_characters']),
       presentNpcs: rawNpcs is List
           ? rawNpcs
-              .map(_sceneString)
-              .where((item) => item.isNotEmpty)
-              .toList(growable: false)
+                .map(_sceneString)
+                .where((item) => item.isNotEmpty)
+                .toList(growable: false)
           : const <String>[],
       sceneScope: _sceneString(data['scene_scope']).isEmpty
           ? 'major'
@@ -435,20 +433,25 @@ class NovelSceneMapData {
       mobility: NovelSceneMobility.fromDynamic(data['mobility']),
       targets: rawTargets is List
           ? rawTargets
-              .map(NovelSceneMapNode.fromDynamic)
-              .where((item) => item.sceneId.isNotEmpty || item.name.isNotEmpty)
-              .toList(growable: false)
+                .map(NovelSceneMapNode.fromDynamic)
+                .where(
+                  (item) => item.sceneId.isNotEmpty || item.name.isNotEmpty,
+                )
+                .toList(growable: false)
           : const <NovelSceneMapNode>[],
       majorScenes: rawMajorScenes is List
           ? rawMajorScenes
-              .map(NovelSceneMapNode.fromDynamic)
-              .where((item) => item.sceneId.isNotEmpty || item.name.isNotEmpty)
-              .toList(growable: false)
+                .map(NovelSceneMapNode.fromDynamic)
+                .where(
+                  (item) => item.sceneId.isNotEmpty || item.name.isNotEmpty,
+                )
+                .toList(growable: false)
           : const <NovelSceneMapNode>[],
       worldRegions: rawRegions is List
-          ? rawRegions.map(NovelWorldMapRegion.fromDynamic)
-              .where((region) => region.node.sceneId.isNotEmpty)
-              .toList(growable: false)
+          ? rawRegions
+                .map(NovelWorldMapRegion.fromDynamic)
+                .where((region) => region.node.sceneId.isNotEmpty)
+                .toList(growable: false)
           : const <NovelWorldMapRegion>[],
     );
   }
@@ -473,7 +476,10 @@ class NovelWorldMapPlace {
       node: NovelSceneMapNode.fromDynamic(data),
       current: _sceneBool(data['current']),
       runtimeSceneIds: ids is List
-          ? ids.map(_sceneString).where((id) => id.isNotEmpty).toList(growable: false)
+          ? ids
+                .map(_sceneString)
+                .where((id) => id.isNotEmpty)
+                .toList(growable: false)
           : const <String>[],
     );
   }
@@ -497,9 +503,10 @@ class NovelWorldMapRegion {
       node: NovelSceneMapNode.fromDynamic(data),
       current: _sceneBool(data['current']),
       places: children is List
-          ? children.map(NovelWorldMapPlace.fromDynamic)
-              .where((place) => place.node.sceneId.isNotEmpty)
-              .toList(growable: false)
+          ? children
+                .map(NovelWorldMapPlace.fromDynamic)
+                .where((place) => place.node.sceneId.isNotEmpty)
+                .toList(growable: false)
           : const <NovelWorldMapPlace>[],
     );
   }
@@ -525,12 +532,7 @@ class NovelHudEvent {
 
 /// 小说首次进入流程只有一个权威状态，避免 showOpening / storyStarted /
 /// showCharacterSetup 三个布尔值互相打架。
-enum NovelLaunchPhase {
-  characterSetup,
-  opening,
-  startingNarrative,
-  story,
-}
+enum NovelLaunchPhase { characterSetup, opening, startingNarrative, story }
 
 /// 好感变化不再使用全屏 HUD 卡片。
 /// 事件会暂存在 Controller，等对应角色真正出现在当前对白时，
@@ -590,19 +592,252 @@ class NovelGameController extends ChangeNotifier {
   NovelScenario? scenario;
   NovelWorldState world = const NovelWorldState();
   NovelStoryClock storyClock = const NovelStoryClock(enabled: false);
+  final _clockSync = NovelClockSync();
+  JsonMap survivalState = <String, dynamic>{};
+  JsonMap playerPoseAssets = <String, dynamic>{};
+  String _pendingWorldEventId = '';
+  final Set<String> _attemptedWorldEvents = {};
+  int worldEventNarrationRevision = 0;
+
+  void _scheduleWorldEventNarration() {
+    final id = _pendingWorldEventId;
+    if (_disposed ||
+        id.isEmpty ||
+        isGenerating ||
+        isSurvivalActionBusy ||
+        _worldTickBusy ||
+        forcedBattlePending ||
+        !_attemptedWorldEvents.add(id))
+      return;
+    scheduleMicrotask(() async {
+      if (_disposed) return;
+      if (isGenerating || isSurvivalActionBusy) {
+        _attemptedWorldEvents.remove(id);
+        return;
+      }
+      worldEventNarrationRevision++;
+      // The server validates this ID and supplies the canonical event. It is
+      // never inserted into the player's chat history as something they said.
+      await _triggerAi(
+        '承接服务器世界事件',
+        isCommand: true,
+        worldEventId: id,
+        allowLuckyCard: false,
+        restoreUiOnEarlyFailure: true,
+      );
+    });
+  }
+
+  bool isSurvivalActionBusy = false;
+  String? _playerPoseOverride;
+  bool sleepTransitionVisible = false;
+  bool sleepCancellable = false;
+  bool lastSleepCancelled = false;
+  double sleepOverlayOpacity = 0;
+  Timer? _sleepBlackoutTimer;
+  Completer<void>? _sleepWaiter;
+
+  void cancelSleep() {
+    if (!sleepCancellable) return;
+    lastSleepCancelled = true;
+    sleepCancellable = false;
+    _sleepBlackoutTimer?.cancel();
+    if (_sleepWaiter != null && !_sleepWaiter!.isCompleted)
+      _sleepWaiter!.complete();
+    _notify();
+  }
+
+  String get playerScenePose =>
+      _playerPoseOverride ?? stringValue(survivalState['pose'], 'stand');
+
+  void _applyWorldTickResult(JsonMap result) {
+    if (result['ground_items'] is List)
+      novelSceneGroundItems.value = {'items': result['ground_items']};
+    _applySubtasks(result['subtasks']);
+    _pendingWorldEventId = stringValue(
+      asJsonMap(result['pending_world_event'])['id'],
+    );
+    _applyStoryClock(result['story_clock']);
+    if (asJsonMap(result['survival']).isNotEmpty)
+      survivalState = asJsonMap(result['survival']);
+    if (asJsonMap(result['protagonist']).isNotEmpty)
+      _syncProtagonistStatus(asJsonMap(result['protagonist']));
+    if (result['player_pose_assets'] is Map)
+      playerPoseAssets = asJsonMap(result['player_pose_assets']);
+  }
+
+  String _survivalActionId() {
+    final random = math.Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    final h = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+  }
+
+  Future<void> performSurvivalAction(String action) async {
+    if (_disposed || isSurvivalActionBusy || isGenerating) return;
+    isSurvivalActionBusy = true;
+    if (action == 'sleep') {
+      lastSleepCancelled = false;
+      sleepTransitionVisible = true;
+      sleepCancellable = true;
+      sleepOverlayOpacity = 0;
+    }
+    _worldTickDesired = false;
+    novelSceneApproach.value = <String, dynamic>{};
+    _notify();
+    try {
+      while (_worldTickBusy && !_disposed) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      if (_disposed) return;
+      if (action == 'sleep') {
+        // Pause the server lease before the cancellable fade. Cancelling cannot
+        // later charge these five real seconds as online exploration time.
+        final paused = await backend.tickWorld(sessionId, active: false);
+        if (_disposed || lastSleepCancelled) return;
+        _applyWorldTickResult(paused);
+      }
+      if (action == 'rest' || action == 'sleep') {
+        final requiredPose = action == 'rest' ? 'crouch' : 'sleep';
+        for (
+          var i = 0;
+          asJsonMap(playerPoseAssets[requiredPose])['url'] == null;
+          i++
+        ) {
+          final result = await backend.tickWorld(
+            sessionId,
+            active: false,
+            action: 'prepare',
+          );
+          if (_disposed || (action == 'sleep' && lastSleepCancelled)) return;
+          _applyWorldTickResult(result);
+          _notify();
+          if (result['player_pose_asset_status'] == 'failed')
+            throw const NovelBackendException('动作素材准备失败，请稍后重试');
+          if (asJsonMap(playerPoseAssets[requiredPose])['url'] != null) break;
+          if (i >= 89) throw const NovelBackendException('动作素材仍在准备，请稍后再试');
+          await Future<void>.delayed(const Duration(seconds: 2));
+          if (_disposed || (action == 'sleep' && lastSleepCancelled)) return;
+        }
+      }
+      if (action == 'sleep') {
+        if (lastSleepCancelled) return;
+        _playerPoseOverride = 'sleep';
+        sleepOverlayOpacity = 1;
+        _notify();
+        await SchedulerBinding.instance.endOfFrame;
+        if (_disposed || lastSleepCancelled) return;
+        _sleepWaiter = Completer<void>();
+        _sleepBlackoutTimer = Timer(const Duration(seconds: 5), () {
+          if (_sleepWaiter != null && !_sleepWaiter!.isCompleted)
+            _sleepWaiter!.complete();
+        });
+        _notify();
+        await _sleepWaiter!.future;
+        if (_disposed || lastSleepCancelled) return;
+        sleepCancellable = false;
+        _notify();
+      }
+      final result = await backend.tickWorld(
+        sessionId,
+        active: false,
+        action: action,
+        requestId: _survivalActionId(),
+      );
+      if (_disposed) return;
+      _applyWorldTickResult(result);
+      _notify();
+      if (action == 'sleep') {
+        _playerPoseOverride = null;
+        _notify();
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    } finally {
+      _sleepBlackoutTimer?.cancel();
+      _sleepWaiter = null;
+      _playerPoseOverride = null;
+      sleepCancellable = false;
+      if (sleepTransitionVisible && !_disposed) {
+        sleepOverlayOpacity = 0;
+        _notify();
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+      }
+      sleepTransitionVisible = false;
+      isSurvivalActionBusy = false;
+      if (!_disposed) _notify();
+      if (action == 'sleep' && !lastSleepCancelled)
+        _scheduleWorldEventNarration();
+    }
+  }
+
+  bool _worldTickBusy = false;
+  bool _worldTickDesired = false;
+  Future<void> syncWorldTick({required bool active}) async {
+    _worldTickDesired = active;
+    if (_worldTickBusy || isSurvivalActionBusy || (_disposed && active)) return;
+    _worldTickBusy = true;
+    final clockGeneration = _clockSync.generation;
+    try {
+      final result = await backend.tickWorld(
+        sessionId,
+        active: active,
+        moving:
+            active &&
+            asJsonMap(sceneSpatialSnapshot?['player'])['moving'] == true,
+      );
+      if (_disposed || clockGeneration != _clockSync.generation) return;
+      _applyWorldTickResult(result);
+      _notify();
+    } catch (error) {
+      // A network interruption must not invent elapsed time or block movement.
+      debugPrint('世界时钟同步暂不可用');
+    } finally {
+      _worldTickBusy = false;
+      if (active) _scheduleWorldEventNarration();
+      if (_worldTickDesired != active)
+        unawaited(syncWorldTick(active: _worldTickDesired));
+    }
+  }
+
+  double get survivalMovementMultiplier {
+    if (protagonistHp <= 0) return 0;
+    final n = double.tryParse('${survivalState['movement_multiplier']}') ?? 1.0;
+    return n.clamp(0.0, 1.0).toDouble();
+  }
+
   /// 最近一次 /scene-map 的完整权威快照。剧情页的可对话角色与地图共用它，
   /// 避免页面再发第二次请求而读到不同结算阶段的数据。
   JsonMap sceneMapPayload = <String, dynamic>{};
   int sceneMapRevision = 0;
   List<NovelMessage> messages = <NovelMessage>[];
   List<NovelSentence> sentences = <NovelSentence>[];
-  List<NovelChoice> choices = <NovelChoice>[];
+  // Temporarily disabled: historic and live suggestions must not reopen the dock.
+  static const bool quickChoicesEnabled = false;
+  List<NovelChoice> _choices = <NovelChoice>[];
+  List<NovelChoice> get choices => _choices;
+  set choices(List<NovelChoice> value) {
+    _choices = quickChoicesEnabled ? value : <NovelChoice>[];
+  }
+
   String playerHint = '';
   NovelScore score = const NovelScore();
   NovelTask? currentTask;
 
   // 当前阶段目标：独立于旧 task 系统。后端 StoryNode.goal 会转成玩家视角后传入。
+  List<JsonMap> subtasks = <JsonMap>[];
+
+  void _applySubtasks(dynamic value) {
+    if (value is List)
+      subtasks = value
+          .map(asJsonMap)
+          .where((t) => stringValue(t['id']).isNotEmpty)
+          .toList();
+  }
+
   String currentGoal = '';
+  JsonMap currentQuestContract = <String, dynamic>{};
   String currentGoalNodeId = '';
   int currentGoalIndex = 0;
   int currentGoalTotal = 0;
@@ -620,12 +855,98 @@ class NovelGameController extends ChangeNotifier {
   NovelHudEvent? hudEvent;
   bool isSceneMapLoading = false;
   bool isSceneMoveSubmitting = false;
+  int playerNavigationRevision = 0;
   bool isSurroundingsAvailabilityLoading = false;
   bool _surroundingsAvailabilityRefreshPending = false;
   int _surroundingsAvailabilityPollTicket = 0;
   bool isSurroundingsLoading = false;
   bool isSurroundingsActionRunning = false;
   bool isReaderRevealing = false;
+  String _entryHistoryMessageId = '';
+  bool get isEntryHistoryMessage =>
+      _entryHistoryMessageId.isNotEmpty &&
+      lastAssistantMessage?.id == _entryHistoryMessageId &&
+      !isGenerating;
+
+  /// Reopening an existing world resumes exploration; live incoming turns retain normal playback.
+  /// Only the latest turn can grant free movement; story choices remain available.
+  // Updated locally without rebuilding UI; sent only on turn submission.
+  final scenePositionUpdates = ValueNotifier<JsonMap>(<String, dynamic>{});
+  JsonMap? sceneSpatialSnapshot;
+  void recordSceneSpatialSnapshot(JsonMap value) {
+    if (value['scene_id'] == sceneMap.currentSceneId) {
+      sceneSpatialSnapshot = value;
+      scenePositionUpdates.value = value;
+    }
+  }
+
+  Future<void> acknowledgeSceneCharacterMotion(JsonMap motion) async {
+    if (motion['scene_id'] != sceneMap.currentSceneId) return;
+    try {
+      final result = await backend.acknowledgeSceneCharacterMotion(
+        sessionId,
+        motion,
+      );
+      if (motion['scene_id'] != sceneMap.currentSceneId) return;
+      if (result['ground_items'] is List) {
+        novelSceneGroundItems.value = {'items': result['ground_items']};
+      }
+    } catch (error) {
+      debugPrint('NPC movement acknowledgment failed: $error');
+    }
+  }
+
+  bool get canExploreScene {
+    if (sceneMap.currentSceneId.isNotEmpty &&
+        (currentSceneAssetPackage.isEmpty ||
+            !const {
+              'ready',
+              'completed',
+            }.contains(stringValue(currentSceneAsset['status']))))
+      return false;
+    final floor = asJsonMap(currentSceneAssetPackage['floor']);
+    if (stringValue(
+          floor['generation_prompt_version'],
+        ).startsWith('terrain-top-surface-') &&
+        (floor['walkability_verified'] != true ||
+            floor['has_stable_footing'] != true))
+      return false;
+    final state = asJsonMap(
+      lastAssistantMessage?.customAttributes['exploration_state'],
+    );
+    // Legacy saves predate this protocol; newly analysed turns always carry a state.
+    if (state.isEmpty) return true;
+    return state['mode'] == 'free' && state['can_explore'] == true;
+  }
+
+  bool restoreExplorationEntry() {
+    _entryHistoryMessageId = '';
+    final message = lastAssistantMessage;
+    if (!storyStarted ||
+        isGenerating ||
+        message == null ||
+        message.isTemporary ||
+        sentences.isEmpty ||
+        forcedBattlePending ||
+        showEnding ||
+        pendingFateRevert ||
+        isCinematic ||
+        !canExploreScene ||
+        const {
+          'sending',
+          'streaming',
+          'pending',
+          'generating',
+        }.contains(message.status.toLowerCase())) {
+      return false;
+    }
+    _entryHistoryMessageId = message.id;
+    currentSentenceIndex = sentences.length - 1;
+    isReaderRevealing = false;
+    if (_ttsReady && tts.enabled) tts.setEnabled(false);
+    return true;
+  }
+
   String sceneMapError = '';
   String sceneMoveError = '';
   String surroundingsError = '';
@@ -656,6 +977,7 @@ class NovelGameController extends ChangeNotifier {
     final name = stringValue(target['name']).trim();
     return name.isEmpty ? '当前敌人' : name;
   }
+
   final Map<String, String> characterExpressions = <String, String>{};
   int novelCharacterFlowers = 0;
   Map<String, JsonMap> novelCharacterRoster = <String, JsonMap>{};
@@ -663,12 +985,16 @@ class NovelGameController extends ChangeNotifier {
   // 区分“后端权威 roster 尚未读取”和“角色真实为 0 星”。
   // UI 不应在首次请求完成前把未知星级当成 0 星展示。
   bool hasLoadedNovelCharacterRoster = false;
+
   /// 正在自动生成立绘的角色 id 集合（素材库未命中时后端触发），供 UI 显示"生成中"占位
   final Set<String> generatingPortraitCharacterIds = <String>{};
 
-
   String _normalizeWorldTimePeriodKey(String raw) {
-    final value = raw.trim().toLowerCase().replaceAll('-', '_').replaceAll(' ', '_');
+    final value = raw
+        .trim()
+        .toLowerCase()
+        .replaceAll('-', '_')
+        .replaceAll(' ', '_');
     if (value == 'morning') return 'morning';
     if (value == 'noon') return 'noon';
     if (value == 'afternoon') return 'afternoon';
@@ -680,7 +1006,8 @@ class NovelGameController extends ChangeNotifier {
     if (value.contains('傍晚') || value.contains('黄昏')) return 'evening';
     if (value.contains('下午') || value.contains('午后')) return 'afternoon';
     if (value.contains('中午') || value.contains('正午')) return 'noon';
-    if (value.contains('清晨') || value.contains('早晨') || value.contains('上午')) return 'morning';
+    if (value.contains('清晨') || value.contains('早晨') || value.contains('上午'))
+      return 'morning';
     return '';
   }
 
@@ -693,10 +1020,20 @@ class NovelGameController extends ChangeNotifier {
 
   String get storyTimeDisplay => storyClock.displayLabel;
 
-  void _applyStoryClock(dynamic raw) {
+  void _applyStoryClock(
+    dynamic raw, {
+    bool historical = false,
+    int? requestGeneration,
+  }) {
     final data = asJsonMap(raw);
     if (data.isEmpty) return;
     final next = NovelStoryClock.fromDynamic(data);
+    if (!_clockSync.accept(
+      next,
+      historical: historical,
+      requestGeneration: requestGeneration,
+    ))
+      return;
     storyClock = next;
 
     // NovelWorldState 里的旧展示字段继续作为单向投影供现有 UI 使用，
@@ -734,7 +1071,8 @@ class NovelGameController extends ChangeNotifier {
   bool luckyCardActive = false;
 
   NovelLaunchPhase get launchPhase => _launchPhase;
-  bool get showCharacterSetup => _launchPhase == NovelLaunchPhase.characterSetup;
+  bool get showCharacterSetup =>
+      _launchPhase == NovelLaunchPhase.characterSetup;
   bool get showOpening => _launchPhase == NovelLaunchPhase.opening;
   bool get isStartingNarrative =>
       _launchPhase == NovelLaunchPhase.startingNarrative;
@@ -743,7 +1081,7 @@ class NovelGameController extends ChangeNotifier {
       _launchPhase == NovelLaunchPhase.story;
 
   /// “故事正在展开”只属于正文生成，不属于 Storyboard 图片生成。
-  /// 新一轮第一张可阅读页到达后立即隐藏。
+  /// 收到第一张 AI 正文页后隐藏；本地玩家原话不算生成完成。
   bool get showStoryBrewing =>
       storyStarted && isGenerating && !_generationHasReadablePage && !showDice;
 
@@ -763,6 +1101,8 @@ class NovelGameController extends ChangeNotifier {
   // Writer/provider 拒绝是“生成失败态”，不是场景错误。
   // 单独保存一次性通知，绝不能塞进 lastError，否则 NovelGamePage 会误启动场景恢复。
   JsonMap? _pendingGenerationNotice;
+  final Set<String> _illustrationFailureNotices = <String>{};
+  final Map<String, int> _portraitVisualRevisions = <String, int>{};
   int currentTurn = 0;
   int currentSentenceIndex = 0;
   int luckyCardCount = 0;
@@ -801,7 +1141,8 @@ class NovelGameController extends ChangeNotifier {
 
   final List<NovelHudEvent> _hudEventQueue = <NovelHudEvent>[];
   final Map<String, DateTime> _recentHudEventKeys = <String, DateTime>{};
-  final List<NovelAffectionPulse> _affectionPulseQueue = <NovelAffectionPulse>[];
+  final List<NovelAffectionPulse> _affectionPulseQueue =
+      <NovelAffectionPulse>[];
   int _hudEventSerial = 0;
   int _affectionPulseSerial = 0;
   int _generationId = 0;
@@ -839,7 +1180,9 @@ class NovelGameController extends ChangeNotifier {
       if (stringValue(data['battle_id']).trim().isNotEmpty)
         'battle_id': stringValue(data['battle_id']).trim(),
       if (asJsonMap(data['battle_snapshot']).isNotEmpty)
-        'battle_snapshot': <String, dynamic>{...asJsonMap(data['battle_snapshot'])},
+        'battle_snapshot': <String, dynamic>{
+          ...asJsonMap(data['battle_snapshot']),
+        },
     };
 
     // 已经 engaged 后，剧情层不存在下一步自由选择。无论旧 suggestions 是刚收到、
@@ -865,9 +1208,7 @@ class NovelGameController extends ChangeNotifier {
 
     final raw = asJsonMap(message.customAttributes['forced_battle']);
     final state = stringValue(raw['state']).trim().toLowerCase();
-    final sourceMessageId = intValue(
-      raw['source_message_id'] ?? message.id,
-    );
+    final sourceMessageId = intValue(raw['source_message_id'] ?? message.id);
 
     if (raw.isEmpty || state.isEmpty || state == 'resolved') {
       _clearForcedBattleTrigger();
@@ -921,7 +1262,8 @@ class NovelGameController extends ChangeNotifier {
         ? '当前敌人'
         : stringValue(target['name']).trim();
     final battleMode = stringValue(
-      raw['battle_mode'] ?? asJsonMap(snapshot['battle_opponent'])['battle_mode'],
+      raw['battle_mode'] ??
+          asJsonMap(snapshot['battle_opponent'])['battle_mode'],
       'defend',
     ).trim().toLowerCase();
     final optionId = stringValue(
@@ -942,9 +1284,9 @@ class NovelGameController extends ChangeNotifier {
       battleMode: battleMode.isEmpty ? 'defend' : battleMode,
       fromSurroundings: false,
       loadPayload: () async {
-        return await _attachNovelCompanionStarsToBattle(
-          <String, dynamic>{...snapshot},
-        );
+        return await _attachNovelCompanionStarsToBattle(<String, dynamic>{
+          ...snapshot,
+        });
       },
     );
     isStartingBattle = true;
@@ -974,7 +1316,8 @@ class NovelGameController extends ChangeNotifier {
       _forcedBattleTrigger['battle_id'] ?? restoredSnapshot['battle_id'],
     ).trim();
     final hasStoredActiveSnapshot =
-        stringValue(_forcedBattleTrigger['state']).trim().toLowerCase() == 'active' &&
+        stringValue(_forcedBattleTrigger['state']).trim().toLowerCase() ==
+            'active' &&
         restoredBattleId.isNotEmpty &&
         asJsonMap(restoredSnapshot['battle_opponent']).isNotEmpty;
     final optionId = stringValue(
@@ -989,9 +1332,9 @@ class NovelGameController extends ChangeNotifier {
       fromSurroundings: false,
       loadPayload: () async {
         if (hasStoredActiveSnapshot) {
-          return await _attachNovelCompanionStarsToBattle(
-            <String, dynamic>{...restoredSnapshot},
-          );
+          return await _attachNovelCompanionStarsToBattle(<String, dynamic>{
+            ...restoredSnapshot,
+          });
         }
         final payload = await backend.startAutoBattle(
           sessionId: sessionId,
@@ -1017,6 +1360,33 @@ class NovelGameController extends ChangeNotifier {
     final notice = _pendingGenerationNotice;
     _pendingGenerationNotice = null;
     return notice == null ? null : Map<String, dynamic>.from(notice);
+  }
+
+  /// Illustration failures are optional-media notices, never story recovery errors.
+  void handleStoryboardFailure(JsonMap data) {
+    if (_disposed || !_matchesSession(data)) return;
+    final turnId = stringValue(data['turn_id']).trim();
+    if (turnId.isEmpty) return;
+    if (data['media_kind'] != 'character_visual') {
+      _mergeStoryboardPayload(<String, dynamic>{
+        ...data,
+        'failed': true,
+        'generating': false,
+      }, notify: false);
+    }
+    final key = '$turnId:${stringValue(data['bundle_id'])}';
+    if (_illustrationFailureNotices.add(key)) {
+      while (_illustrationFailureNotices.length > 64) {
+        _illustrationFailureNotices.remove(_illustrationFailureNotices.first);
+      }
+      final message = stringValue(data['message']).trim();
+      _pendingGenerationNotice = <String, dynamic>{
+        'kind': 'illustration',
+        'code': stringValue(data['code'], 'IMAGE_GENERATION_FAILED'),
+        'message': message.isEmpty ? '本轮插画暂时未能生成，剧情可继续。' : message,
+      };
+    }
+    _notify();
   }
 
   NovelPendingBattleStart? consumePendingBattleStart() {
@@ -1045,7 +1415,9 @@ class NovelGameController extends ChangeNotifier {
   }
 
   NovelSentence? get currentSentence {
-    if (sentences.isEmpty || currentSentenceIndex < 0 || currentSentenceIndex >= sentences.length) {
+    if (sentences.isEmpty ||
+        currentSentenceIndex < 0 ||
+        currentSentenceIndex >= sentences.length) {
       return null;
     }
     return sentences[currentSentenceIndex];
@@ -1054,11 +1426,14 @@ class NovelGameController extends ChangeNotifier {
   String get currentStoryboardTurnId => lastAssistantMessage?.id.trim() ?? '';
 
   JsonMap get currentStoryboard {
+    if (!novelStoryboardEnabled) return const <String, dynamic>{};
     final turnId = currentStoryboardTurnId;
     if (turnId.isEmpty) return const <String, dynamic>{};
     final live = _storyboardTurns[turnId];
     if (live != null && live.isNotEmpty) return live;
-    final stored = asJsonMap(lastAssistantMessage?.customAttributes['storyboard']);
+    final stored = asJsonMap(
+      lastAssistantMessage?.customAttributes['storyboard'],
+    );
     if (stored.isNotEmpty) return stored;
     return const <String, dynamic>{};
   }
@@ -1094,8 +1469,10 @@ class NovelGameController extends ChangeNotifier {
   }
 
   void _warmStoryboardImage(String url) {
-    if (_disposed || !(url.startsWith('https://') || url.startsWith('http://')) ||
-        _storyboardWarmCleanup.containsKey(url)) return;
+    if (_disposed ||
+        !(url.startsWith('https://') || url.startsWith('http://')) ||
+        _storyboardWarmCleanup.containsKey(url))
+      return;
     // Keep only a few live image streams; they pin decoded frames for fast reveal.
     while (_storyboardWarmCleanup.length >= 8) {
       final oldest = _storyboardWarmCleanup.keys.first;
@@ -1109,15 +1486,20 @@ class NovelGameController extends ChangeNotifier {
     if (thumbProvider != null) {
       final thumbStream = thumbProvider.resolve(ImageConfiguration.empty);
       late ImageStreamListener thumbListener;
-      thumbListener = ImageStreamListener((info, _) {
-        info.dispose();
-        thumbStream.removeListener(thumbListener);
-      }, onError: (Object _, StackTrace? __) {
-        thumbStream.removeListener(thumbListener);
-      });
+      thumbListener = ImageStreamListener(
+        (info, _) {
+          info.dispose();
+          thumbStream.removeListener(thumbListener);
+        },
+        onError: (Object _, StackTrace? __) {
+          thumbStream.removeListener(thumbListener);
+        },
+      );
       thumbStream.addListener(thumbListener);
     }
-    final stream = NovelImageProvider.network(url).resolve(ImageConfiguration.empty);
+    final stream = NovelImageProvider.network(
+      url,
+    ).resolve(ImageConfiguration.empty);
     late ImageStreamListener listener;
     Timer? timer;
     bool finished = false;
@@ -1126,15 +1508,19 @@ class NovelGameController extends ChangeNotifier {
       timer?.cancel();
       stream.removeListener(listener);
     }
+
     void fail() {
       if (finished || _disposed) return;
       finished = true;
       _storyboardWarmState[url] = 'failed';
       _storyboardWarmCleanup.remove(url)?.call();
       _storyboardDisplayAliases.removeWhere((key, value) => value == url);
-      debugPrint('[NovelImageTiming] preload failed ms=${watch.elapsedMilliseconds} host=${Uri.tryParse(url)?.host}');
+      debugPrint(
+        '[NovelImageTiming] preload failed ms=${watch.elapsedMilliseconds} host=${Uri.tryParse(url)?.host}',
+      );
       _notify(); // A failed preview releases its permanent-URL fallback.
     }
+
     listener = ImageStreamListener((info, synchronousCall) {
       info.dispose();
       if (finished || _disposed) return;
@@ -1147,7 +1533,9 @@ class NovelGameController extends ChangeNotifier {
       if (preview != null && _storyboardWarmState[preview] != 'ready') {
         _storyboardDisplayAliases.remove(url);
       }
-      debugPrint('[NovelImageTiming] decoded ms=${watch.elapsedMilliseconds} host=${Uri.tryParse(url)?.host}');
+      debugPrint(
+        '[NovelImageTiming] decoded ms=${watch.elapsedMilliseconds} host=${Uri.tryParse(url)?.host}',
+      );
       _notify();
     }, onError: (Object error, StackTrace? stack) => fail());
     _storyboardWarmState[url] = 'loading';
@@ -1179,19 +1567,22 @@ class NovelGameController extends ChangeNotifier {
     return entries;
   }
 
-  String storyboardSheetUrl(int sheetIndex) =>
-      _storyboardImageUrlFromSheet(_storyboardSheet(currentStoryboard, sheetIndex));
+  String storyboardSheetUrl(int sheetIndex) => _storyboardImageUrlFromSheet(
+    _storyboardSheet(currentStoryboard, sheetIndex),
+  );
 
-  List<String> get currentStoryboardSheetUrls => _storyboardSheetEntries(currentStoryboard)
-      .map((entry) => _storyboardImageUrlFromSheet(entry.value))
-      .where((url) => url.isNotEmpty)
-      .toList(growable: false);
+  List<String> get currentStoryboardSheetUrls =>
+      _storyboardSheetEntries(currentStoryboard)
+          .map((entry) => _storyboardImageUrlFromSheet(entry.value))
+          .where((url) => url.isNotEmpty)
+          .toList(growable: false);
 
   bool get hasCurrentStoryboard => currentStoryboardSheetUrls.isNotEmpty;
 
   int _firstAvailableStoryboardSheetIndex(JsonMap payload) {
     for (final entry in _storyboardSheetEntries(payload)) {
-      if (_storyboardImageUrlFromSheet(entry.value).isNotEmpty) return entry.key;
+      if (_storyboardImageUrlFromSheet(entry.value).isNotEmpty)
+        return entry.key;
     }
     return 0;
   }
@@ -1280,7 +1671,8 @@ class NovelGameController extends ChangeNotifier {
     final shots = currentStoryboardShots;
     if (shots.length == 1 && currentStoryboardSheetUrls.length == 1) {
       final revealAfter = intValue(
-        shots.first['reveal_after_segment'] ?? shots.first['source_segment_end'],
+        shots.first['reveal_after_segment'] ??
+            shots.first['source_segment_end'],
         -1,
       );
       // Live sheet_update events keep the storyboard metadata nested under the sheet,
@@ -1364,7 +1756,9 @@ class NovelGameController extends ChangeNotifier {
     // Typewriter/reveal state must never move the visual clock backwards: otherwise
     // a shot can appear for one frame and disappear as soon as the new page starts
     // revealing its text.
-    final previousCount = currentSentenceIndex.clamp(0, sentences.length).toInt();
+    final previousCount = currentSentenceIndex
+        .clamp(0, sentences.length)
+        .toInt();
     for (var i = 0; i < previousCount; i++) {
       final end = sentences[i].storySourceEndSegment;
       if (end >= 0 && end > completed) completed = end;
@@ -1381,7 +1775,8 @@ class NovelGameController extends ChangeNotifier {
     final readerPositionKnown =
         _readerPageTurnId == turnId &&
         _readerSentenceIndex == currentSentenceIndex;
-    final atLastSentencePage = readerPositionKnown &&
+    final atLastSentencePage =
+        readerPositionKnown &&
         _readerSentencePageTotal > 0 &&
         _readerSentencePageIndex >= _readerSentencePageTotal - 1;
 
@@ -1397,7 +1792,9 @@ class NovelGameController extends ChangeNotifier {
 
   int get currentStoryboardShotId {
     final shots = currentStoryboardShots;
-    final fallbackSheet = _firstAvailableStoryboardSheetIndex(currentStoryboard);
+    final fallbackSheet = _firstAvailableStoryboardSheetIndex(
+      currentStoryboard,
+    );
 
     // A valid rendered image must never become permanently invisible just because a
     // sheet update arrived without its optional shot timeline metadata.
@@ -1431,6 +1828,11 @@ class NovelGameController extends ChangeNotifier {
     return fallbackSheet;
   }
 
+  /// Resolve the local cell, including shots 5–8 on the second sheet.
+  int get currentStoryboardPanelIndex => novelStoryboardPanelIndexForShot(
+    currentStoryboard, currentStoryboardShotId,
+  );
+
   bool get isCurrentStoryboardGenerating {
     final payload = currentStoryboard;
     return boolValue(payload['generating']) ||
@@ -1447,11 +1849,14 @@ class NovelGameController extends ChangeNotifier {
     final safeTotal = total < 1 ? 1 : total;
     final safeIndex = index.clamp(0, safeTotal - 1).toInt();
     final safeSentenceTotal = sentencePageTotal < 1 ? 1 : sentencePageTotal;
-    final safeSentencePageIndex =
-        sentencePageIndex.clamp(0, safeSentenceTotal - 1).toInt();
+    final safeSentencePageIndex = sentencePageIndex
+        .clamp(0, safeSentenceTotal - 1)
+        .toInt();
     final safeSentenceIndex = sentenceIndex < 0
         ? currentSentenceIndex
-        : sentenceIndex.clamp(0, sentences.isEmpty ? 0 : sentences.length - 1).toInt();
+        : sentenceIndex
+              .clamp(0, sentences.isEmpty ? 0 : sentences.length - 1)
+              .toInt();
     final turnId = currentStoryboardTurnId;
     if (_readerPageIndex == safeIndex &&
         _readerPageTotal == safeTotal &&
@@ -1476,6 +1881,7 @@ class NovelGameController extends ChangeNotifier {
   }
 
   void _mergeStoryboardPayload(JsonMap incoming, {bool notify = true}) {
+    if (!novelStoryboardEnabled) return;
     final turnId = stringValue(
       incoming['turn_id'] ?? incoming['message_id'],
     ).trim();
@@ -1512,7 +1918,8 @@ class NovelGameController extends ChangeNotifier {
       incoming['image_url'] ?? incoming['imageUrl'] ?? incoming['url'],
     ).trim();
     if (singleSheetIndex > 0 && singleImageUrl.isNotEmpty) {
-      final previousSheet = bySheet[singleSheetIndex] ?? const <String, dynamic>{};
+      final previousSheet =
+          bySheet[singleSheetIndex] ?? const <String, dynamic>{};
       bySheet[singleSheetIndex] = <String, dynamic>{
         ...previousSheet,
         'sheet_index': singleSheetIndex,
@@ -1526,14 +1933,17 @@ class NovelGameController extends ChangeNotifier {
     // Alias only explicitly identified copies of the same live bundle/sheet.
     // Different turns or regenerated bundles must never reuse an older frame.
     final bundle = stringValue(incoming['bundle_id']).trim();
-    final sameBundle = bundle.isNotEmpty &&
+    final sameBundle =
+        bundle.isNotEmpty &&
         bundle == stringValue(existing['bundle_id']).trim();
     for (final entry in bySheet.entries) {
       final url = stringValue(entry.value['image_url']).trim();
       final oldSheet = _storyboardSheet(existing, entry.key);
       final oldUrl = stringValue(oldSheet['image_url']).trim();
       final preview = _storyboardDisplayAliases[oldUrl] ?? oldUrl;
-      if (sameBundle && url.isNotEmpty && url != oldUrl &&
+      if (sameBundle &&
+          url.isNotEmpty &&
+          url != oldUrl &&
           (boolValue(oldSheet['preview']) ||
               _storyboardDisplayAliases.containsKey(oldUrl)) &&
           _storyboardWarmState[preview] != 'failed' &&
@@ -1591,14 +2001,22 @@ class NovelGameController extends ChangeNotifier {
   String choiceIconPath(NovelChoice choice) => choice.iconPath;
 
   String get locationTitle {
-    final raw = world.location.isNotEmpty ? world.location : (scenario?.title ?? '');
-    final parts = raw.split(RegExp(r'[^一-龥a-zA-Z0-9]+')).where((part) => part.isNotEmpty).toList();
+    final raw = world.location.isNotEmpty
+        ? world.location
+        : (scenario?.title ?? '');
+    final parts = raw
+        .split(RegExp(r'[^一-龥a-zA-Z0-9]+'))
+        .where((part) => part.isNotEmpty)
+        .toList();
     return parts.isEmpty ? raw : parts.last;
   }
 
   String get locationSubtitle {
     final raw = world.location;
-    final parts = raw.split(RegExp(r'[^一-龥a-zA-Z0-9]+')).where((part) => part.isNotEmpty).toList();
+    final parts = raw
+        .split(RegExp(r'[^一-龥a-zA-Z0-9]+'))
+        .where((part) => part.isNotEmpty)
+        .toList();
     if (parts.length <= 1) return '';
     return parts.sublist(0, parts.length - 1).join(' · ');
   }
@@ -1624,8 +2042,7 @@ class NovelGameController extends ChangeNotifier {
   /// 剧情分镜尚未完成时展示当前场景的永久底图；绝不回退上一回合分镜。
   String get currentSceneBackdropUrl {
     final direct = stringValue(
-      currentSceneAsset['scene_image_url'] ??
-          currentSceneAsset['backdrop_url'],
+      currentSceneAsset['scene_image_url'] ?? currentSceneAsset['backdrop_url'],
     ).trim();
     if (direct.isNotEmpty) return direct;
     return stringValue(
@@ -1633,11 +2050,11 @@ class NovelGameController extends ChangeNotifier {
     ).trim();
   }
 
-  List<NovelSceneMapNode> get currentSceneNavigationTargets =>
-      sceneMap.targets;
+  List<NovelSceneMapNode> get currentSceneNavigationTargets => sceneMap.targets;
 
   bool get shouldShowSurroundingsAction {
     return storyStarted &&
+        canExploreScene &&
         !isCinematic &&
         !isGenerating &&
         !forcedBattlePending &&
@@ -1675,10 +2092,9 @@ class NovelGameController extends ChangeNotifier {
 
   bool get canRequestSceneMove {
     return storyStarted &&
-        !hasNext &&
+        canExploreScene &&
         !isGenerating &&
         !forcedBattlePending &&
-        !isReaderRevealing &&
         !isCinematic &&
         !pendingFateRevert &&
         !showDice &&
@@ -1688,10 +2104,8 @@ class NovelGameController extends ChangeNotifier {
 
   String get sceneMoveDisabledReason {
     if (!storyStarted) return '剧情尚未开始';
-    if (hasNext) return '请先返回最新剧情，再进行场景移动';
     if (isGenerating) return '剧情正在生成，请稍候';
     if (forcedBattlePending) return '当前袭击已经发生，请先处理战斗';
-    if (isReaderRevealing) return '请先读完当前这段剧情';
     if (isCinematic) return '当前处于剧情演出，暂时无法移动';
     if (pendingFateRevert) return '请先处理当前命运回溯';
     if (showDice) return '检定尚未结束，暂时无法移动';
@@ -1741,7 +2155,8 @@ class NovelGameController extends ChangeNotifier {
     if (character.matchesName(normalizedSpeaker)) return true;
 
     final normalizedCharacter = _normalizeSpeakerLookupName(character.name);
-    return normalizedCharacter.isNotEmpty && normalizedSpeaker == normalizedCharacter;
+    return normalizedCharacter.isNotEmpty &&
+        normalizedSpeaker == normalizedCharacter;
   }
 
   NovelCharacter? get currentSpeakerCharacter {
@@ -1775,7 +2190,8 @@ class NovelGameController extends ChangeNotifier {
     if (rawSpeakerName.isEmpty) return null;
 
     // 最后才按角色名/别名匹配，并对常见标点与“（动作）”做保守归一化。
-    for (final character in scenario?.characters.values ?? const <NovelCharacter>[]) {
+    for (final character
+        in scenario?.characters.values ?? const <NovelCharacter>[]) {
       if (_matchesSpeakerName(character, rawSpeakerName)) return character;
     }
     return null;
@@ -1798,8 +2214,7 @@ class NovelGameController extends ChangeNotifier {
 
     for (final pulse in _affectionPulseQueue) {
       if (character != null) {
-        if (pulse.characterId.isNotEmpty &&
-            pulse.characterId == character.id) {
+        if (pulse.characterId.isNotEmpty && pulse.characterId == character.id) {
           return pulse;
         }
         if (pulse.characterName.isNotEmpty &&
@@ -1858,16 +2273,32 @@ class NovelGameController extends ChangeNotifier {
 
   int get protagonistHp {
     final normalized = protagonistCondition.toLowerCase();
-    if (normalized.contains('濒死') || normalized.contains('dying') || normalized.contains('near_death')) return 12;
-    if (normalized.contains('重伤') || normalized.contains('heavy')) return 35;
-    if (normalized.contains('轻伤') || normalized.contains('light')) return 68;
-    return 100;
+    final conditionHp =
+        normalized.contains('濒死') ||
+            normalized.contains('dying') ||
+            normalized.contains('near_death')
+        ? 12
+        : normalized.contains('重伤') || normalized.contains('heavy')
+        ? 35
+        : normalized.contains('轻伤') || normalized.contains('light')
+        ? 68
+        : 100;
+    final numeric = double.tryParse('${protagonist?.status['current_health']}');
+    if (numeric != null && numeric.isFinite)
+      return numeric.ceil().clamp(0, conditionHp).toInt();
+    return conditionHp;
   }
 
   int get averageAffection {
-    final npc = scenario?.characters.values.where((character) => !character.isMain).toList() ?? <NovelCharacter>[];
+    final npc =
+        scenario?.characters.values
+            .where((character) => !character.isMain)
+            .toList() ??
+        <NovelCharacter>[];
     if (npc.isEmpty) return 0;
-    return (npc.fold<int>(0, (sum, character) => sum + character.affection) / npc.length).round();
+    return (npc.fold<int>(0, (sum, character) => sum + character.affection) /
+            npc.length)
+        .round();
   }
 
   bool _historyHasStartedNarrative(NovelHistoryResult history) {
@@ -1876,7 +2307,8 @@ class NovelGameController extends ChangeNotifier {
     if (history.currentTurn > 0) return true;
 
     for (final message in history.messages) {
-      if (message.role != NovelMessageRole.assistant || message.isTemporary) continue;
+      if (message.role != NovelMessageRole.assistant || message.isTemporary)
+        continue;
       final attrs = message.customAttributes;
       final turn = intValue(
         attrs['turn_number'] ?? attrs['turn'] ?? attrs['story_turn'],
@@ -1893,10 +2325,7 @@ class NovelGameController extends ChangeNotifier {
     _notify();
 
     try {
-      await Future.wait(<Future<void>>[
-        settings.load(),
-        bgm.loadPreference(),
-      ]);
+      await Future.wait(<Future<void>>[settings.load(), bgm.loadPreference()]);
       scenario = await backend.fetchScenario(scenarioId, full: true);
       world = scenario!.worldState;
       bgm.setConfig(scenario!.bgmConfig);
@@ -1971,7 +2400,9 @@ class NovelGameController extends ChangeNotifier {
     final visibleSentence = preserveReaderPosition ? currentSentence : null;
     final visibleSentenceIndex = currentSentenceIndex;
 
-    messages = history.messages.where((message) => !message.isTemporary).toList();
+    messages = history.messages
+        .where((message) => !message.isTemporary)
+        .toList();
     currentTurn = history.currentTurn;
     // 权威历史只允许把启动流程向前推进：一旦确认已有真实剧情回合，
     // 无论当前是 Opening 还是重连中的 starting，都统一进入 Story。
@@ -2015,22 +2446,23 @@ class NovelGameController extends ChangeNotifier {
 
     final storedStoryboard = asJsonMap(attributes['storyboard']);
     if (storedStoryboard.isNotEmpty && message != null) {
-      _mergeStoryboardPayload(
-        <String, dynamic>{
-          ...storedStoryboard,
-          'turn_id': stringValue(storedStoryboard['turn_id'], message.id),
-          'generating': !boolValue(storedStoryboard['ready']),
-        },
-        notify: false,
-      );
+      _mergeStoryboardPayload(<String, dynamic>{
+        ...storedStoryboard,
+        'turn_id': stringValue(storedStoryboard['turn_id'], message.id),
+        'generating': !boolValue(storedStoryboard['ready']),
+      }, notify: false);
     }
-    final rawChoices = attributes['suggested_replies'] ?? attributes['suggestions'];
+    final rawChoices =
+        attributes['suggested_replies'] ?? attributes['suggestions'];
     if (forcedBattlePending) {
       choices = <NovelChoice>[];
       choicesVisible = false;
       playerHint = '';
     } else if (rawChoices is List) {
-      choices = rawChoices.map(NovelChoice.fromDynamic).where((item) => item.text.isNotEmpty).toList();
+      choices = rawChoices
+          .map(NovelChoice.fromDynamic)
+          .where((item) => item.text.isNotEmpty)
+          .toList();
       playerHint = stringValue(attributes['player_hint'], playerHint);
     } else {
       choices = <NovelChoice>[];
@@ -2039,6 +2471,7 @@ class NovelGameController extends ChangeNotifier {
     final task = asJsonMap(attributes['current_task']);
     if (task.isNotEmpty) currentTask = NovelTask.fromJson(task);
 
+    _applySubtasks(attributes['subtasks']);
     final historyGoal = stringValue(attributes['current_goal']).trim();
     if (historyGoal.isNotEmpty) {
       _applyGoalPayload(<String, dynamic>{
@@ -2052,7 +2485,8 @@ class NovelGameController extends ChangeNotifier {
     world = world.copyWith(
       location: stringValue(attributes['location'], world.location),
       currentSceneId: attributes['current_scene_id'] == null
-          ? null : stringValue(attributes['current_scene_id']),
+          ? null
+          : stringValue(attributes['current_scene_id']),
       weather: stringValue(attributes['weather'], world.weather),
       atmosphere: stringValue(attributes['atmosphere'], world.atmosphere),
       backgroundUrl: stringValue(
@@ -2060,10 +2494,13 @@ class NovelGameController extends ChangeNotifier {
         world.backgroundUrl,
       ),
     );
-    _applyStoryClock(attributes['story_clock']);
+    _applyStoryClock(attributes['story_clock'], historical: true);
 
     if (attributes['protagonist_condition'] != null) {
-      protagonistCondition = stringValue(attributes['protagonist_condition'], protagonistCondition);
+      protagonistCondition = stringValue(
+        attributes['protagonist_condition'],
+        protagonistCondition,
+      );
       protagonistInjuries = attributes['protagonist_injuries'] is List
           ? List<dynamic>.of(attributes['protagonist_injuries'] as List)
           : protagonistInjuries;
@@ -2073,16 +2510,49 @@ class NovelGameController extends ChangeNotifier {
     }
   }
 
+  NovelSentence? _playerInputForReader(NovelMessage? assistant) {
+    if (assistant == null) return null;
+    String text;
+    if (assistant.customAttributes.containsKey('reader_player_input')) {
+      // A live turn explicitly distinguishes submitted words from silent commands.
+      text = stringValue(assistant.customAttributes['reader_player_input']).trim();
+    } else {
+      // Restored history: only the directly preceding user message belongs here.
+      final index = messages.indexWhere((row) => row.id == assistant.id);
+      if (index < 1 || messages[index - 1].role != NovelMessageRole.user) return null;
+      final input = messages[index - 1];
+      if (boolValue(input.customAttributes['is_command']) ||
+          boolValue(input.customAttributes['is_action']) || input.status == 'error') return null;
+      text = input.content.trim();
+      if ((text.startsWith('（') && text.endsWith('）')) ||
+          (text.startsWith('(') && text.endsWith(')'))) return null;
+    }
+    if (!novelTextHasReadableContent(text)) return null;
+    // No source segment: user words must not unlock an AI storyboard frame.
+    return NovelSentence(text: text, type: 'dialogue', speakerName: protagonistName,
+        isProtagonist: true, hasSpeech: true);
+  }
+
   void _rebuildSentences({bool resetIndex = false}) {
-    sentences = parser
+    final assistant = lastAssistantMessage;
+    final playerInput = _playerInputForReader(assistant);
+    final generated = parser
         .buildSentences(
-          message: lastAssistantMessage,
+          message: assistant,
           isGenerating: isGenerating,
         )
         // 防止解析器把“……”“---”或只有空格的内容拆成独立剧情页。
-        .where((sentence) =>
-            novelTextHasReadableContent(sentence.readerText))
+        .where((sentence) => novelTextHasReadableContent(sentence.readerText))
         .toList(growable: false);
+    // Echo the submitted input locally once. Writer never needs to repeat it.
+    final alreadyEchoed = playerInput != null && generated.isNotEmpty &&
+        generated.first.isProtagonist &&
+        novelTextWithoutSymbolOnlyLines(generated.first.text).trim() ==
+            novelTextWithoutSymbolOnlyLines(playerInput.text).trim();
+    sentences = <NovelSentence>[
+      if (playerInput != null && !alreadyEchoed) playerInput,
+      ...generated,
+    ];
     if (resetIndex) {
       currentSentenceIndex = 0;
     } else if (sentences.isEmpty) {
@@ -2304,12 +2774,7 @@ class NovelGameController extends ChangeNotifier {
     final timeoutSeconds = (estimated + 45).clamp(60, 180).toInt();
     final deadline = DateTime.now().add(Duration(seconds: timeoutSeconds));
 
-    const failedStates = <String>{
-      'failed',
-      'error',
-      'cancelled',
-      'canceled',
-    };
+    const failedStates = <String>{'failed', 'error', 'cancelled', 'canceled'};
 
     String portraitFrom(JsonMap data, [String fallback = '']) {
       return stringValue(
@@ -2368,10 +2833,7 @@ class NovelGameController extends ChangeNotifier {
 
         if (failedStates.contains(state)) {
           throw NovelBackendException(
-            stringValue(
-              result['error'] ?? result['message'],
-              'AI 立绘生成失败',
-            ),
+            stringValue(result['error'] ?? result['message'], 'AI 立绘生成失败'),
           );
         }
       } on TimeoutException {
@@ -2475,14 +2937,22 @@ class NovelGameController extends ChangeNotifier {
       payload['characters'] = patchCharacters(payload['characters']);
     }
     if (payload['characters_detailed'] is List) {
-      payload['characters_detailed'] = patchCharacters(payload['characters_detailed']);
+      payload['characters_detailed'] = patchCharacters(
+        payload['characters_detailed'],
+      );
     }
 
     await backend.updateScenario(scenarioId, payload);
 
-    final updatedMap = Map<String, NovelCharacter>.of(currentScenario.characters);
+    final updatedMap = Map<String, NovelCharacter>.of(
+      currentScenario.characters,
+    );
     final entry = updatedMap.entries
-        .where((entry) => entry.value.id == character.id || entry.value.name == character.name)
+        .where(
+          (entry) =>
+              entry.value.id == character.id ||
+              entry.value.name == character.name,
+        )
         .firstOrNull;
     if (entry != null) {
       updatedMap[entry.key] = entry.value.copyWith(
@@ -2498,16 +2968,211 @@ class NovelGameController extends ChangeNotifier {
     _notify();
   }
 
+  bool isSceneTalking = false;
+  int _scenePlayerActivityRevision = 0;
+  void markScenePlayerActivity() {
+    _scenePlayerActivityRevision++;
+  }
+
+  bool get isSceneConversationPlaying => novelSceneConversationActive(
+    novelSceneConversation.value,
+    DateTime.now().millisecondsSinceEpoch,
+    sceneId: sceneMap.currentSceneId,
+  );
+  JsonMap sceneDialogue = <String, dynamic>{};
+  late final sceneChatHistory = NovelSceneChatHistory(
+    canRecord: (sceneId) => sceneId == sceneMap.currentSceneId,
+  );
+  void _publishSceneDialogue(JsonMap dialogue) {
+    sceneChatHistory.ingest(dialogue);
+    novelSceneConversation.value = dialogue;
+  }
+
+  Future<JsonMap> sendSceneTalk(
+    String text, {
+    String channel = 'nearby',
+    String targetId = '',
+    String event = 'speech',
+  }) async {
+    if (isGenerating ||
+        isSceneTalking ||
+        (text.trim().isEmpty && event == 'speech'))
+      return <String, dynamic>{};
+    if (event == 'idle' && isSceneConversationPlaying)
+      return <String, dynamic>{};
+    final activityRevision = _scenePlayerActivityRevision;
+    final originScene = sceneMap.currentSceneId;
+    final startedAt = DateTime.now().millisecondsSinceEpoch;
+    isSceneTalking = true;
+    sceneDialogue = {
+      'scene_id': sceneMap.currentSceneId,
+      'player_text': text,
+      'channel': channel,
+      'target_id': targetId,
+      'replies': <dynamic>[],
+      'awaiting_reply': true,
+      'at': startedAt,
+    };
+    if (event == 'speech') _publishSceneDialogue(sceneDialogue);
+    _notify();
+    try {
+      final result = await backend.sendSceneTalk({
+        'session_id': int.parse(sessionId),
+        'scene_id': sceneMap.currentSceneId,
+        'message': text,
+        'channel': channel,
+        'target_id': targetId,
+        'event': event,
+        'snapshot': sceneSpatialSnapshot ?? <String, dynamic>{},
+      });
+      if (sceneMap.currentSceneId != originScene ||
+          (event == 'idle' && activityRevision != _scenePlayerActivityRevision))
+        return <String, dynamic>{};
+      sceneDialogue = {
+        ...result,
+        'target_id': targetId,
+        'scene_id': originScene,
+        'at': startedAt,
+        'awaiting_reply': false,
+        'received_at': DateTime.now().millisecondsSinceEpoch,
+      };
+      if (event == 'speech' || asJsonList(result['replies']).isNotEmpty)
+        _publishSceneDialogue(sceneDialogue);
+      if (result['quest_progress_changed'] == true)
+        unawaited(refreshCurrentGoal());
+      if (result['trigger_story'] == true)
+        await sendPlayerMessage(stringValue(result['story_input']));
+      return result;
+    } catch (_) {
+      sceneDialogue = {...sceneDialogue, 'awaiting_reply': false};
+      if (event == 'speech') _publishSceneDialogue(sceneDialogue);
+      rethrow;
+    } finally {
+      isSceneTalking = false;
+      _notify();
+    }
+  }
+
+  NovelInventoryItem? interactionItem;
+  void referenceInteractionItem(NovelInventoryItem? item) {
+    interactionItem = item;
+    _notify();
+  }
+
+  Future<JsonMap> performSceneInteraction({
+    String action = 'interact',
+    String targetId = '',
+    String message = '',
+    String itemId = '',
+    JsonMap point = const {},
+    String groundItemId = '',
+  }) async {
+    if (isGenerating || isSceneTalking || forcedBattlePending)
+      throw const NovelBackendException('请等待当前操作结束');
+    final startedAt = DateTime.now().millisecondsSinceEpoch;
+    final originScene = sceneMap.currentSceneId;
+    if (action == 'use' && targetId != 'self' && message.trim().isNotEmpty) {
+      sceneDialogue = {
+        'scene_id': originScene,
+        'player_text': message,
+        'channel': 'interaction',
+        'target_id': targetId,
+        'replies': <dynamic>[],
+        'awaiting_reply': true,
+        'at': startedAt,
+      };
+      _publishSceneDialogue(sceneDialogue);
+    }
+    isSceneTalking = true;
+    _notify();
+    try {
+      final result = await backend.sendSceneTalk({
+        'event': 'interaction',
+        'action': action,
+        'session_id': int.parse(sessionId),
+        'scene_id': sceneMap.currentSceneId,
+        'target_id': targetId,
+        'message': message,
+        'item_id': itemId,
+        'ground_item_id': groundItemId,
+        'point': point,
+        'request_id': _survivalActionId(),
+        'snapshot': sceneSpatialSnapshot ?? <String, dynamic>{},
+      });
+      if (originScene == sceneMap.currentSceneId &&
+          asJsonList(result['replies']).isNotEmpty) {
+        sceneDialogue = {
+          ...result,
+          'scene_id': originScene,
+          'target_id': targetId,
+          'player_text': message,
+          'at': startedAt,
+          'received_at': DateTime.now().millisecondsSinceEpoch,
+          'awaiting_reply': false,
+        };
+        _publishSceneDialogue(sceneDialogue);
+      }
+      if (result['ground_items'] is List)
+        novelSceneGroundItems.value = {'items': result['ground_items']};
+      await refreshInventory(notify: false);
+      interactionItem = null;
+      if (result['quest_progress_changed'] == true)
+        unawaited(refreshCurrentGoal());
+      if (result['trigger_story'] == true)
+        await sendPlayerMessage(stringValue(result['story_input']));
+      if (action == 'use' &&
+          asJsonList(result['replies']).isEmpty &&
+          novelSceneConversation.value['at'] == startedAt) {
+        novelSceneConversation.value = {
+          ...sceneDialogue,
+          'awaiting_reply': false,
+        };
+      }
+      return result;
+    } catch (_) {
+      if (action == 'use' && novelSceneConversation.value['at'] == startedAt) {
+        novelSceneConversation.value = {
+          ...sceneDialogue,
+          'awaiting_reply': false,
+        };
+      }
+      rethrow;
+    } finally {
+      isSceneTalking = false;
+      _notify();
+    }
+  }
+
+  /// The visible input mode owns routing; reader pagination never changes it.
+  Future<JsonMap> sendPlayerInput(
+    String value, {
+    required bool exploring,
+    String targetId = '',
+  }) async {
+    if (!isCinematic && (exploring || targetId.trim().isNotEmpty)) {
+      return sendSceneTalk(
+        value,
+        channel: targetId.trim().isEmpty ? 'nearby' : 'private',
+        targetId: targetId.trim(),
+      );
+    }
+    goLatest();
+    await sendPlayerMessage(value);
+    return <String, dynamic>{'channel': 'story'};
+  }
+
   Future<void> sendPlayerMessage(String value) async {
     final text = value.trim();
     if (text.isEmpty || isGenerating || forcedBattlePending) return;
-    messages.add(NovelMessage(
-      id: 'temp-user-${DateTime.now().microsecondsSinceEpoch}',
-      role: NovelMessageRole.user,
-      content: text,
-      timestamp: DateTime.now().millisecondsSinceEpoch,
-      status: 'sending',
-    ));
+    messages.add(
+      NovelMessage(
+        id: 'temp-user-${DateTime.now().microsecondsSinceEpoch}',
+        role: NovelMessageRole.user,
+        content: text,
+        timestamp: DateTime.now().millisecondsSinceEpoch,
+        status: 'sending',
+      ),
+    );
     await _triggerAi(text);
   }
 
@@ -2620,7 +3285,9 @@ class NovelGameController extends ChangeNotifier {
 
   Future<JsonMap> loadSurroundings({bool force = false}) async {
     if (isSurroundingsLoading) return surroundingsData;
-    final availableSceneKey = stringValue(surroundingsAvailability['scene_key']);
+    final availableSceneKey = stringValue(
+      surroundingsAvailability['scene_key'],
+    );
     final loadedSceneKey = stringValue(surroundingsData['scene_key']);
     if (!force &&
         surroundingsData.isNotEmpty &&
@@ -2653,10 +3320,7 @@ class NovelGameController extends ChangeNotifier {
     surroundingsError = '';
     _notify();
     try {
-      final payload = await backend.investigateSurroundNode(
-        sessionId,
-        nodeId,
-      );
+      final payload = await backend.investigateSurroundNode(sessionId, nodeId);
       _applySurroundingsPayload(payload);
       return surroundingsData;
     } on NovelBackendException catch (error) {
@@ -2671,10 +3335,7 @@ class NovelGameController extends ChangeNotifier {
     }
   }
 
-  Future<JsonMap> combineSurroundNodes(
-    String firstId,
-    String secondId,
-  ) async {
+  Future<JsonMap> combineSurroundNodes(String firstId, String secondId) async {
     if (isSurroundingsActionRunning) return surroundingsData;
     isSurroundingsActionRunning = true;
     surroundingsError = '';
@@ -2795,19 +3456,16 @@ class NovelGameController extends ChangeNotifier {
   /// 刷新包含当前位置、一跳导航目标和已发现的大场景。
   /// `novel_backend.dart` 可直接实现 fetchSceneMap(sessionId)，也可以在
   /// 构造 Controller 时通过 sceneMapLoader 注入，避免页面依赖 HTTP 细节。
-  Future<void> refreshSceneMap({
-    bool force = false,
-    bool notify = true,
-  }) async {
+  Future<void> refreshSceneMap({bool force = false, bool notify = true}) async {
     if (isSceneMapLoading || sessionId.trim().isEmpty) return;
     final now = DateTime.now();
     if (!force &&
         _lastSceneMapRefreshAt != null &&
-        now.difference(_lastSceneMapRefreshAt!) <
-            const Duration(seconds: 2)) {
+        now.difference(_lastSceneMapRefreshAt!) < const Duration(seconds: 2)) {
       return;
     }
 
+    final clockGeneration = _clockSync.generation;
     isSceneMapLoading = true;
     sceneMapError = '';
     if (force) sceneMoveError = '';
@@ -2834,7 +3492,10 @@ class NovelGameController extends ChangeNotifier {
       if (boolValue(autoBattle['required'])) {
         _registerForcedBattleTrigger(autoBattle, notify: false);
       }
-      _applyStoryClock(payload['story_clock']);
+      _applyStoryClock(
+        payload['story_clock'],
+        requestGeneration: clockGeneration,
+      );
       sceneMapRevision += 1;
       _lastSceneMapRefreshAt = DateTime.now();
     } on NoSuchMethodError {
@@ -2869,10 +3530,7 @@ class NovelGameController extends ChangeNotifier {
       if (sceneMoveIntentCreator != null) {
         result = await sceneMoveIntentCreator!(sessionId, target.sceneId);
       } else {
-        result = await backend.createSceneMoveIntent(
-          sessionId,
-          target.sceneId,
-        );
+        result = await backend.createSceneMoveIntent(sessionId, target.sceneId);
       }
 
       final accepted = _sceneBool(result['accepted']);
@@ -2902,6 +3560,7 @@ class NovelGameController extends ChangeNotifier {
         ),
       );
 
+      playerNavigationRevision++;
       // 先恢复按钮状态，让地图面板可以立即关闭；生成流程会同步进入
       // isGenerating，防止用户在关闭动画期间重复点击。
       isSceneMoveSubmitting = false;
@@ -2952,7 +3611,8 @@ class NovelGameController extends ChangeNotifier {
       await _queueForcedBattleStart();
       return;
     }
-    const prompt = '（玩家选择了静静等待或没有做出明确动作。请顺着当前的氛围继续向下描写，可以是 NPC 主动的动作与对话、周遭环境的细节变化，或是时间的自然流逝，让故事自然而然地发展。）';
+    const prompt =
+        '（玩家选择了静静等待或没有做出明确动作。请顺着当前的氛围继续向下描写，可以是 NPC 主动的动作与对话、周遭环境的细节变化，或是时间的自然流逝，让故事自然而然地发展。）';
     await _triggerAi(prompt, isCommand: true, allowLuckyCard: false);
   }
 
@@ -2960,7 +3620,8 @@ class NovelGameController extends ChangeNotifier {
     if (choice.text.trim().isEmpty ||
         isGenerating ||
         isStartingBattle ||
-        forcedBattlePending) return;
+        forcedBattlePending)
+      return;
     if (choice.isBattle) {
       await _startBattleChoice(choice);
       return;
@@ -3006,8 +3667,7 @@ class NovelGameController extends ChangeNotifier {
       loadPayload: () async {
         final payload = await starter(sessionId, optionId);
         final battleId = stringValue(payload['battle_id']).trim();
-        if (battleId.isEmpty ||
-            asJsonMap(payload['battle_opponent']).isEmpty) {
+        if (battleId.isEmpty || asJsonMap(payload['battle_opponent']).isEmpty) {
           throw const NovelBackendException('后端没有返回完整的战斗快照');
         }
         return await _attachNovelCompanionStarsToBattle(payload);
@@ -3116,6 +3776,7 @@ class NovelGameController extends ChangeNotifier {
   Future<void> _triggerAi(
     String userPayload, {
     bool isCommand = false,
+    String worldEventId = '',
     bool isAction = false,
     bool allowLuckyCard = true,
     bool restoreUiOnEarlyFailure = false,
@@ -3150,14 +3811,21 @@ class NovelGameController extends ChangeNotifier {
     final generationId = ++_generationId;
     final prompt = userPayload.isEmpty ? '（请继续描写接下来的剧情发展）' : userPayload;
     final clean = prompt.trim();
-    final commandMode = isCommand ||
+    final commandMode =
+        isCommand ||
         ((clean.startsWith('（') && clean.endsWith('）')) ||
             (clean.startsWith('(') && clean.endsWith(')'))) ||
         userPayload.isEmpty;
 
     final historyPayload = parser.trimHistory(messages, 50);
-    final activeLore = parser.scanLorebook(scenario?.lorebook ?? const <JsonMap>[], prompt);
+    final activeLore = parser.scanLorebook(
+      scenario?.lorebook ?? const <JsonMap>[],
+      prompt,
+    );
     final ragQuery = parser.generateSearchQuery(prompt, messages);
+    final submittedInput = !commandMode && !isAction && navigationAction.isEmpty &&
+        messages.isNotEmpty && messages.last.role == NovelMessageRole.user &&
+        messages.last.status == 'sending' ? messages.last.content : '';
     final temporaryAi = NovelMessage(
       id: 'temp-ai-${DateTime.now().microsecondsSinceEpoch}',
       role: NovelMessageRole.assistant,
@@ -3165,8 +3833,10 @@ class NovelGameController extends ChangeNotifier {
       characterName: _defaultAiCharacter()?.name ?? 'AI',
       timestamp: DateTime.now().millisecondsSinceEpoch,
       status: 'streaming',
+      customAttributes: <String,dynamic>{'reader_player_input': submittedInput},
     );
-    if (messages.isNotEmpty && messages.last.role == NovelMessageRole.assistant) {
+    if (messages.isNotEmpty &&
+        messages.last.role == NovelMessageRole.assistant) {
       messages[messages.length - 1] = temporaryAi;
     } else {
       messages.add(temporaryAi);
@@ -3199,11 +3869,16 @@ class NovelGameController extends ChangeNotifier {
       scenarioId: scenarioId,
       characterInstanceId: _defaultAiCharacter()?.id ?? '',
       isCommand: commandMode,
+      worldEventId: worldEventId,
       isAction: isAction,
       useLuckyCard: useLucky,
       activeLoreEntries: activeLore,
       ragQuery: ragQuery,
       clientHistory: historyPayload,
+      sceneSpatialSnapshot:
+          sceneSpatialSnapshot?['scene_id'] == sceneMap.currentSceneId
+          ? sceneSpatialSnapshot
+          : null,
     );
 
     var receivedServerProgress = false;
@@ -3227,8 +3902,9 @@ class NovelGameController extends ChangeNotifier {
 
       _rebuildSentences(resetIndex: true);
       if (sentences.isNotEmpty) {
-        currentSentenceIndex =
-            rollbackSentenceIndex.clamp(0, sentences.length - 1).toInt();
+        currentSentenceIndex = rollbackSentenceIndex
+            .clamp(0, sentences.length - 1)
+            .toInt();
       } else {
         currentSentenceIndex = 0;
       }
@@ -3324,9 +4000,11 @@ class NovelGameController extends ChangeNotifier {
       final errorCode = error.code.trim().toUpperCase();
       final errorDetails = asJsonMap(error.details);
       final isNonMutatingModelRefusal =
-          const <String>{'MODEL_REFUSAL', 'MODEL_CONTENT_BLOCKED'}
-                  .contains(errorCode) &&
-              !boolValue(errorDetails['story_state_changed']);
+          const <String>{
+            'MODEL_REFUSAL',
+            'MODEL_CONTENT_BLOCKED',
+          }.contains(errorCode) &&
+          !boolValue(errorDetails['story_state_changed']);
 
       if (isNonMutatingModelRefusal) {
         // 这是唯一必须“强制回到发起前 UI”的失败类型。拒绝正文没有落库，
@@ -3367,7 +4045,8 @@ class NovelGameController extends ChangeNotifier {
 
       if (!rollbackEarlyChoice) {
         final shouldWaitForCommit =
-            receivedServerProgress || error.code.toUpperCase().startsWith('STREAM_');
+            receivedServerProgress ||
+            error.code.toUpperCase().startsWith('STREAM_');
         if (shouldWaitForCommit) {
           await _recoverInterruptedGeneration(
             generationId: generationId,
@@ -3460,6 +4139,7 @@ class NovelGameController extends ChangeNotifier {
     // Vue message_saved 会携带 location / time_desc / weather / atmosphere。
     // 即使 WS 的 world_state_update 稍晚到达，也先同步一次页面，避免场景信息闪回旧值。
     final extra = event.raw;
+    _applySubtasks(extra['subtasks']);
     final messageGoal = stringValue(extra['current_goal']).trim();
     if (messageGoal.isNotEmpty) {
       _applyGoalPayload(<String, dynamic>{
@@ -3473,7 +4153,8 @@ class NovelGameController extends ChangeNotifier {
     world = world.copyWith(
       location: stringValue(extra['location'], world.location),
       currentSceneId: extra['current_scene_id'] == null
-          ? null : stringValue(extra['current_scene_id']),
+          ? null
+          : stringValue(extra['current_scene_id']),
       weather: stringValue(extra['weather'], world.weather),
       atmosphere: stringValue(extra['atmosphere'], world.atmosphere),
     );
@@ -3497,10 +4178,11 @@ class NovelGameController extends ChangeNotifier {
     //
     // 现在完整 sentence_items 仍然写入 messages，作为历史/刷新后的权威快照；
     // 但本轮屏幕正在使用的 sentences 列表保持原对象和原下标，最终确认不碰播放器。
-    if (streamedVisualCount == 0) {
+    if (streamedItemCount == 0 || streamedVisualCount == 0) {
       // 防御性兜底：正常新版协议一定先收到 speaker_sentence。
       // 只有异常代理/测试环境直接送来 message_saved 时，才允许从最终快照构建一次。
-      _rebuildSentences(resetIndex: true);
+      _rebuildSentences();
+      currentSentenceIndex = visibleSentenceIndex.clamp(0, sentences.isEmpty ? 0 : sentences.length - 1).toInt();
     } else {
       currentSentenceIndex = visibleSentenceIndex
           .clamp(0, sentences.length - 1)
@@ -3527,10 +4209,7 @@ class NovelGameController extends ChangeNotifier {
     if (messages.isEmpty || event.sentenceItems.isEmpty) return;
 
     final incoming = event.sentenceItems.first;
-    final rawIndex = intValue(
-      event.raw['sentence_index'],
-      -1,
-    );
+    final rawIndex = intValue(event.raw['sentence_index'], -1);
     if (rawIndex < 0) return;
 
     final visibleSentenceIndex = currentSentenceIndex;
@@ -3564,8 +4243,9 @@ class NovelGameController extends ChangeNotifier {
     // 新页只进入队列，不抢玩家当前正在看的页。第一页首次到达时 index=0
     // 自然可见；之后 Speaker 再快也不会自动跳到最后一页。
     if (sentences.isNotEmpty) {
-      currentSentenceIndex =
-          visibleSentenceIndex.clamp(0, sentences.length - 1).toInt();
+      currentSentenceIndex = visibleSentenceIndex
+          .clamp(0, sentences.length - 1)
+          .toInt();
     }
     _notify();
   }
@@ -3580,7 +4260,8 @@ class NovelGameController extends ChangeNotifier {
   }
 
   NovelCharacter? _defaultAiCharacter() {
-    for (final character in scenario?.characters.values ?? const <NovelCharacter>[]) {
+    for (final character
+        in scenario?.characters.values ?? const <NovelCharacter>[]) {
       if (!character.isMain) return character;
     }
     return scenario?.characters.values.firstOrNull;
@@ -3792,34 +4473,52 @@ class NovelGameController extends ChangeNotifier {
         final key = incoming.id.isNotEmpty
             ? incoming.id
             : updated.entries
-                    .where((entry) => entry.value.name == incoming.name)
-                    .map((entry) => entry.key)
-                    .firstOrNull ??
-                incoming.name;
+                      .where((entry) => entry.value.name == incoming.name)
+                      .map((entry) => entry.key)
+                      .firstOrNull ??
+                  incoming.name;
         final existing = updated[key];
         updated[key] = existing == null
             ? incoming
             : existing.copyWith(
                 name: incoming.name,
-                avatarUrl: incoming.avatarUrl.isNotEmpty ? incoming.avatarUrl : existing.avatarUrl,
-                portraitUrl: incoming.portraitUrl.isNotEmpty ? incoming.portraitUrl : existing.portraitUrl,
+                avatarUrl: incoming.avatarUrl.isNotEmpty
+                    ? incoming.avatarUrl
+                    : existing.avatarUrl,
+                portraitUrl: incoming.portraitUrl.isNotEmpty
+                    ? incoming.portraitUrl
+                    : existing.portraitUrl,
                 affection: incoming.affection,
                 affectionLabel: incoming.affectionLabel,
                 romance: incoming.romance,
                 inhibition: incoming.inhibition,
-                status: incoming.status.isNotEmpty ? incoming.status : existing.status,
-                milestones: incoming.milestones.isNotEmpty ? incoming.milestones : existing.milestones,
+                status: incoming.status.isNotEmpty
+                    ? <String, dynamic>{
+                        ...incoming.status,
+                        if (existing.isMain &&
+                            existing.status.containsKey('current_health') &&
+                            !incoming.status.containsKey('current_health'))
+                          'current_health': existing.status['current_health'],
+                      }
+                    : existing.status,
+                milestones: incoming.milestones.isNotEmpty
+                    ? incoming.milestones
+                    : existing.milestones,
               );
       }
       scenario = scenario!.copyWith(characters: updated);
-      final host = updated.values.where((character) => character.isMain).firstOrNull;
+      final host = updated.values
+          .where((character) => character.isMain)
+          .firstOrNull;
       if (host != null) {
         protagonistCondition = stringValue(
           host.status['current_condition'],
           protagonistCondition,
         );
         if (host.status['injuries'] is List) {
-          protagonistInjuries = List<dynamic>.of(host.status['injuries'] as List);
+          protagonistInjuries = List<dynamic>.of(
+            host.status['injuries'] as List,
+          );
         }
       }
       if (notify) _notify();
@@ -3860,7 +4559,8 @@ class NovelGameController extends ChangeNotifier {
     if (ids.isNotEmpty) {
       for (final entry in source.entries) {
         final existingIds = _novelCharacterRosterIds(entry.value);
-        final matches = ids.contains(entry.key) ||
+        final matches =
+            ids.contains(entry.key) ||
             existingIds.any((candidate) => ids.contains(candidate));
         if (!matches) continue;
         matchedKey ??= entry.key;
@@ -3887,14 +4587,16 @@ class NovelGameController extends ChangeNotifier {
 
     final direct = novelCharacterRoster[lookup];
     final probe = <String, dynamic>{'character_id': lookup};
-    final matchedKey = _findNovelCharacterRosterKey(novelCharacterRoster, probe);
-    final matched = matchedKey == null ? null : novelCharacterRoster[matchedKey];
+    final matchedKey = _findNovelCharacterRosterKey(
+      novelCharacterRoster,
+      probe,
+    );
+    final matched = matchedKey == null
+        ? null
+        : novelCharacterRoster[matchedKey];
 
     if (direct != null || matched != null) {
-      final merged = <String, dynamic>{
-        ...?matched,
-        ...?direct,
-      };
+      final merged = <String, dynamic>{...?matched, ...?direct};
       // 如果旧缓存里曾经因为两种 ID 分裂成两条，优先保留带 star 的权威值。
       if (matched != null && matched.containsKey('star')) {
         merged['star'] = matched['star'];
@@ -3905,7 +4607,8 @@ class NovelGameController extends ChangeNotifier {
     // 极少数旧数据只在 roster 中保留实例 ID，而场景角色只保留名称。
     // 最后按角色名兜底，避免展示层因为 ID 版本差异误判为 0 星。
     NovelCharacter? scenarioCharacter;
-    for (final character in scenario?.characters.values ?? const <NovelCharacter>[]) {
+    for (final character
+        in scenario?.characters.values ?? const <NovelCharacter>[]) {
       if (character.id.trim() == lookup || character.name.trim() == lookup) {
         scenarioCharacter = character;
         break;
@@ -3923,9 +4626,7 @@ class NovelGameController extends ChangeNotifier {
   }
 
   bool isNovelCharacterOwned(String characterInstanceId) {
-    return boolValue(
-      novelCharacterRosterEntry(characterInstanceId)['owned'],
-    );
+    return boolValue(novelCharacterRosterEntry(characterInstanceId)['owned']);
   }
 
   int novelCharacterFragments(String characterInstanceId) {
@@ -3941,10 +4642,7 @@ class NovelGameController extends ChangeNotifier {
   }
 
   void _applyNovelCharacterRosterPayload(JsonMap payload) {
-    novelCharacterFlowers = intValue(
-      payload['flowers'],
-      novelCharacterFlowers,
-    );
+    novelCharacterFlowers = intValue(payload['flowers'], novelCharacterFlowers);
     final previousRoster = novelCharacterRoster;
     final next = <String, JsonMap>{};
     for (final raw in asJsonList(payload['characters'] ?? payload['roster'])) {
@@ -3955,8 +4653,7 @@ class NovelGameController extends ChangeNotifier {
       if (id.isEmpty) continue;
 
       final previousKey = _findNovelCharacterRosterKey(previousRoster, item);
-      final previous =
-          previousKey == null ? null : previousRoster[previousKey];
+      final previous = previousKey == null ? null : previousRoster[previousKey];
       next[id] = <String, dynamic>{
         ...?previous,
         ...item,
@@ -4015,18 +4712,20 @@ class NovelGameController extends ChangeNotifier {
     final player = asJsonMap(next['player_snapshot']);
     if (player.isEmpty) return next;
 
-    final companions = asJsonList(player['companions']).map((raw) {
-      final item = asJsonMap(raw);
-      final id = stringValue(
-        item['character_instance_id'] ?? item['character_id'] ?? item['id'],
-      ).trim();
-      final star = id.isEmpty ? 0 : novelCharacterStar(id);
-      return <String, dynamic>{
-        ...item,
-        'star': star,
-        'skill_effect_multiplier': 1.0 + star * .03,
-      };
-    }).toList(growable: false);
+    final companions = asJsonList(player['companions'])
+        .map((raw) {
+          final item = asJsonMap(raw);
+          final id = stringValue(
+            item['character_instance_id'] ?? item['character_id'] ?? item['id'],
+          ).trim();
+          final star = id.isEmpty ? 0 : novelCharacterStar(id);
+          return <String, dynamic>{
+            ...item,
+            'star': star,
+            'skill_effect_multiplier': 1.0 + star * .03,
+          };
+        })
+        .toList(growable: false);
 
     next['player_snapshot'] = <String, dynamic>{
       ...player,
@@ -4057,22 +4756,22 @@ class NovelGameController extends ChangeNotifier {
     if (count != 1 && count != 5 && count != 10) {
       throw const NovelBackendException('只支持结缘一次、五次或十次');
     }
-    
+
     final payload = await backend.drawNovelCharacters(
       mainSessionId: sessionId,
       count: count,
     );
-    
+
     _applyNovelCharacterRosterPayload(payload);
-    
+
     await Future.wait(<Future<void>>[
       refreshInventory(notify: false),
       refreshCharacterStatus(notify: false),
     ]);
-    
+
     _notify();
     return payload;
-}
+  }
 
   Future<JsonMap> upgradeNovelCharacter(String characterInstanceId) async {
     final id = characterInstanceId.trim();
@@ -4197,10 +4896,7 @@ class NovelGameController extends ChangeNotifier {
         contentBackend as NovelDeveloperContentBackend;
 
     final payload = await developerContentBackend
-        .recognizeAndAcquireDeveloperContent(
-      sessionId: sessionId,
-      name: name,
-    );
+        .recognizeAndAcquireDeveloperContent(sessionId: sessionId, name: name);
     final recognized = boolValue(payload['recognized']);
     final reason = stringValue(payload['reason']).trim();
     if (!recognized) {
@@ -4263,9 +4959,18 @@ class NovelGameController extends ChangeNotifier {
         : '已识别「$savedName」并增加 1 个 · $typeText$qualityText';
   }
 
+  Future<void> generateItemModel(NovelInventoryItem item) async {
+    if (!item.canReference || item.potionEffect.isNotEmpty)
+      throw const NovelBackendException('只有任务道具可以生成模型外观');
+    await backend.generateItemModel(sessionId, item.id);
+    await refreshInventory();
+  }
+
   Future<void> refreshInventory({bool notify = true}) async {
     try {
       inventory = await backend.fetchInventory(sessionId);
+      if (inventory.survivalState.isNotEmpty)
+        survivalState = inventory.survivalState;
       final savedProtagonist = inventory.protagonistState;
       if (savedProtagonist.isNotEmpty) {
         final savedCondition = stringValue(
@@ -4274,8 +4979,9 @@ class NovelGameController extends ChangeNotifier {
         ).trim();
         if (savedCondition.isNotEmpty) protagonistCondition = savedCondition;
         if (savedProtagonist['injuries'] is List) {
-          protagonistInjuries =
-              List<dynamic>.of(savedProtagonist['injuries'] as List);
+          protagonistInjuries = List<dynamic>.of(
+            savedProtagonist['injuries'] as List,
+          );
         }
         _syncProtagonistStatus(savedProtagonist);
       }
@@ -4363,7 +5069,9 @@ class NovelGameController extends ChangeNotifier {
       refreshInventory(notify: false),
       refreshCharacterStatus(notify: false),
     ]);
-    final giftName = result.characterName.isEmpty ? character.name : result.characterName;
+    final giftName = result.characterName.isEmpty
+        ? character.name
+        : result.characterName;
     if (result.delta != 0) {
       _enqueueAffectionPulse(
         characterId: character.id,
@@ -4383,11 +5091,13 @@ class NovelGameController extends ChangeNotifier {
       scenarioInstanceId: scenarioInstanceId,
     );
     if (reward.newScore != null) {
-      _applyScoreUpdate(NovelScore(
-        total: reward.newScore!,
-        delta: reward.score,
-        reason: reward.jackpot ? '福袋超级奖励' : '福袋奖励',
-      ));
+      _applyScoreUpdate(
+        NovelScore(
+          total: reward.newScore!,
+          delta: reward.score,
+          reason: reward.jackpot ? '福袋超级奖励' : '福袋奖励',
+        ),
+      );
     }
     await refreshInventory(notify: false);
     if (reward.type != 'score') {
@@ -4428,7 +5138,7 @@ class NovelGameController extends ChangeNotifier {
           : current;
     }).toList();
     await refreshInventory(notify: false);
-    
+
     // 替换为统一的 HUD 提示系统，它会自动定时消失
     _enqueueHudEvent(
       kind: 'inventory',
@@ -4464,11 +5174,15 @@ class NovelGameController extends ChangeNotifier {
         scenarioInstanceId: scenarioInstanceId,
         targetTurn: currentTurn - 1,
       );
+      _clockSync.reset();
       _applyHistory(history);
       await refreshCharacterStatus(notify: false);
+      await refreshSceneMap(force: true, notify: false);
       goLatest();
     } catch (error) {
-      lastError = error is NovelBackendException ? error.message : '回溯失败：$error';
+      lastError = error is NovelBackendException
+          ? error.message
+          : '回溯失败：$error';
     } finally {
       isReverting = false;
       _notify();
@@ -4490,7 +5204,9 @@ class NovelGameController extends ChangeNotifier {
       if (value is String) return value.replaceAll(oldName, newName);
       if (value is List) return value.map(replaceDeep).toList();
       if (value is Map) {
-        return value.map((key, item) => MapEntry(key.toString(), replaceDeep(item)));
+        return value.map(
+          (key, item) => MapEntry(key.toString(), replaceDeep(item)),
+        );
       }
       return value;
     }
@@ -4506,11 +5222,15 @@ class NovelGameController extends ChangeNotifier {
         character['name'] = newName;
         if (input.gender.isNotEmpty) character['gender'] = input.gender;
         final personaRaw = character['persona'];
-        final persona = personaRaw is String ? decodeJsonMap(personaRaw) : asJsonMap(personaRaw);
+        final persona = personaRaw is String
+            ? decodeJsonMap(personaRaw)
+            : asJsonMap(personaRaw);
         if (input.gender.isNotEmpty) persona['gender'] = input.gender;
         if (input.age != null) persona['age'] = input.age;
-        if (input.description.isNotEmpty) persona['background'] = input.description;
-        if (input.appearance.isNotEmpty) persona['appearance'] = input.appearance;
+        if (input.description.isNotEmpty)
+          persona['background'] = input.description;
+        if (input.appearance.isNotEmpty)
+          persona['appearance'] = input.appearance;
         character['persona'] = persona;
       }
     }
@@ -4521,8 +5241,12 @@ class NovelGameController extends ChangeNotifier {
     payload['characters_detailed'] = detailed;
 
     await backend.updateScenario(scenarioId, payload);
-    final updatedMap = Map<String, NovelCharacter>.of(currentScenario.characters);
-    final entry = updatedMap.entries.where((entry) => entry.value.isMain).firstOrNull;
+    final updatedMap = Map<String, NovelCharacter>.of(
+      currentScenario.characters,
+    );
+    final entry = updatedMap.entries
+        .where((entry) => entry.value.isMain)
+        .firstOrNull;
     if (entry != null) {
       updatedMap[entry.key] = entry.value.copyWith(
         name: newName,
@@ -4537,11 +5261,16 @@ class NovelGameController extends ChangeNotifier {
       );
     }
     scenario = currentScenario.copyWith(
-      openingMessage: currentScenario.openingMessage.replaceAll(oldName, newName),
+      openingMessage: currentScenario.openingMessage.replaceAll(
+        oldName,
+        newName,
+      ),
       characters: updatedMap,
       raw: payload,
     );
-    openingText = scenario!.openingMessage.isNotEmpty ? scenario!.openingMessage : openingText;
+    openingText = scenario!.openingMessage.isNotEmpty
+        ? scenario!.openingMessage
+        : openingText;
     _setLaunchPhase(NovelLaunchPhase.opening);
   }
 
@@ -4593,17 +5322,15 @@ class NovelGameController extends ChangeNotifier {
     final type = event.type;
 
     if (type == 'kicked') {
-      lastError = stringValue(
-        data['message'],
-        '你的账号在其他设备登录，当前连接已断开',
-      );
+      lastError = stringValue(data['message'], '你的账号在其他设备登录，当前连接已断开');
       _notify();
       return;
     }
 
     if (type == 'balance_error' ||
         (type == 'error' &&
-            stringValue(data['code'] ?? asJsonMap(data['data'])['code']) == 'INSUFFICIENT_BALANCE')) {
+            stringValue(data['code'] ?? asJsonMap(data['data'])['code']) ==
+                'INSUFFICIENT_BALANCE')) {
       insufficientBalance = true;
       lastError = stringValue(data['message'], '余额不足');
       _notify();
@@ -4645,7 +5372,9 @@ class NovelGameController extends ChangeNotifier {
 
     switch (type) {
       case 'ending_cg_chunk':
-        ending = ending.copyWith(text: '${ending.text}${stringValue(data['text'])}');
+        ending = ending.copyWith(
+          text: '${ending.text}${stringValue(data['text'])}',
+        );
         showEnding = true;
         break;
       case 'story_ending':
@@ -4665,49 +5394,63 @@ class NovelGameController extends ChangeNotifier {
         showEnding = true;
         break;
       case 'storyboard_generating':
-        _mergeStoryboardPayload(
-          <String, dynamic>{
-            ...data,
-            'generating': true,
-            'ready': false,
-          },
-          notify: false,
-        );
+        _mergeStoryboardPayload(<String, dynamic>{
+          ...data,
+          'generating': true,
+          'ready': false,
+        }, notify: false);
         break;
       case 'storyboard_sheet_update':
-        _mergeStoryboardPayload(
-          <String, dynamic>{
-            ...data,
-            'generating': true,
-          },
-          notify: false,
-        );
+        _mergeStoryboardPayload(<String, dynamic>{
+          ...data,
+          'generating': true,
+        }, notify: false);
         break;
       case 'storyboard_turn_ready':
-        _mergeStoryboardPayload(
-          <String, dynamic>{
-            ...data,
-            'generating': false,
-            'ready': true,
-          },
-          notify: false,
-        );
+        _mergeStoryboardPayload(<String, dynamic>{
+          ...data,
+          'generating': false,
+          'ready': true,
+        }, notify: false);
         break;
       case 'storyboard_sheet_failed':
-        _mergeStoryboardPayload(
-          <String, dynamic>{
-            ...data,
-            'failed': true,
-          },
-          notify: false,
-        );
-        break;
+        handleStoryboardFailure(data);
+        return;
       case 'character_portrait_generating':
         final genId = stringValue(data['character_id']);
         if (genId.isNotEmpty) generatingPortraitCharacterIds.add(genId);
         break;
       case 'character_portrait_update':
         _applyCharacterPortraitUpdate(data);
+        break;
+      case 'exploration_update':
+        if (stringValue(data['session_id']) != sessionId) break;
+        final messageId = stringValue(data['message_id']);
+        final index = messages.indexWhere((m) => m.id == messageId);
+        if (index >= 0) {
+          final state = asJsonMap(data['exploration_state']);
+          if (state.isNotEmpty) {
+            messages[index] = messages[index].copyWith(
+              customAttributes: {
+                ...messages[index].customAttributes,
+                'exploration_state': state,
+              },
+            );
+            if (messageId == lastAssistantMessage?.id &&
+                state['resolution_status'] == 'failed') {
+              _pendingGenerationNotice = {
+                'kind': 'scene',
+                'code': 'SCENE_RESOLUTION_FAILED',
+                'message': stringValue(state['reason'], '场景位置暂未确认，已暂停自由移动。'),
+              };
+            }
+          }
+        } else {
+          unawaited(syncHistory());
+        }
+        break;
+      case 'character_scene_update':
+        unawaited(refreshSceneMap(force: true));
         break;
       case 'battle_auto_required':
         _registerForcedBattleTrigger(<String, dynamic>{
@@ -4725,7 +5468,10 @@ class NovelGameController extends ChangeNotifier {
         }
         final raw = data['suggestions'];
         choices = raw is List
-            ? raw.map(NovelChoice.fromDynamic).where((choice) => choice.text.isNotEmpty).toList()
+            ? raw
+                  .map(NovelChoice.fromDynamic)
+                  .where((choice) => choice.text.isNotEmpty)
+                  .toList()
             : <NovelChoice>[];
         playerHint = stringValue(data['player_hint']);
         break;
@@ -4741,21 +5487,31 @@ class NovelGameController extends ChangeNotifier {
             backgroundUrl: backgroundUrl,
             location: stringValue(data['location'], world.location),
             currentSceneId: data['scene_id'] == null
-                ? null : stringValue(data['scene_id']),
+                ? null
+                : stringValue(data['scene_id']),
           );
         }
         break;
       case 'world_state_update':
+        if (asJsonMap(data['protagonist']).isNotEmpty)
+          _syncProtagonistStatus(asJsonMap(data['protagonist']));
+        if (asJsonMap(data['survival']).isNotEmpty)
+          survivalState = asJsonMap(data['survival']);
         final previousLocation = world.location;
         world = world.copyWith(
-          location: stringValue(data['current_location'] ?? data['location'], world.location),
+          location: stringValue(
+            data['current_location'] ?? data['location'],
+            world.location,
+          ),
           currentSceneId: data['current_scene_id'] == null
-              ? null : stringValue(data['current_scene_id']),
+              ? null
+              : stringValue(data['current_scene_id']),
           weather: stringValue(data['weather'], world.weather),
           atmosphere: stringValue(data['atmosphere'], world.atmosphere),
         );
         _applyStoryClock(data['story_clock']);
-        if (boolValue(data['is_timeskip']) && storyClock.displayLabel.isNotEmpty) {
+        if (boolValue(data['is_timeskip']) &&
+            storyClock.displayLabel.isNotEmpty) {
           timeSkipLabel = storyClock.displayLabel;
         }
         // Presence/settlement 变化必须重读 scene-map。新的 conversation_targets 与
@@ -4806,8 +5562,15 @@ class NovelGameController extends ChangeNotifier {
           dedupeKey: 'goal:completed:$completedGoal',
         );
         break;
+      case 'subtasks_update':
+        _applySubtasks(data['subtasks']);
+        break;
+      case 'quest_progress':
+        unawaited(refreshCurrentGoal());
+        break;
       case 'goal_update':
         _applyGoalPayload(data);
+        if (data['quest_contract'] is! Map) unawaited(refreshCurrentGoal());
         break;
       case 'world_feedback':
         _applyWorldFeedback(data);
@@ -4834,20 +5597,24 @@ class NovelGameController extends ChangeNotifier {
             title: stringValue(data['title'], '路线发生偏移'),
             detail: stringValue(data['text'], '你的选择改变了接下来的局面'),
             tone: 'violet',
-            dedupeKey: 'route-shift:${currentTurn}:${stringValue(data['text'])}',
+            dedupeKey:
+                'route-shift:${currentTurn}:${stringValue(data['text'])}',
           );
         }
         break;
       case 'fate_revert':
+        _clockSync.reset();
         fateRevert = FateRevertData.fromJson(data);
         pendingFateRevert = true;
         choicesVisible = false;
         if (stringValue(data['bgm_url']).isNotEmpty) {
-          unawaited(bgm.playUrl(
-            stringValue(data['bgm_url']),
-            intensity: stringValue(data['bgm_intensity'], 'low'),
-            sceneMode: stringValue(data['scene_mode'], 'normal'),
-          ));
+          unawaited(
+            bgm.playUrl(
+              stringValue(data['bgm_url']),
+              intensity: stringValue(data['bgm_intensity'], 'low'),
+              sceneMode: stringValue(data['scene_mode'], 'normal'),
+            ),
+          );
         }
         unawaited(syncHistory());
         break;
@@ -4874,21 +5641,26 @@ class NovelGameController extends ChangeNotifier {
         _applyExpressionUpdate(data);
         break;
       case 'manual_revert':
+        _clockSync.reset();
         unawaited(syncHistory());
         break;
       case 'tension_update':
         final url = stringValue(data['bgm_url']);
         if (url.isNotEmpty) {
-          unawaited(bgm.playUrl(
-            url,
-            intensity: stringValue(data['bgm_intensity'], 'low'),
-            sceneMode: stringValue(data['scene_mode'], 'normal'),
-          ));
+          unawaited(
+            bgm.playUrl(
+              url,
+              intensity: stringValue(data['bgm_intensity'], 'low'),
+              sceneMode: stringValue(data['scene_mode'], 'normal'),
+            ),
+          );
         } else {
-          unawaited(bgm.update(
-            stringValue(data['bgm_intensity'], 'low'),
-            stringValue(data['scene_mode'], 'normal'),
-          ));
+          unawaited(
+            bgm.update(
+              stringValue(data['bgm_intensity'], 'low'),
+              stringValue(data['scene_mode'], 'normal'),
+            ),
+          );
         }
         break;
       case 'cinematic_start':
@@ -4920,11 +5692,21 @@ class NovelGameController extends ChangeNotifier {
   }
 
   void _applyGoalPayload(JsonMap data) {
-    final objective = stringValue(data['objective'] ?? data['text'] ?? data['current_goal']).trim();
+    final objective = stringValue(
+      data['objective'] ?? data['text'] ?? data['current_goal'],
+    ).trim();
     final ended = boolValue(data['ended']);
     currentGoalEnded = ended;
     currentGoal = ended ? '' : objective;
-    currentGoalNodeId = stringValue(data['node_id'] ?? data['current_goal_node_id']);
+    final nextNodeId = stringValue(
+      data['node_id'] ?? data['current_goal_node_id'],
+    );
+    if (data['quest_contract'] is Map) {
+      currentQuestContract = asJsonMap(data['quest_contract']);
+    } else if (nextNodeId != currentGoalNodeId || ended) {
+      currentQuestContract = <String, dynamic>{};
+    }
+    currentGoalNodeId = nextNodeId;
     currentGoalIndex = intValue(data['index'] ?? data['current_goal_index']);
     currentGoalTotal = intValue(data['total'] ?? data['current_goal_total']);
   }
@@ -4944,7 +5726,9 @@ class NovelGameController extends ChangeNotifier {
 
       // item / relation / condition 已经有旧协议负责同步真实状态并生成 HUD；
       // world_feedback 对它们只做统一数据层，不重复显示。
-      if (category == 'item' || category == 'relation' || category == 'condition') {
+      if (category == 'item' ||
+          category == 'relation' ||
+          category == 'condition') {
         continue;
       }
 
@@ -5009,7 +5793,9 @@ class NovelGameController extends ChangeNotifier {
       if (category == 'opportunity' || category == 'world') {
         _enqueueHudEvent(
           kind: category,
-          title: title.isEmpty ? (category == 'opportunity' ? '新的机会出现' : '世界发生变化') : title,
+          title: title.isEmpty
+              ? (category == 'opportunity' ? '新的机会出现' : '世界发生变化')
+              : title,
           detail: text.isNotEmpty ? text : detail,
           tone: category == 'opportunity' ? 'accent' : 'neutral',
           dedupeKey: '$category:$action:${text.isNotEmpty ? text : detail}',
@@ -5022,16 +5808,22 @@ class NovelGameController extends ChangeNotifier {
     final currentScenario = scenario;
     if (currentScenario == null) return;
 
-    final id = stringValue(data['character_id'] ?? data['character_instance_id']);
+    final id = stringValue(
+      data['character_id'] ?? data['character_instance_id'],
+    );
     final name = stringValue(data['character_name'] ?? data['name']);
     final updated = Map<String, NovelCharacter>.of(currentScenario.characters);
 
     MapEntry<String, NovelCharacter>? matched;
     if (id.isNotEmpty) {
-      matched = updated.entries.where((entry) => entry.key == id || entry.value.id == id).firstOrNull;
+      matched = updated.entries
+          .where((entry) => entry.key == id || entry.value.id == id)
+          .firstOrNull;
     }
     if (matched == null && name.isNotEmpty) {
-      matched = updated.entries.where((entry) => entry.value.matchesName(name)).firstOrNull;
+      matched = updated.entries
+          .where((entry) => entry.value.matchesName(name))
+          .firstOrNull;
     }
 
     // 绝不再把未知角色的关系变化误套到“第一个 NPC”。
@@ -5053,7 +5845,10 @@ class NovelGameController extends ChangeNotifier {
 
     updated[key] = current.copyWith(
       affection: newAffection,
-      affectionLabel: stringValue(data['affection_label'], current.affectionLabel),
+      affectionLabel: stringValue(
+        data['affection_label'],
+        current.affectionLabel,
+      ),
       romance: intValue(data['romance'], current.romance),
       inhibition: intValue(data['inhibition'], current.inhibition),
       milestones: milestones.isEmpty ? current.milestones : milestones,
@@ -5108,10 +5903,14 @@ class NovelGameController extends ChangeNotifier {
     final updated = Map<String, NovelCharacter>.of(currentScenario.characters);
     MapEntry<String, NovelCharacter>? matched;
     if (id.isNotEmpty) {
-      matched = updated.entries.where((entry) => entry.key == id || entry.value.id == id).firstOrNull;
+      matched = updated.entries
+          .where((entry) => entry.key == id || entry.value.id == id)
+          .firstOrNull;
     }
     if (matched == null && name.isNotEmpty) {
-      matched = updated.entries.where((entry) => entry.value.matchesName(name)).firstOrNull;
+      matched = updated.entries
+          .where((entry) => entry.value.matchesName(name))
+          .firstOrNull;
     }
 
     if (matched == null) {
@@ -5121,7 +5920,13 @@ class NovelGameController extends ChangeNotifier {
       return;
     }
 
-    generatingPortraitCharacterIds.remove(id.isNotEmpty ? id : matched.value.id);
+    final revision = intValue(data['visual_revision']);
+    final knownRevision = _portraitVisualRevisions[matched.value.id] ?? 0;
+    if (revision < knownRevision) return;
+    if (revision > 0) _portraitVisualRevisions[matched.value.id] = revision;
+    generatingPortraitCharacterIds.remove(
+      id.isNotEmpty ? id : matched.value.id,
+    );
 
     final key = matched.key;
     final current = matched.value;
@@ -5168,7 +5973,9 @@ class NovelGameController extends ChangeNotifier {
 
   void _applyScoreUpdate(NovelScore incoming) {
     final previousTotal = score.total;
-    final derivedDelta = incoming.delta != 0 ? incoming.delta : incoming.total - previousTotal;
+    final derivedDelta = incoming.delta != 0
+        ? incoming.delta
+        : incoming.total - previousTotal;
     score = NovelScore(
       total: incoming.total,
       delta: derivedDelta,
@@ -5178,14 +5985,22 @@ class NovelGameController extends ChangeNotifier {
 
   void _applyProtagonistStateUpdate(JsonMap data) {
     final oldCondition = protagonistCondition;
-    final oldInjuries = protagonistInjuries.map(_injuryText).where((e) => e.isNotEmpty).toSet();
+    final oldInjuries = protagonistInjuries
+        .map(_injuryText)
+        .where((e) => e.isNotEmpty)
+        .toSet();
 
-    final nextCondition = stringValue(data['condition'], protagonistCondition).trim();
+    final nextCondition = stringValue(
+      data['condition'],
+      protagonistCondition,
+    ).trim();
     final nextInjuries = data['injuries'] is List
         ? List<dynamic>.of(data['injuries'] as List)
         : protagonistInjuries;
 
-    protagonistCondition = nextCondition.isEmpty ? protagonistCondition : nextCondition;
+    protagonistCondition = nextCondition.isEmpty
+        ? protagonistCondition
+        : nextCondition;
     protagonistInjuries = nextInjuries;
     final statusPatch = <String, dynamic>{};
     if (data['skills'] is List) {
@@ -5198,12 +6013,16 @@ class NovelGameController extends ChangeNotifier {
       statusPatch['combat_power'] = data['combat_power'];
     }
     if (data['known_limits'] is List) {
-      statusPatch['known_limits'] =
-          List<dynamic>.of(data['known_limits'] as List);
+      statusPatch['known_limits'] = List<dynamic>.of(
+        data['known_limits'] as List,
+      );
     }
     _syncProtagonistStatus(statusPatch);
 
-    final injuryLabels = protagonistInjuries.map(_injuryText).where((e) => e.isNotEmpty).toList();
+    final injuryLabels = protagonistInjuries
+        .map(_injuryText)
+        .where((e) => e.isNotEmpty)
+        .toList();
     final added = injuryLabels.where((e) => !oldInjuries.contains(e)).toList();
     final conditionChanged = protagonistCondition != oldCondition;
     final recovered = boolValue(data['recovered']);
@@ -5220,36 +6039,37 @@ class NovelGameController extends ChangeNotifier {
         title: recovered
             ? (healthy ? '伤势恢复' : '伤势好转')
             : healthy
-                ? '伤势恢复'
-                : protagonistCondition,
+            ? '伤势恢复'
+            : protagonistCondition,
         detail: recovered && recoveryDetail.isNotEmpty
             ? recoveryDetail
             : added.isNotEmpty
-                ? added.take(2).join(' · ')
-                : injuryLabels.isNotEmpty
-                    ? injuryLabels.take(2).join(' · ')
-                    : healthy
-                        ? '身体状态已恢复'
-                        : '身体状态发生变化',
+            ? added.take(2).join(' · ')
+            : injuryLabels.isNotEmpty
+            ? injuryLabels.take(2).join(' · ')
+            : healthy
+            ? '身体状态已恢复'
+            : '身体状态发生变化',
         tone: healthy
             ? 'accent'
             : protagonistHp <= 15
-                ? 'critical'
-                : protagonistHp <= 40
-                    ? 'danger'
-                    : 'warning',
-        dedupeKey: 'injury:$protagonistCondition:${injuryLabels.join('|')}:$recovered',
+            ? 'critical'
+            : protagonistHp <= 40
+            ? 'danger'
+            : 'warning',
+        dedupeKey:
+            'injury:$protagonistCondition:${injuryLabels.join('|')}:$recovered',
       );
     }
   }
 
-  void _syncProtagonistStatus([
-    JsonMap extra = const <String, dynamic>{},
-  ]) {
+  void _syncProtagonistStatus([JsonMap extra = const <String, dynamic>{}]) {
     final currentScenario = scenario;
     if (currentScenario == null) return;
     final updated = Map<String, NovelCharacter>.of(currentScenario.characters);
-    final host = updated.entries.where((entry) => entry.value.isMain).firstOrNull;
+    final host = updated.entries
+        .where((entry) => entry.value.isMain)
+        .firstOrNull;
     if (host == null) return;
     final status = <String, dynamic>{
       ...host.value.status,
@@ -5270,7 +6090,8 @@ class NovelGameController extends ChangeNotifier {
       if (direct.isNotEmpty) return direct;
       final location = stringValue(map['location'] ?? map['part']).trim();
       final severity = stringValue(map['severity'] ?? map['level']).trim();
-      if (location.isNotEmpty && severity.isNotEmpty) return '$location · $severity';
+      if (location.isNotEmpty && severity.isNotEmpty)
+        return '$location · $severity';
       if (location.isNotEmpty) return location;
     }
     return stringValue(injury).trim();
@@ -5279,13 +6100,22 @@ class NovelGameController extends ChangeNotifier {
   void _applyInventoryUpdate(JsonMap data) {
     final delta = asJsonMap(data['delta']);
     final acquired = (delta['acquired'] is List)
-        ? (delta['acquired'] as List).map(stringValue).where((e) => e.isNotEmpty).toList()
+        ? (delta['acquired'] as List)
+              .map(stringValue)
+              .where((e) => e.isNotEmpty)
+              .toList()
         : <String>[];
     final used = (delta['used'] is List)
-        ? (delta['used'] as List).map(stringValue).where((e) => e.isNotEmpty).toList()
+        ? (delta['used'] as List)
+              .map(stringValue)
+              .where((e) => e.isNotEmpty)
+              .toList()
         : <String>[];
     final lost = (delta['lost'] is List)
-        ? (delta['lost'] as List).map(stringValue).where((e) => e.isNotEmpty).toList()
+        ? (delta['lost'] as List)
+              .map(stringValue)
+              .where((e) => e.isNotEmpty)
+              .toList()
         : <String>[];
 
     if (acquired.isNotEmpty) {
@@ -5297,7 +6127,10 @@ class NovelGameController extends ChangeNotifier {
         dedupeKey: 'inventory:+:${acquired.join('|')}',
       );
     } else if (lost.isNotEmpty || used.isNotEmpty) {
-      final detail = <String>[...used.map((e) => '使用 $e'), ...lost.map((e) => '失去 $e')].take(2).join(' · ');
+      final detail = <String>[
+        ...used.map((e) => '使用 $e'),
+        ...lost.map((e) => '失去 $e'),
+      ].take(2).join(' · ');
       _enqueueHudEvent(
         kind: 'inventory',
         title: used.isNotEmpty ? '物品已使用' : '物品已失去',
@@ -5316,11 +6149,13 @@ class NovelGameController extends ChangeNotifier {
     if (type == 'score') {
       final total = intValue(reward['new_score'], score.total);
       final delta = intValue(reward['score']);
-      _applyScoreUpdate(NovelScore(
-        total: total,
-        delta: delta,
-        reason: boolValue(reward['jackpot']) ? '福袋超级奖励' : '福袋奖励',
-      ));
+      _applyScoreUpdate(
+        NovelScore(
+          total: total,
+          delta: delta,
+          reason: boolValue(reward['jackpot']) ? '福袋超级奖励' : '福袋奖励',
+        ),
+      );
     } else {
       final name = stringValue(reward['name'] ?? reward['item_name'], '道具');
       _enqueueHudEvent(
@@ -5343,23 +6178,31 @@ class NovelGameController extends ChangeNotifier {
 
     for (final item in raw) {
       final map = asJsonMap(item);
-      final id = stringValue(map['character_id'] ?? map['character_instance_id']);
+      final id = stringValue(
+        map['character_id'] ?? map['character_instance_id'],
+      );
       final name = stringValue(map['character_name'] ?? map['name']);
       final expression = stringValue(map['expression']).trim();
       if (expression.isEmpty) continue;
       final entry = updated.entries.where((entry) {
-        if (id.isNotEmpty && (entry.key == id || entry.value.id == id)) return true;
+        if (id.isNotEmpty && (entry.key == id || entry.value.id == id))
+          return true;
         return name.isNotEmpty && entry.value.matchesName(name);
       }).firstOrNull;
       if (entry == null) continue;
-      characterExpressions[entry.value.id.isNotEmpty ? entry.value.id : entry.key] = expression;
+      characterExpressions[entry.value.id.isNotEmpty
+              ? entry.value.id
+              : entry.key] =
+          expression;
       updated[entry.key] = entry.value.copyWith(
-        status: <String, dynamic>{...entry.value.status, 'expression': expression},
+        status: <String, dynamic>{
+          ...entry.value.status,
+          'expression': expression,
+        },
       );
     }
     scenario = currentScenario.copyWith(characters: updated);
   }
-
 
   void _restoreDeveloperGoalPreview() {
     if (_disposed || _developerGoalBackup == null) return;
@@ -5380,7 +6223,9 @@ class NovelGameController extends ChangeNotifier {
   void _restoreDeveloperConditionPreview() {
     if (_disposed || _developerConditionBackup == null) return;
     protagonistCondition = _developerConditionBackup!;
-    protagonistInjuries = List<dynamic>.of(_developerInjuriesBackup ?? const <dynamic>[]);
+    protagonistInjuries = List<dynamic>.of(
+      _developerInjuriesBackup ?? const <dynamic>[],
+    );
     _developerConditionBackup = null;
     _developerInjuriesBackup = null;
     _developerConditionPreviewTimer = null;
@@ -5418,10 +6263,12 @@ class NovelGameController extends ChangeNotifier {
     // 等角色真正进入当前对白后再统一跳一次，避免连续闪烁。
     var mergedDelta = delta;
     _affectionPulseQueue.removeWhere((pulse) {
-      final sameId = cleanId.isNotEmpty &&
+      final sameId =
+          cleanId.isNotEmpty &&
           pulse.characterId.isNotEmpty &&
           pulse.characterId == cleanId;
-      final sameName = cleanName.isNotEmpty &&
+      final sameName =
+          cleanName.isNotEmpty &&
           pulse.characterName.isNotEmpty &&
           _normalizeSpeakerLookupName(pulse.characterName) ==
               _normalizeSpeakerLookupName(cleanName);
@@ -5510,11 +6357,7 @@ class NovelGameController extends ChangeNotifier {
         break;
       case 'score_gain':
         // 开发者预览也直接驱动右上角积分星星，不再走通用 HUD。
-        score = NovelScore(
-          total: score.total + 13,
-          delta: 13,
-          reason: '剧情推进',
-        );
+        score = NovelScore(total: score.total + 13, delta: 13, reason: '剧情推进');
         _notify();
         break;
       case 'goal_refresh':
@@ -5535,12 +6378,15 @@ class NovelGameController extends ChangeNotifier {
           title: '目标更新',
           detail: currentGoal,
           tone: 'accent',
-          dedupeKey: 'developer:goal_refresh:${DateTime.now().microsecondsSinceEpoch}',
+          dedupeKey:
+              'developer:goal_refresh:${DateTime.now().microsecondsSinceEpoch}',
         );
         _notify();
 
-        _developerGoalPreviewTimer =
-            Timer(const Duration(milliseconds: 3200), _restoreDeveloperGoalPreview);
+        _developerGoalPreviewTimer = Timer(
+          const Duration(milliseconds: 3200),
+          _restoreDeveloperGoalPreview,
+        );
         break;
       case 'goal_completed':
         final goal = currentGoal.trim().isNotEmpty
@@ -5551,7 +6397,8 @@ class NovelGameController extends ChangeNotifier {
           title: '目标完成',
           detail: goal,
           tone: 'accent',
-          dedupeKey: 'developer:goal_completed:${DateTime.now().microsecondsSinceEpoch}',
+          dedupeKey:
+              'developer:goal_completed:${DateTime.now().microsecondsSinceEpoch}',
         );
         break;
       case 'goal_failed':
@@ -5563,7 +6410,8 @@ class NovelGameController extends ChangeNotifier {
           title: '目标失败',
           detail: goal,
           tone: 'danger',
-          dedupeKey: 'developer:goal_failed:${DateTime.now().microsecondsSinceEpoch}',
+          dedupeKey:
+              'developer:goal_failed:${DateTime.now().microsecondsSinceEpoch}',
         );
         break;
       case 'damage_light':
@@ -5579,7 +6427,8 @@ class NovelGameController extends ChangeNotifier {
           title: '受到轻伤',
           detail: '手臂擦伤 · 当前状态：轻伤',
           tone: 'warning',
-          dedupeKey: 'developer:damage_light:${DateTime.now().microsecondsSinceEpoch}',
+          dedupeKey:
+              'developer:damage_light:${DateTime.now().microsecondsSinceEpoch}',
         );
         _notify();
 
@@ -5601,7 +6450,8 @@ class NovelGameController extends ChangeNotifier {
           title: '受到重创',
           detail: '左肩受创 · 当前状态：重伤',
           tone: 'danger',
-          dedupeKey: 'developer:damage:${DateTime.now().microsecondsSinceEpoch}',
+          dedupeKey:
+              'developer:damage:${DateTime.now().microsecondsSinceEpoch}',
         );
         _notify();
 
@@ -5623,7 +6473,8 @@ class NovelGameController extends ChangeNotifier {
           title: '生命垂危',
           detail: '严重失血 · 当前状态：濒危',
           tone: 'critical',
-          dedupeKey: 'developer:damage_critical:${DateTime.now().microsecondsSinceEpoch}',
+          dedupeKey:
+              'developer:damage_critical:${DateTime.now().microsecondsSinceEpoch}',
         );
         _notify();
 
@@ -5645,7 +6496,8 @@ class NovelGameController extends ChangeNotifier {
           title: '伤势恢复',
           detail: '身体状态已恢复',
           tone: 'accent',
-          dedupeKey: 'developer:recovery:${DateTime.now().microsecondsSinceEpoch}',
+          dedupeKey:
+              'developer:recovery:${DateTime.now().microsecondsSinceEpoch}',
         );
         _notify();
 
@@ -5688,7 +6540,8 @@ class NovelGameController extends ChangeNotifier {
         ? dedupeKey.trim()
         : '$kind|$cleanTitle|$cleanDetail|$delta';
     final previous = _recentHudEventKeys[key];
-    if (previous != null && now.difference(previous) < const Duration(milliseconds: 1800)) {
+    if (previous != null &&
+        now.difference(previous) < const Duration(milliseconds: 1800)) {
       return;
     }
     _recentHudEventKeys[key] = now;
@@ -5814,7 +6667,15 @@ class NovelGameController extends ChangeNotifier {
 
   @override
   void dispose() {
+    novelSceneConversation.value = <String, dynamic>{};
+    novelSceneApproach.value = <String, dynamic>{};
+    scenePositionUpdates.dispose();
+    sceneChatHistory.dispose();
     _disposed = true;
+    lastSleepCancelled = true;
+    _sleepBlackoutTimer?.cancel();
+    if (_sleepWaiter != null && !_sleepWaiter!.isCompleted)
+      _sleepWaiter!.complete();
     for (final cleanup in _storyboardWarmCleanup.values) {
       cleanup();
     }

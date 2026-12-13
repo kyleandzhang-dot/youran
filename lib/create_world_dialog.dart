@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'api/api_client.dart';
-import 'app_shared.dart';
 
 String _newWorldClientRequestId() {
   final now = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
@@ -36,7 +36,7 @@ class CreateWorldDialog extends StatefulWidget {
       context: context,
       barrierDismissible: true,
       barrierLabel: '创建世界',
-      barrierColor: Colors.black.withOpacity(0.16),
+      barrierColor: Colors.black.withOpacity(0.68),
       transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (context, animation, secondaryAnimation) {
         return CreateWorldDialog(
@@ -67,12 +67,12 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
   String _selectedMode = 'novel';
   static const String _qualityMode = 'standard';
 
-  static const Color _background = Color(0xFFFCFDFB);
-  static const Color _fieldBackground = Color(0xFFF4F6F2);
-  static const Color _textPrimary = Color(0xFF303730);
-  static const Color _textSecondary = Color(0xFF70786F);
-  static const Color _textMuted = Color(0xFFA3AAA2);
-  static const Color _themeGreen = Color.fromARGB(255, 129, 246, 112);
+  static const Color _background = Color(0xFF0C0C0E);
+  static const Color _fieldBackground = Color(0xFF161618);
+  static const Color _textPrimary = Color(0xFFFFFFFF);
+  static const Color _textSecondary = Color(0xFF8E8E93);
+  static const Color _textMuted = Color(0xFF5C5C62);
+  static const Color _themeGreen = Color(0xFF6FD35F);
 
   final TextEditingController _controller = TextEditingController();
 
@@ -273,12 +273,15 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
                         padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
                         decoration: BoxDecoration(
                           color: _background,
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: Colors.white.withOpacity(0.08),
+                          ),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withOpacity(0.08),
-                              blurRadius: 24,
-                              offset: const Offset(0, 10),
+                              color: Colors.black.withOpacity(0.55),
+                              blurRadius: 36,
+                              offset: const Offset(0, 16),
                             ),
                           ],
                         ),
@@ -363,7 +366,7 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
 
   Widget _buildHeader() {
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         const Expanded(
           child: Column(
@@ -373,37 +376,38 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
                 '创建世界',
                 style: TextStyle(
                   color: _textPrimary,
-                  fontSize: 18,
+                  fontSize: 17,
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              SizedBox(height: 5),
+              SizedBox(height: 3),
               Text(
-                '告诉我想要玩什么样的世界',
+                '输入灵感，生成你的专属世界',
                 style: TextStyle(
                   color: _textSecondary,
                   fontSize: 12,
-                  height: 1.4,
                 ),
               ),
             ],
           ),
         ),
         const SizedBox(width: 12),
-        TextButton(
-          onPressed: (_isLoading || _handoffActive)
-              ? null
-              : () => Navigator.of(context).pop(),
-          style: TextButton.styleFrom(
-            foregroundColor: _textSecondary,
-            disabledForegroundColor: _textMuted.withOpacity(0.5),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            minimumSize: Size.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          child: const Text(
-            '关闭',
-            style: TextStyle(fontSize: 12),
+        Material(
+          color: const Color(0xFF202024),
+          shape: const CircleBorder(),
+          child: InkWell(
+            onTap: (_isLoading || _handoffActive)
+                ? null
+                : () => Navigator.of(context).pop(),
+            customBorder: const CircleBorder(),
+            child: const Padding(
+              padding: EdgeInsets.all(7),
+              child: Icon(
+                LucideIcons.x,
+                size: 15,
+                color: _textSecondary,
+              ),
+            ),
           ),
         ),
       ],
@@ -417,14 +421,14 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
           mode: 'novel',
           title: '互动世界',
           subtitle: '自由对话与探索',
-          icon: Icons.explore_outlined,
+          icon: LucideIcons.compass,
         ),
         const SizedBox(width: 10),
         _buildModeCard(
           mode: 'cinema',
           title: '电影模式',
           subtitle: '沉浸式剧本演绎',
-          icon: Icons.movie_creation_outlined,
+          icon: LucideIcons.clapperboard,
         ),
       ],
     );
@@ -445,33 +449,53 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
           decoration: BoxDecoration(
-            color: isSelected ? _textPrimary : _fieldBackground,
-            borderRadius: BorderRadius.circular(10),
+            color: _fieldBackground,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isSelected
+                  ? _themeGreen.withOpacity(0.55)
+                  : Colors.transparent,
+              width: 1.2,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                icon,
-                size: 22,
-                color: isSelected ? _themeGreen : _textSecondary,
+              Row(
+                children: [
+                  Icon(
+                    icon,
+                    size: 18,
+                    color: isSelected ? _themeGreen : _textSecondary,
+                  ),
+                  const Spacer(),
+                  if (isSelected)
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: const BoxDecoration(
+                        color: _themeGreen,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Text(
                 title,
                 style: TextStyle(
-                  color: isSelected ? Colors.white : _textPrimary,
-                  fontSize: 14,
+                  color: isSelected ? _textPrimary : const Color(0xFFD1D1D6),
+                  fontSize: 13.5,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 3),
               Text(
                 subtitle,
                 style: TextStyle(
-                  color: isSelected ? Colors.white.withOpacity(0.7) : _textMuted,
+                  color: isSelected ? _textSecondary : _textMuted,
                   fontSize: 11,
                 ),
               ),
@@ -486,10 +510,10 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
       decoration: BoxDecoration(
-        color: _showError ? const Color(0xFFFFF6F5) : _fieldBackground,
-        borderRadius: BorderRadius.circular(10),
+        color: _fieldBackground,
+        borderRadius: BorderRadius.circular(14),
         border: _showError
-            ? Border.all(color: const Color(0xFFE9A6A1), width: 1)
+            ? Border.all(color: const Color(0xFFFF453A).withOpacity(0.65), width: 1)
             : null,
       ),
       child: Column(
@@ -563,8 +587,8 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
     final disabled = _isLoading || _handoffActive;
 
     return Material(
-      color: disabled ? _themeGreen.withOpacity(0.46) : _themeGreen,
-      borderRadius: BorderRadius.circular(8),
+      color: disabled ? _themeGreen.withOpacity(0.42) : _themeGreen,
+      borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: disabled
@@ -577,7 +601,7 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
                 _handleCreate();
               },
         child: SizedBox(
-          height: 48,
+          height: 46,
           child: Center(
             child: _isLoading
                 ? const SizedBox(
@@ -585,13 +609,13 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: Color(0xFF303730),
+                      color: Color(0xFF070A07),
                     ),
                   )
                 : const Text(
-                    '创建',
+                    '创建世界',
                     style: TextStyle(
-                      color: _textPrimary,
+                      color: Color(0xFF070A07),
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
                     ),

@@ -914,12 +914,79 @@ class NovelInventoryItem {
 
   bool get isConsumable => itemType.isNotEmpty;
 
+  bool get isQuestItem => const {
+    'quest', 'quest_item', 'key_item', 'mission', 'mission_item',
+    'story', 'story_item', 'plot', 'plot_item',
+  }.contains(itemType.trim().toLowerCase());
+
+  bool get isStoreItem => const {
+    'gift', 'blind_box', 'lucky_card', 'fate_card', 'revert_card',
+    'skill_book', 'image_card', 'cat_eye_stone', 'enhance_stone',
+  }.contains(itemType.trim().toLowerCase());
+
+  bool get canReference => isQuestItem && !isEquipped && quantity > 0;
+
+  String get potionEffect {
+    final effect = stringValue(raw['effect_type'] ?? asJsonMap(raw['item_spec'])['effect_type']);
+    if (itemType == 'health_potion') return 'hp';
+    if (itemType == 'energy_potion') return 'sp';
+    return itemType == 'consumable' && (effect == 'hp' || effect == 'sp') ? effect : '';
+  }
+
+  int get potionLevel => intValue(raw['quality'], 1).clamp(1, 10).toInt();
+
+  String get inventoryDisplayName => potionEffect.isEmpty
+      ? name
+      : '${potionEffect == 'hp' ? '恢复药水' : '精力药水'} Lv.$potionLevel';
+
+  String get potionAsset => switch (potionEffect) {
+    'hp' => 'assets/images/health_potion.png',
+    'sp' => 'assets/images/energy_potion.png',
+    _ => '',
+  };
+
+
+  JsonMap get generatedModelSpec => asJsonMap(raw['visual_model_spec']);
+  bool get hasGeneratedModel => isQuestItem && potionEffect.isEmpty && generatedModelSpec['version'] == 'item-mesh-v1' &&
+      generatedModelSpec['parts'] is List;
+
+  /// Stable visual identity; inventory IDs and quantities remain unchanged.
+  String get proceduralModelKey {
+    final explicit = stringValue(raw['visual_model']);
+    if (const {'broken_bamboo_tube', 'broken_bamboo_slip'}.contains(explicit)) {
+      return explicit;
+    }
+    if (const {'残破竹筒', '破损竹筒', '破旧竹筒'}.contains(name.trim())) {
+      return 'broken_bamboo_tube';
+    }
+    if (name.trim() == '残破竹简签') return 'broken_bamboo_slip';
+    return '';
+  }
+
+  /// One source for inventory, drag feedback and depth-sorted ground items.
+  String get visualAsset {
+    if (potionAsset.isNotEmpty) return potionAsset;
+    if (hasGeneratedModel) return 'item-model:${jsonEncode(generatedModelSpec)}';
+    if (proceduralModelKey.isNotEmpty) {
+      return 'assets/images/item_models/$proceduralModelKey.png';
+    }
+    for (final value in [raw['image_asset'], raw['imageAsset'], raw['icon'], imageUrl]) {
+      final source = stringValue(value).trim();
+      if (source.startsWith('assets/') || source.startsWith('https://') || source.startsWith('http://')) return source;
+    }
+    return '';
+  }
+
   factory NovelInventoryItem.fromJson(JsonMap json) {
+    var kind = stringValue(json['item_type'] ?? json['type']).trim().toLowerCase();
+    if (const {'misc','material','materials','resource','tool','food','drink','water','ingredient','clue','item'}.contains(kind)) {
+      kind = 'quest';
+    }
     return NovelInventoryItem(
       id: stringValue(json['id'] ?? json['item_id'] ?? json['item_type']),
       name: stringValue(json['name'], '未知道具'),
       description: stringValue(json['desc'] ?? json['description']),
-      itemType: stringValue(json['item_type'] ?? json['type']),
+      itemType: kind,
       quantity: intValue(json['quantity'], 1),
       isEquipped: boolValue(json['equipped'] ?? json['is_equipped']),
       imageUrl: stringValue(json['image_url'] ?? json['icon_url']),
@@ -928,11 +995,48 @@ class NovelInventoryItem {
   }
 }
 
+/// Backpack presentation only. Original inventory IDs and quantities remain
+/// authoritative for battle consumption and settlement.
+List<NovelInventoryItem> novelInventoryDisplayItems(
+  Iterable<NovelInventoryItem> items,
+) {
+  final result = <NovelInventoryItem>[];
+  final potionGroups = <String, int>{};
+  for (final item in items) {
+    if (item.quantity <= 0) continue;
+    if (item.potionEffect.isEmpty || item.isEquipped) {
+      result.add(item);
+      continue;
+    }
+    final key = '${item.potionEffect}:${item.potionLevel}';
+    final index = potionGroups[key];
+    if (index == null) {
+      potionGroups[key] = result.length;
+      result.add(item);
+      continue;
+    }
+    final first = result[index];
+    final quantity = first.quantity + item.quantity;
+    result[index] = NovelInventoryItem(
+      id: first.id,
+      name: first.name,
+      description: first.description,
+      itemType: first.itemType,
+      quantity: quantity,
+      isEquipped: first.isEquipped,
+      imageUrl: first.imageUrl,
+      raw: {...first.raw, 'quantity': quantity},
+    );
+  }
+  return result;
+}
+
 class NovelInventoryData {
   const NovelInventoryData({
     this.storyItems = const <NovelInventoryItem>[],
     this.consumables = const <NovelInventoryItem>[],
     this.protagonistState = const <String, dynamic>{},
+    this.survivalState = const <String, dynamic>{},
   });
 
   final List<NovelInventoryItem> storyItems;
@@ -941,6 +1045,7 @@ class NovelInventoryData {
   /// 与背包一起返回的主角权威状态。
   /// 这样重新打开游戏后，不依赖上一轮 WS 也能恢复技能/境界/伤势。
   final JsonMap protagonistState;
+  final JsonMap survivalState;
 
   factory NovelInventoryData.fromJson(JsonMap json) {
     final storyJson = <JsonMap>[
@@ -948,6 +1053,7 @@ class NovelInventoryData {
       ...asJsonList(json['currencies']),
     ];
     return NovelInventoryData(
+      survivalState: asJsonMap(json['survival']),
       storyItems: storyJson.map(NovelInventoryItem.fromJson).toList(),
       consumables: asJsonList(json['consumables'])
           .map(NovelInventoryItem.fromJson)
@@ -1076,6 +1182,7 @@ class NovelSendRequest {
     this.characterInstanceId = '',
     this.userCharacterId = '',
     this.isCommand = false,
+    this.worldEventId = '',
     this.isAction = false,
     this.useLuckyCard = false,
     this.activeLoreEntries = const <String>[],
@@ -1084,6 +1191,7 @@ class NovelSendRequest {
     this.sceneType = '',
     this.voiceTempKey = '',
     this.source = 'web',
+    this.sceneSpatialSnapshot,
   });
 
   final String prompt;
@@ -1094,6 +1202,7 @@ class NovelSendRequest {
   final String characterInstanceId;
   final String userCharacterId;
   final bool isCommand;
+  final String worldEventId;
   final bool isAction;
   final bool useLuckyCard;
 
@@ -1105,11 +1214,13 @@ class NovelSendRequest {
   final String sceneType;
   final String voiceTempKey;
   final String source;
+  final JsonMap? sceneSpatialSnapshot;
 
   JsonMap toJson() {
     return <String, dynamic>{
       // 严格按照 Vue src/api/chat.js 的 payload 字段。
       'message': prompt.trim(),
+      if (sceneSpatialSnapshot != null) 'scene_spatial_snapshot': sceneSpatialSnapshot,
       'session_id': sessionId,
       'scenario_id': scenarioId,
       'msg_type': msgType,
@@ -1129,6 +1240,7 @@ class NovelSendRequest {
             'image': null,
           }).toList(),
       'is_command': isCommand,
+      if (worldEventId.isNotEmpty) 'world_event_id':worldEventId,
       'source': source,
       'is_action': isAction,
       'use_lucky_card': useLuckyCard,

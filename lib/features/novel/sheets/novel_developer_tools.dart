@@ -287,6 +287,9 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
       NovelWeatherEffect.thunderstorm,
       NovelWeatherEffect.snow,
       NovelWeatherEffect.blizzard,
+      NovelWeatherEffect.fog,
+      NovelWeatherEffect.wind,
+      NovelWeatherEffect.sandstorm,
     ];
     const timeOptions = <NovelTimePeriod?>[
       null,
@@ -648,7 +651,7 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
           const SizedBox(height: 10),
           _DeveloperFoldHeader(
             title: '环境',
-            subtitle: '背景 · 天气 · 时间',
+            subtitle: '背景 · 天气 · 时间 · 角色姿态',
             expanded: _expandedDeveloperSection == 'environment',
             onTap: () => _toggleDeveloperSection('environment'),
           ),
@@ -854,6 +857,24 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
                       },
                     );
                   }).toList(),
+                ),
+                Divider(height: 22, color: Colors.white.withOpacity(.10)),
+                const Text('在场 NPC 姿态', style: TextStyle(
+                  color: AppColors.textOnDark, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Text('使用已有动作图进行本地预览；选择“自动”恢复剧情姿态。缺少动作图时保留当前姿态。',
+                  style: TextStyle(color: Colors.white.withOpacity(.55), fontSize: 11)),
+                const SizedBox(height: 9),
+                ValueListenableBuilder<String?>(
+                  valueListenable: novelDevCharacterPosePreview,
+                  builder: (context, selected, _) => Wrap(
+                    spacing: 6, runSpacing: 6,
+                    children: <String?, String>{null: '自动', 'stand': '站立', 'sit': '坐下',
+                      'crouch': '蹲下', 'sleep': '平躺睡觉'}.entries.map((entry) => _DeveloperChoiceChip(
+                        label: entry.value, selected: selected == entry.key,
+                        onTap: () => novelDevCharacterPosePreview.value = entry.key,
+                      )).toList(),
+                  ),
                 ),
               ],
             ),

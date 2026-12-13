@@ -12,31 +12,51 @@ enum NovelWeatherEffect {
   thunderstorm,
   snow,
   blizzard,
+  fog,
+  wind,
+  sandstorm,
 }
 
 NovelWeatherEffect novelWeatherEffectFromKey(String raw) {
-  final key = raw.trim().toLowerCase().replaceAll('-', '_').replaceAll(' ', '_');
-  if (key.isEmpty || key == 'clear' || key == 'sunny' || key.contains('晴')) {
-    return NovelWeatherEffect.none;
-  }
-  if (key == 'cloudy' || key.contains('多云') || key.contains('阴')) {
-    return NovelWeatherEffect.cloudy;
-  }
-  if (key == 'thunderstorm' || key.contains('雷暴') || key.contains('雷阵雨') || key.contains('雷雨')) {
+  final key = raw
+      .trim()
+      .toLowerCase()
+      .replaceAll('-', '_')
+      .replaceAll(' ', '_');
+  // Match severe/compound weather before broad words such as “晴” or “风”.
+  if (key.contains('sandstorm') ||
+      key.contains('dust') ||
+      key.contains('沙尘') ||
+      key.contains('扬沙'))
+    return NovelWeatherEffect.sandstorm;
+  if (key.contains('thunder') || key.contains('雷'))
     return NovelWeatherEffect.thunderstorm;
-  }
-  if (key == 'heavy_rain' || key.contains('暴雨') || key.contains('大雨')) {
-    return NovelWeatherEffect.heavyRain;
-  }
-  if (key == 'blizzard' || key.contains('暴雪') || key.contains('风雪')) {
+  if (key.contains('blizzard') ||
+      key.contains('snowstorm') ||
+      key.contains('暴雪') ||
+      key.contains('风雪'))
     return NovelWeatherEffect.blizzard;
-  }
-  if (key == 'snow' || key.contains('雪')) {
-    return NovelWeatherEffect.snow;
-  }
-  if (key == 'rain' || key.contains('小雨') || key.contains('细雨') || key == '雨') {
+  if (key.contains('heavy_rain') ||
+      key.contains('downpour') ||
+      key.contains('暴雨') ||
+      key.contains('大雨'))
+    return NovelWeatherEffect.heavyRain;
+  if (key.contains('snow') || key.contains('雪')) return NovelWeatherEffect.snow;
+  if (key.contains('rain') || key.contains('drizzle') || key.contains('雨'))
     return NovelWeatherEffect.rain;
-  }
+  if (key.contains('fog') ||
+      key.contains('mist') ||
+      key.contains('haze') ||
+      key.contains('雾') ||
+      key.contains('霾'))
+    return NovelWeatherEffect.fog;
+  if (key.contains('wind') || key.contains('breeze') || key.contains('风'))
+    return NovelWeatherEffect.wind;
+  if (key.contains('cloud') ||
+      key.contains('overcast') ||
+      key.contains('多云') ||
+      key.contains('阴'))
+    return NovelWeatherEffect.cloudy;
   return NovelWeatherEffect.none;
 }
 
@@ -50,6 +70,9 @@ extension NovelWeatherEffectLabel on NovelWeatherEffect {
       NovelWeatherEffect.thunderstorm => '雷暴雨',
       NovelWeatherEffect.snow => '雪',
       NovelWeatherEffect.blizzard => '暴雪',
+      NovelWeatherEffect.fog => '雾',
+      NovelWeatherEffect.wind => '风',
+      NovelWeatherEffect.sandstorm => '沙尘',
     };
   }
 
@@ -62,21 +85,21 @@ extension NovelWeatherEffectLabel on NovelWeatherEffect {
       NovelWeatherEffect.thunderstorm => Icons.thunderstorm_outlined,
       NovelWeatherEffect.snow => Icons.ac_unit_rounded,
       NovelWeatherEffect.blizzard => Icons.ac_unit_rounded,
+      NovelWeatherEffect.fog => Icons.foggy,
+      NovelWeatherEffect.wind => Icons.air_rounded,
+      NovelWeatherEffect.sandstorm => Icons.blur_on_rounded,
     };
   }
 }
 
-enum NovelTimePeriod {
-  morning,
-  noon,
-  afternoon,
-  evening,
-  night,
-  midnight,
-}
+enum NovelTimePeriod { morning, noon, afternoon, evening, night, midnight }
 
 NovelTimePeriod novelTimePeriodFromKey(String raw) {
-  final key = raw.trim().toLowerCase().replaceAll('-', '_').replaceAll(' ', '_');
+  final key = raw
+      .trim()
+      .toLowerCase()
+      .replaceAll('-', '_')
+      .replaceAll(' ', '_');
   if (key == 'midnight' || key.contains('凌晨') || key.contains('深夜')) {
     return NovelTimePeriod.midnight;
   }
@@ -130,17 +153,17 @@ class NovelTimeOverlay extends StatelessWidget {
   final NovelWeatherEffect weatherEffect;
 
   bool get _isWetWeather => switch (weatherEffect) {
-        NovelWeatherEffect.cloudy ||
-        NovelWeatherEffect.rain ||
-        NovelWeatherEffect.heavyRain ||
-        NovelWeatherEffect.thunderstorm => true,
-        _ => false,
-      };
+    NovelWeatherEffect.cloudy ||
+    NovelWeatherEffect.rain ||
+    NovelWeatherEffect.heavyRain ||
+    NovelWeatherEffect.thunderstorm => true,
+    _ => false,
+  };
 
   bool get _isSnowWeather => switch (weatherEffect) {
-        NovelWeatherEffect.snow || NovelWeatherEffect.blizzard => true,
-        _ => false,
-      };
+    NovelWeatherEffect.snow || NovelWeatherEffect.blizzard => true,
+    _ => false,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -161,20 +184,30 @@ class NovelTimeOverlay extends StatelessWidget {
       };
       lightColors = switch (period) {
         NovelTimePeriod.morning || NovelTimePeriod.noon => const <Color>[
-            Color(0x1C8192A4), Color(0x123C4E62), Colors.transparent,
-          ],
+          Color(0x1C8192A4),
+          Color(0x123C4E62),
+          Colors.transparent,
+        ],
         NovelTimePeriod.afternoon => const <Color>[
-            Color(0x174B5D70), Color(0x16334255), Colors.transparent,
-          ],
+          Color(0x174B5D70),
+          Color(0x16334255),
+          Colors.transparent,
+        ],
         NovelTimePeriod.evening => const <Color>[
-            Color(0x123A465A), Color(0x26303A4C), Color(0x30090E19),
-          ],
+          Color(0x123A465A),
+          Color(0x26303A4C),
+          Color(0x30090E19),
+        ],
         NovelTimePeriod.night => const <Color>[
-            Color(0x102F4868), Color(0x35223653), Color(0x55080D18),
-          ],
+          Color(0x102F4868),
+          Color(0x35223653),
+          Color(0x55080D18),
+        ],
         NovelTimePeriod.midnight => const <Color>[
-            Color(0x0D263B59), Color(0x4A14233A), Color(0x70050912),
-          ],
+          Color(0x0D263B59),
+          Color(0x4A14233A),
+          Color(0x70050912),
+        ],
       };
     } else if (weatherEffect == NovelWeatherEffect.heavyRain ||
         weatherEffect == NovelWeatherEffect.rain ||
@@ -182,44 +215,58 @@ class NovelTimeOverlay extends StatelessWidget {
       final strength = weatherEffect == NovelWeatherEffect.heavyRain
           ? 1.0
           : weatherEffect == NovelWeatherEffect.rain
-              ? .72
-              : .52;
+          ? .72
+          : .52;
       final neutralAlpha = (0x24 * strength).round().clamp(0, 255).toInt();
       tint = switch (period) {
         NovelTimePeriod.morning => Color.fromARGB(neutralAlpha, 75, 91, 108),
-        NovelTimePeriod.noon => Color.fromARGB((neutralAlpha * .55).round(), 210, 219, 225),
+        NovelTimePeriod.noon => Color.fromARGB(
+          (neutralAlpha * .55).round(),
+          210,
+          219,
+          225,
+        ),
         NovelTimePeriod.afternoon => Color.fromARGB(neutralAlpha, 76, 91, 106),
-        NovelTimePeriod.evening => Color.fromARGB((neutralAlpha * 1.15).round().clamp(0, 255).toInt(), 61, 66, 82),
+        NovelTimePeriod.evening => Color.fromARGB(
+          (neutralAlpha * 1.15).round().clamp(0, 255).toInt(),
+          61,
+          66,
+          82,
+        ),
         NovelTimePeriod.night => const Color(0x4A203860),
         NovelTimePeriod.midnight => const Color(0x7310192C),
       };
       lightColors = switch (period) {
         NovelTimePeriod.morning => <Color>[
-            Color.fromARGB((26 * strength).round(), 164, 177, 187),
-            Color.fromARGB((12 * strength).round(), 104, 119, 132),
-            Colors.transparent,
-          ],
+          Color.fromARGB((26 * strength).round(), 164, 177, 187),
+          Color.fromARGB((12 * strength).round(), 104, 119, 132),
+          Colors.transparent,
+        ],
         NovelTimePeriod.noon => <Color>[
-            Color.fromARGB((18 * strength).round(), 226, 232, 235),
-            Colors.transparent,
-            Colors.transparent,
-          ],
+          Color.fromARGB((18 * strength).round(), 226, 232, 235),
+          Colors.transparent,
+          Colors.transparent,
+        ],
         NovelTimePeriod.afternoon => <Color>[
-            Color.fromARGB((22 * strength).round(), 138, 149, 159),
-            Color.fromARGB((12 * strength).round(), 78, 91, 104),
-            Colors.transparent,
-          ],
+          Color.fromARGB((22 * strength).round(), 138, 149, 159),
+          Color.fromARGB((12 * strength).round(), 78, 91, 104),
+          Colors.transparent,
+        ],
         NovelTimePeriod.evening => <Color>[
-            Color.fromARGB((18 * strength).round(), 92, 96, 108),
-            Color.fromARGB((22 * strength).round(), 58, 63, 78),
-            const Color(0x220B1020),
-          ],
+          Color.fromARGB((18 * strength).round(), 92, 96, 108),
+          Color.fromARGB((22 * strength).round(), 58, 63, 78),
+          const Color(0x220B1020),
+        ],
         NovelTimePeriod.night => const <Color>[
-            Color(0x142D4B77), Color(0x2B213B61), Color(0x4D080D1A),
-          ],
+          Color(0x142D4B77),
+          Color(0x2B213B61),
+          Color(0x4D080D1A),
+        ],
         NovelTimePeriod.midnight => const <Color>[
-            Color(0x12243B64), Color(0x46101E38), Color(0x6D050A14),
-          ],
+          Color(0x12243B64),
+          Color(0x46101E38),
+          Color(0x6D050A14),
+        ],
       };
     } else if (_isSnowWeather) {
       final blizzard = weatherEffect == NovelWeatherEffect.blizzard;
@@ -233,27 +280,35 @@ class NovelTimeOverlay extends StatelessWidget {
       };
       lightColors = switch (period) {
         NovelTimePeriod.morning => <Color>[
-            Color(blizzard ? 0x30EDF4F8 : 0x35F5FAFC),
-            const Color(0x14C8D8E6),
-            Colors.transparent,
-          ],
+          Color(blizzard ? 0x30EDF4F8 : 0x35F5FAFC),
+          const Color(0x14C8D8E6),
+          Colors.transparent,
+        ],
         NovelTimePeriod.noon => <Color>[
-            Color(blizzard ? 0x2AE9F0F4 : 0x30F8FBFD),
-            const Color(0x10D8E4EC),
-            Colors.transparent,
-          ],
+          Color(blizzard ? 0x2AE9F0F4 : 0x30F8FBFD),
+          const Color(0x10D8E4EC),
+          Colors.transparent,
+        ],
         NovelTimePeriod.afternoon => const <Color>[
-            Color(0x28E1EAF2), Color(0x139FB4C8), Colors.transparent,
-          ],
+          Color(0x28E1EAF2),
+          Color(0x139FB4C8),
+          Colors.transparent,
+        ],
         NovelTimePeriod.evening => const <Color>[
-            Color(0x2097A8BE), Color(0x1C687A95), Color(0x220B1320),
-          ],
+          Color(0x2097A8BE),
+          Color(0x1C687A95),
+          Color(0x220B1320),
+        ],
         NovelTimePeriod.night => const <Color>[
-            Color(0x183A5C83), Color(0x302A4364), Color(0x4B09101C),
-          ],
+          Color(0x183A5C83),
+          Color(0x302A4364),
+          Color(0x4B09101C),
+        ],
         NovelTimePeriod.midnight => const <Color>[
-            Color(0x122C4B71), Color(0x44213B5C), Color(0x65060D18),
-          ],
+          Color(0x122C4B71),
+          Color(0x44213B5C),
+          Color(0x65060D18),
+        ],
       };
     } else {
       tint = switch (period) {
@@ -267,23 +322,35 @@ class NovelTimeOverlay extends StatelessWidget {
 
       lightColors = switch (period) {
         NovelTimePeriod.morning => const <Color>[
-            Color(0x3AFFDCA8), Color(0x0AFFF0D0), Colors.transparent,
-          ],
+          Color(0x3AFFDCA8),
+          Color(0x0AFFF0D0),
+          Colors.transparent,
+        ],
         NovelTimePeriod.noon => const <Color>[
-            Color(0x16FFFCE9), Colors.transparent, Colors.transparent,
-          ],
+          Color(0x16FFFCE9),
+          Colors.transparent,
+          Colors.transparent,
+        ],
         NovelTimePeriod.afternoon => const <Color>[
-            Color(0x28F4B66F), Color(0x09E59A52), Colors.transparent,
-          ],
+          Color(0x28F4B66F),
+          Color(0x09E59A52),
+          Colors.transparent,
+        ],
         NovelTimePeriod.evening => const <Color>[
-            Color(0x38D77B50), Color(0x1CA14642), Color(0x260B1020),
-          ],
+          Color(0x38D77B50),
+          Color(0x1CA14642),
+          Color(0x260B1020),
+        ],
         NovelTimePeriod.night => const <Color>[
-            Color(0x142D4B77), Color(0x2B213B61), Color(0x4D080D1A),
-          ],
+          Color(0x142D4B77),
+          Color(0x2B213B61),
+          Color(0x4D080D1A),
+        ],
         NovelTimePeriod.midnight => const <Color>[
-            Color(0x12243B64), Color(0x46101E38), Color(0x6D050A14),
-          ],
+          Color(0x12243B64),
+          Color(0x46101E38),
+          Color(0x6D050A14),
+        ],
       };
     }
 
@@ -323,8 +390,6 @@ class NovelWeatherOverlay extends StatefulWidget {
   State<NovelWeatherOverlay> createState() => _NovelWeatherOverlayState();
 }
 
-
-
 class _NovelWeatherOverlayState extends State<NovelWeatherOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
@@ -355,10 +420,8 @@ class _NovelWeatherOverlayState extends State<NovelWeatherOverlay>
   }
 
   void _syncAnimation({bool reset = false}) {
-    if (_animationsDisabled ||
-        widget.effect == NovelWeatherEffect.none ||
-        widget.effect == NovelWeatherEffect.cloudy) {
-      // 阴天只是一层静态色调，不需要让 AnimationController 永久 repeat。
+    if (_animationsDisabled || widget.effect == NovelWeatherEffect.none) {
+      // Respect reduced motion and stop unused weather tickers.
       _controller.stop();
       if (reset) _controller.value = 0;
       return;
@@ -398,6 +461,8 @@ class _NovelWeatherOverlayState extends State<NovelWeatherOverlay>
                 effect: widget.effect,
                 phase: paintPhase,
                 compact: compact,
+                pureParticles: widget.pureParticles,
+                reducedMotion: _animationsDisabled,
               ),
               size: Size.infinite,
             );
@@ -414,8 +479,10 @@ class _NovelWeatherPainter extends CustomPainter {
     required this.phase,
     required this.compact,
     this.pureParticles = false,
+    this.reducedMotion = false,
   });
 
+  final bool reducedMotion;
   final NovelWeatherEffect effect;
   final double phase;
   final bool compact;
@@ -451,6 +518,15 @@ class _NovelWeatherPainter extends CustomPainter {
       case NovelWeatherEffect.thunderstorm:
         _paintThunderstorm(canvas, size);
         return;
+      case NovelWeatherEffect.fog:
+        _paintFog(canvas, size);
+        return;
+      case NovelWeatherEffect.wind:
+        _paintWind(canvas, size);
+        return;
+      case NovelWeatherEffect.sandstorm:
+        _paintWind(canvas, size, sand: true);
+        return;
     }
   }
 
@@ -484,7 +560,7 @@ class _NovelWeatherPainter extends CustomPainter {
       final depth = _hash(i, 1);
       final lane = _hash(i, 2);
       final seed = _hash(i, 3);
-      final speedTurns = 1 + (_hash(i, 4) * 3).floor();
+      final speedTurns = 7 + (_hash(i, 4) * 7).floor();
       final travel = (seed + phase * speedTurns) % 1.0;
 
       final length = 7.0 + depth * 21.0;
@@ -496,8 +572,8 @@ class _NovelWeatherPainter extends CustomPainter {
       final paint = depth < .38
           ? backPaint
           : depth < .82
-              ? midPaint
-              : frontPaint;
+          ? midPaint
+          : frontPaint;
       paint.strokeWidth = .28 + depth * .56;
 
       canvas.drawLine(
@@ -506,6 +582,8 @@ class _NovelWeatherPainter extends CustomPainter {
         paint,
       );
     }
+
+    _paintRainSplashes(canvas, size);
 
     final softPaint = Paint()
       ..strokeCap = StrokeCap.round
@@ -517,23 +595,21 @@ class _NovelWeatherPainter extends CustomPainter {
       final travel = (seed + phase * (1 + (i % 2))) % 1.0;
       final x = _hash(i, 22) * size.width + travel * 12;
       final y = travel * (size.height + 88) - 54;
-      canvas.drawLine(
-        Offset(x, y),
-        Offset(x + 7, y + 48),
-        softPaint,
-      );
+      canvas.drawLine(Offset(x, y), Offset(x + 7, y + 48), softPaint);
     }
   }
 
   void _paintCloudy(Canvas canvas, Size size) {
     if (pureParticles) return; // 纯阴天且没有粒子的话，什么都不画
-    
+
     final shade = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: const <Color>[
-          Color(0x342B3440), Color(0x162C3640), Color(0x0C202832),
+          Color(0x342B3440),
+          Color(0x162C3640),
+          Color(0x0C202832),
         ],
       ).createShader(Offset.zero & size);
     canvas.drawRect(Offset.zero & size, shade);
@@ -543,11 +619,20 @@ class _NovelWeatherPainter extends CustomPainter {
         center: const Alignment(.08, -.92),
         radius: 1.18,
         colors: const <Color>[
-          Color(0x384D5864), Color(0x1D3C4650), Colors.transparent,
+          Color(0x384D5864),
+          Color(0x1D3C4650),
+          Colors.transparent,
         ],
         stops: const <double>[0, .52, 1],
       ).createShader(Offset.zero & size);
     canvas.drawRect(Offset.zero & size, cloudPaint);
+    _paintDriftingVeil(
+      canvas,
+      size,
+      const Color(0xFF687783),
+      strength: .07,
+      high: true,
+    );
   }
 
   void _paintHeavyRain(Canvas canvas, Size size) {
@@ -563,7 +648,7 @@ class _NovelWeatherPainter extends CustomPainter {
     final count = compact ? 58 : 136;
     for (var i = 0; i < count; i++) {
       final depth = _hash(i, 81);
-      final travel = (_hash(i, 82) + phase * (2 + (i % 3))) % 1.0;
+      final travel = (_hash(i, 82) + phase * (12 + (i % 7))) % 1.0;
       final length = 9.0 + depth * 24.0;
       final x = _hash(i, 83) * (size.width + 44) - 22 + travel * 16;
       final y = travel * (size.height + 56) - 34;
@@ -582,6 +667,7 @@ class _NovelWeatherPainter extends CustomPainter {
       canvas.drawRect(Offset.zero & size, veil);
     }
     _paintSnow(canvas, size);
+    _paintDriftingVeil(canvas, size, const Color(0xFFCFDFEB), strength: .09);
 
     final streakPaint = Paint()
       ..strokeCap = StrokeCap.round
@@ -589,10 +675,10 @@ class _NovelWeatherPainter extends CustomPainter {
     final count = compact ? 50 : 110;
     for (var i = 0; i < count; i++) {
       final depth = _hash(i, 91);
-      final travel = (_hash(i, 92) + phase * (2 + (i % 2))) % 1.0;
+      final travel = (_hash(i, 92) + phase * (6 + (i % 4))) % 1.0;
       final x = travel * (size.width + 90) - 45;
-      final y = _hash(i, 93) * size.height +
-          math.sin(phase * math.pi * 2 + i) * 18;
+      final y =
+          _hash(i, 93) * size.height + math.sin(phase * math.pi * 2 + i) * 18;
       final len = 10 + depth * 24;
       streakPaint.strokeWidth = .45 + depth * .8;
       canvas.drawLine(
@@ -610,9 +696,9 @@ class _NovelWeatherPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: <Color>[
-            const Color(0x92050B12),
-            const Color(0x7208121C),
-            const Color(0x62050A10),
+            const Color(0x52050B12),
+            const Color(0x3808121C),
+            const Color(0x28050A10),
           ],
           stops: const <double>[0, .58, 1],
         ).createShader(Offset.zero & size);
@@ -641,7 +727,7 @@ class _NovelWeatherPainter extends CustomPainter {
     for (var i = 0; i < extraCount; i++) {
       final depth = _hash(i, 71);
       final seed = _hash(i, 72);
-      final travel = (seed + phase * (2 + (i % 3))) % 1.0;
+      final travel = (seed + phase * (12 + (i % 7))) % 1.0;
       final length = 10.0 + depth * 25.0;
       final x = _hash(i, 73) * (size.width + 40) - 20 + travel * 18;
       final y = travel * (size.height + 56) - 34;
@@ -653,6 +739,7 @@ class _NovelWeatherPainter extends CustomPainter {
       );
     }
 
+    if (reducedMotion) return;
     final seconds = phase * 12.0;
     double pulse(double center, double width) {
       final d = (seconds - center).abs();
@@ -669,8 +756,9 @@ class _NovelWeatherPainter extends CustomPainter {
 
     if (!pureParticles) {
       final flashPaint = Paint()
-        ..color = const Color(0xFFE4EEFF)
-            .withOpacity((flash * .46).clamp(0.0, .46).toDouble());
+        ..color = const Color(
+          0xFFE4EEFF,
+        ).withOpacity((flash * .46).clamp(0.0, .46).toDouble());
       canvas.drawRect(Offset.zero & size, flashPaint);
     }
 
@@ -729,8 +817,9 @@ class _NovelWeatherPainter extends CustomPainter {
       final radius = .85 + depth * 2.65;
       final fallY = travel * (size.height + 42) - 22;
       final amplitude = 7 + depth * 24;
-      final frequency = 1.0 + _hash(i, 33) * 1.8;
-      final sway = math.sin(
+      final frequency = 1.0 + (_hash(i, 33) * 2).floor();
+      final sway =
+          math.sin(
             phase * math.pi * 2 * frequency + _hash(i, 34) * math.pi * 2,
           ) *
           amplitude;
@@ -738,7 +827,9 @@ class _NovelWeatherPainter extends CustomPainter {
 
       final opacity = .30 + depth * .58;
       final paint = depth > .82 ? softPaint : crispPaint;
-      paint.color = Colors.white.withOpacity(opacity.clamp(0.0, .88).toDouble());
+      paint.color = Colors.white.withOpacity(
+        opacity.clamp(0.0, .88).toDouble(),
+      );
 
       canvas.drawCircle(Offset(x, fallY), radius, paint);
 
@@ -755,12 +846,136 @@ class _NovelWeatherPainter extends CustomPainter {
     }
   }
 
+  void _paintRainSplashes(Canvas canvas, Size size) {
+    final heavy =
+        effect == NovelWeatherEffect.heavyRain ||
+        effect == NovelWeatherEffect.thunderstorm;
+    final count = compact ? (heavy ? 18 : 9) : (heavy ? 36 : 18);
+    final paint = Paint()..style = PaintingStyle.stroke;
+    for (var i = 0; i < count; i++) {
+      final t = (_hash(i, 110) + phase * (heavy ? 24 : 16)) % 1.0;
+      final x = _hash(i, 111) * size.width;
+      final y = size.height * (.55 + _hash(i, 112) * .42);
+      final radius = 1.5 + t * (3 + _hash(i, 113) * 5);
+      paint
+        ..strokeWidth = .55
+        ..color = const Color(
+          0xFFCEE2EE,
+        ).withValues(alpha: (1 - t) * (heavy ? .24 : .15));
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(x, y),
+          width: radius * 2,
+          height: radius * .48,
+        ),
+        paint,
+      );
+      if (heavy && t < .28) {
+        final lift = math.sin(t / .28 * math.pi) * 5;
+        canvas.drawLine(Offset(x - 2, y), Offset(x - 4, y - lift), paint);
+        canvas.drawLine(Offset(x + 2, y), Offset(x + 4, y - lift), paint);
+      }
+    }
+  }
+
+  void _paintDriftingVeil(
+    Canvas canvas,
+    Size size,
+    Color color, {
+    double strength = .12,
+    bool high = false,
+  }) {
+    final count = compact ? 4 : 7;
+    final paint = Paint();
+    for (var i = 0; i < count; i++) {
+      final depth = _hash(i, 120);
+      final travel = (_hash(i, 121) + phase * (i.isEven ? 1 : 2)) % 1.0;
+      final width = size.width * (1.0 + depth * .9);
+      final height = size.height * (high ? .45 : .22 + depth * .22);
+      final x = -width / 2 + travel * (size.width + width);
+      final y = size.height * (high ? -.05 + depth * .3 : .18 + depth * .8);
+      final rect = Rect.fromCenter(
+        center: Offset(x, y),
+        width: width,
+        height: height,
+      );
+      final edgeFade = math.min(1.0, math.min(travel, 1 - travel) * 8);
+      paint.shader = RadialGradient(
+        colors: [
+          color.withValues(alpha: strength * edgeFade),
+          color.withValues(alpha: 0),
+        ],
+        stops: const [0, 1],
+      ).createShader(const Rect.fromLTWH(-1, -1, 2, 2));
+      canvas.save();
+      canvas.translate(rect.center.dx, rect.center.dy);
+      canvas.scale(rect.width / 2, rect.height / 2);
+      canvas.drawCircle(Offset.zero, 1, paint);
+      canvas.restore();
+    }
+  }
+
+  void _paintFog(Canvas canvas, Size size) {
+    if (pureParticles) return;
+    final tint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0x0C9DAEB6), Color(0x229DAEB6), Color(0x329DAEB6)],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, tint);
+    _paintDriftingVeil(canvas, size, const Color(0xFFD9E2E5), strength: .15);
+  }
+
+  void _paintWind(Canvas canvas, Size size, {bool sand = false}) {
+    if (sand && !pureParticles) {
+      canvas.drawRect(
+        Offset.zero & size,
+        Paint()..color = const Color(0x2489673F),
+      );
+      _paintDriftingVeil(canvas, size, const Color(0xFFCAAA77), strength: .18);
+    }
+    final gust = .5 + .5 * math.sin(phase * math.pi * 4);
+    final count = compact ? (sand ? 42 : 12) : (sand ? 86 : 24);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < count; i++) {
+      final depth = _hash(i, 130);
+      final travel = (_hash(i, 131) + phase * (3 + i % 4)) % 1.0;
+      final x = travel * (size.width + 160) - 80;
+      final y =
+          _hash(i, 132) * size.height + math.sin(phase * math.pi * 2 + i) * 15;
+      paint
+        ..strokeWidth = sand ? .6 + depth : .5
+        ..color = (sand ? const Color(0xFFEAD4A3) : const Color(0xFFD7E4E8))
+            .withValues(alpha: (sand ? .12 : .06) + depth * .12 + gust * .05);
+      if (sand) {
+        canvas.drawLine(Offset(x, y), Offset(x + 3 + depth * 14, y - 1), paint);
+      } else {
+        final length = 24 + depth * 55;
+        canvas.drawPath(
+          Path()
+            ..moveTo(x, y)
+            ..quadraticBezierTo(
+              x + length * .5,
+              y - 8 - gust * 5,
+              x + length,
+              y - 3,
+            ),
+          paint,
+        );
+      }
+    }
+  }
+
   @override
   bool shouldRepaint(covariant _NovelWeatherPainter oldDelegate) {
     return oldDelegate.effect != effect ||
         oldDelegate.phase != phase ||
         oldDelegate.compact != compact ||
-        oldDelegate.pureParticles != pureParticles; // 增加对比纯粒子状态
+        oldDelegate.pureParticles != pureParticles ||
+        oldDelegate.reducedMotion != reducedMotion; // 增加对比纯粒子状态
   }
 }
 
@@ -773,6 +988,7 @@ class NovelWorldBackground extends StatefulWidget {
     this.parallaxStrength = 1.5,
     this.fallbackAsset = '',
     this.storyboardMode = false,
+    this.storyboardPanelIndex = -1,
     this.characterPresent = false,
     this.isGenerating = false,
     this.weatherEffect = NovelWeatherEffect.none,
@@ -786,6 +1002,7 @@ class NovelWorldBackground extends StatefulWidget {
   final double parallaxStrength;
   final String fallbackAsset;
   final bool storyboardMode;
+  final int storyboardPanelIndex;
   final bool characterPresent;
   final bool isGenerating;
   final NovelWeatherEffect weatherEffect;
@@ -797,10 +1014,7 @@ class NovelWorldBackground extends StatefulWidget {
 }
 
 class _ResolvedNovelBackgroundImage {
-  _ResolvedNovelBackgroundImage({
-    required this.bytes,
-    required this.image,
-  });
+  _ResolvedNovelBackgroundImage({required this.bytes, required this.image});
 
   final Uint8List bytes;
   final ui.Image image;
@@ -925,8 +1139,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     if (requested.trim().isNotEmpty || !_hasFreshStickyRemote) return;
     _displayedUrl = _stickySuccessfulRemoteUrl;
     _displayedMemoryBytes = null;
-    _displayedUseOriginalNetworkUrl =
-        _stickySuccessfulUseOriginalNetworkUrl;
+    _displayedUseOriginalNetworkUrl = _stickySuccessfulUseOriginalNetworkUrl;
     debugPrint(
       '[NovelBG] restored sticky storyboard after remount: $_displayedUrl',
     );
@@ -963,12 +1176,14 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_displayedThumbOnly) {
-        unawaited(_upgradeThumbToFull(
-          _displayedUrl.trim(),
-          _displayedMemoryBytes,
-          ++_loadToken,
-          Stopwatch()..start(),
-        ));
+        unawaited(
+          _upgradeThumbToFull(
+            _displayedUrl.trim(),
+            _displayedMemoryBytes,
+            ++_loadToken,
+            Stopwatch()..start(),
+          ),
+        );
       } else {
         unawaited(_prepareDepthForDisplayedImage());
       }
@@ -1052,7 +1267,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   }
 
   void _syncLegacyBackgroundMotion() {
-    if (_animationsDisabled || _parallaxReady) {
+    if (_animationsDisabled || _parallaxReady || widget.storyboardMode) {
       _motionController.stop();
       if (_animationsDisabled) _motionController.value = .5;
       return;
@@ -1075,25 +1290,27 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   void _startMotionSensors() {
     if (!_depthParallaxSupported) return;
 
-    _gyroscopeSubscription = gyroscopeEventStream(
-      samplingPeriod: SensorInterval.gameInterval,
-    ).listen(
-      _handleGyroscopeEvent,
-      onError: (Object error, StackTrace stack) {
-        debugPrint('2.5D gyroscope unavailable: $error');
-      },
-      cancelOnError: true,
-    );
+    _gyroscopeSubscription =
+        gyroscopeEventStream(
+          samplingPeriod: SensorInterval.gameInterval,
+        ).listen(
+          _handleGyroscopeEvent,
+          onError: (Object error, StackTrace stack) {
+            debugPrint('2.5D gyroscope unavailable: $error');
+          },
+          cancelOnError: true,
+        );
 
-    _accelerometerSubscription = accelerometerEventStream(
-      samplingPeriod: SensorInterval.uiInterval,
-    ).listen(
-      _handleAccelerometerEvent,
-      onError: (Object error, StackTrace stack) {
-        debugPrint('2.5D accelerometer unavailable: $error');
-      },
-      cancelOnError: true,
-    );
+    _accelerometerSubscription =
+        accelerometerEventStream(
+          samplingPeriod: SensorInterval.uiInterval,
+        ).listen(
+          _handleAccelerometerEvent,
+          onError: (Object error, StackTrace stack) {
+            debugPrint('2.5D accelerometer unavailable: $error');
+          },
+          cancelOnError: true,
+        );
   }
 
   void _handleGyroscopeEvent(GyroscopeEvent event) {
@@ -1143,14 +1360,14 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     final targetY = (landscape ? -dx : -dy) / 3.75;
 
     // 保留慢速稳定感，但提高锚定目标幅度与跟随比例。
-    _sensorViewX = (_sensorViewX * .86 +
-            targetX.clamp(-.94, .94).toDouble() * .14)
-        .clamp(-.98, .98)
-        .toDouble();
-    _sensorViewY = (_sensorViewY * .87 +
-            targetY.clamp(-.90, .90).toDouble() * .13)
-        .clamp(-.98, .98)
-        .toDouble();
+    _sensorViewX =
+        (_sensorViewX * .86 + targetX.clamp(-.94, .94).toDouble() * .14)
+            .clamp(-.98, .98)
+            .toDouble();
+    _sensorViewY =
+        (_sensorViewY * .87 + targetY.clamp(-.90, .90).toDouble() * .13)
+            .clamp(-.98, .98)
+            .toDouble();
     _publishParallaxView();
   }
 
@@ -1209,30 +1426,28 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     _touchReturnTimer?.cancel();
     if (_touchViewX.abs() < .001 && _touchViewY.abs() < .001) return;
 
-    _touchReturnTimer = Timer.periodic(
-      const Duration(milliseconds: 16),
-      (timer) {
-        if (!mounted || _activeTouchPointer != null) {
-          timer.cancel();
-          return;
-        }
-        _touchViewX *= .82;
-        _touchViewY *= .82;
-        if (_touchViewX.abs() < .002 && _touchViewY.abs() < .002) {
-          _touchViewX = 0;
-          _touchViewY = 0;
-          timer.cancel();
-        }
-        _publishParallaxView();
-      },
-    );
+    _touchReturnTimer = Timer.periodic(const Duration(milliseconds: 16), (
+      timer,
+    ) {
+      if (!mounted || _activeTouchPointer != null) {
+        timer.cancel();
+        return;
+      }
+      _touchViewX *= .82;
+      _touchViewY *= .82;
+      if (_touchViewX.abs() < .002 && _touchViewY.abs() < .002) {
+        _touchViewX = 0;
+        _touchViewY = 0;
+        timer.cancel();
+      }
+      _publishParallaxView();
+    });
   }
 
   void _publishParallaxView() {
     final nextX = (_sensorViewX + _touchViewX).clamp(-1.0, 1.0).toDouble();
     final nextY = (_sensorViewY + _touchViewY).clamp(-1.0, 1.0).toDouble();
-    if ((nextX - _viewX).abs() < .0015 &&
-        (nextY - _viewY).abs() < .0015) {
+    if ((nextX - _viewX).abs() < .0015 && (nextY - _viewY).abs() < .0015) {
       return;
     }
 
@@ -1246,8 +1461,9 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   Future<void> _loadParallaxShader() async {
     if (!_depthParallaxSupported) return;
     try {
-      final program =
-          await ui.FragmentProgram.fromAsset('shaders/depth_parallax.frag');
+      final program = await ui.FragmentProgram.fromAsset(
+        'shaders/depth_parallax.frag',
+      );
       final shader = program.fragmentShader();
       if (!mounted) {
         shader.dispose();
@@ -1290,7 +1506,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
         return null;
       }
     }
-    
+
     if (value.startsWith('http://') || value.startsWith('https://')) {
       // 统一入口：解码限制在 maxDecodeEdge，且各处 ImageCache key 一致。
       return NovelImageProvider.network(value);
@@ -1308,10 +1524,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   ///
   /// 这样历史翻页 / storyboard 状态异步更新时，即使中间出现空值、迟到值或
   /// CDN resize 抖动，也不会出现“正确画面闪一下随后变黑”的窗口。
-  Future<void> _preloadThenSwap(
-    String value,
-    Uint8List? memoryBytes,
-  ) async {
+  Future<void> _preloadThenSwap(String value, Uint8List? memoryBytes) async {
     final token = ++_loadToken;
     final nextValue = value.trim();
 
@@ -1322,10 +1535,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
       return;
     }
 
-    final provider = _providerFor(
-      nextValue,
-      memoryBytes: memoryBytes,
-    );
+    final provider = _providerFor(nextValue, memoryBytes: memoryBytes);
     if (provider == null) {
       debugPrint(
         '[NovelBG] ignore invalid background source; keep=${_displayedUrl.trim()} next=$nextValue',
@@ -1343,9 +1553,13 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
       // 完整图同时开始下载，不等小图。
       unawaited(precacheImage(provider, context, onError: (_, __) {}));
       Object? thumbError;
-      await precacheImage(thumbProvider, context, onError: (error, stack) {
-        thumbError = error;
-      });
+      await precacheImage(
+        thumbProvider,
+        context,
+        onError: (error, stack) {
+          thumbError = error;
+        },
+      );
       if (!mounted || token != _loadToken) return;
       if (thumbError == null) {
         setState(() {
@@ -1367,7 +1581,9 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
 
   Future<bool> _isFullImageCached(ImageProvider provider) async {
     try {
-      final key = await provider.obtainKey(createLocalImageConfiguration(context));
+      final key = await provider.obtainKey(
+        createLocalImageConfiguration(context),
+      );
       final status = PaintingBinding.instance.imageCache.statusForKey(key);
       return status.keepAlive || status.live;
     } catch (_) {
@@ -1387,14 +1603,22 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     if (provider == null) return;
 
     Object? loadError;
-    await precacheImage(provider, context, onError: (error, stack) {
-      loadError = error;
-    });
+    await precacheImage(
+      provider,
+      context,
+      onError: (error, stack) {
+        loadError = error;
+      },
+    );
     if (loadError != null) {
-      debugPrint('[NovelImageTiming] background preload failed ms=${watch.elapsedMilliseconds}');
+      debugPrint(
+        '[NovelImageTiming] background preload failed ms=${watch.elapsedMilliseconds}',
+      );
       return; // Keep the last good frame. Controller handles preview fallback.
     }
-    debugPrint('[NovelImageTiming] background ready ms=${watch.elapsedMilliseconds}');
+    debugPrint(
+      '[NovelImageTiming] background ready ms=${watch.elapsedMilliseconds}',
+    );
 
     // token 不一致说明等待图片期间上游又切到了更新的一张，只认最新请求。
     if (!mounted || token != _loadToken) return;
@@ -1405,14 +1629,13 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
       _displayedUseOriginalNetworkUrl = false;
       _displayedThumbOnly = false;
     });
-    _rememberSuccessfulRemote(
-      value,
-      useOriginalNetworkUrl: false,
-    );
+    _rememberSuccessfulRemote(value, useOriginalNetworkUrl: false);
     _syncLegacyBackgroundMotion();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && token == _loadToken) {
-        debugPrint('[NovelImageTiming] displayed ms=${watch.elapsedMilliseconds}');
+        debugPrint(
+          '[NovelImageTiming] displayed ms=${watch.elapsedMilliseconds}',
+        );
       }
     });
     unawaited(_prepareDepthForDisplayedImage());
@@ -1439,10 +1662,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
           }
           if (!completer.isCompleted) {
             completer.complete(
-              _ResolvedNovelBackgroundImage(
-                bytes: bytes,
-                image: ownedImage,
-              ),
+              _ResolvedNovelBackgroundImage(bytes: bytes, image: ownedImage),
             );
           } else {
             ownedImage.dispose();
@@ -1597,7 +1817,8 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
         final height = resolved.image.height;
         resolved.dispose();
         resolved = null;
-        if (!mounted || token != _depthToken ||
+        if (!mounted ||
+            token != _depthToken ||
             sourceKey != _displayedUrl.trim()) {
           return;
         }
@@ -1713,8 +1934,10 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
               Align(
                 alignment: Alignment.topLeft,
                 child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 3,
+                  ),
                   color: const Color(0xB8000000),
                   child: Text(
                     _parallaxReady
@@ -1797,6 +2020,11 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   Widget _image() {
     // 这里读的是已经确认解码完成的 _displayedUrl，而不是仍可能在加载的 widget.url。
     final value = _displayedUrl;
+    // Outgoing switcher children must retain their own cell, including when a
+    // LayoutBuilder rebuilds them halfway through the next frame's transition.
+    final storyboardMode = widget.storyboardMode;
+    final panelIndex = widget.storyboardPanelIndex;
+    final thumbOnly = _displayedThumbOnly;
     final provider = _providerFor(
       value,
       memoryBytes: _displayedMemoryBytes,
@@ -1810,10 +2038,30 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
       gaplessPlayback: true,
       filterQuality: FilterQuality.medium,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (frame != null && _isRemoteSource(value) && !_displayedThumbOnly) {
+        if (frame != null && _isRemoteSource(value) && !thumbOnly) {
           _rememberSuccessfulRemote(
             value,
             useOriginalNetworkUrl: _displayedUseOriginalNetworkUrl,
+          );
+        }
+        if (storyboardMode && panelIndex >= 0) {
+          final index = panelIndex;
+          return ClipRect(
+            child: LayoutBuilder(
+              builder: (context, box) {
+                return OverflowBox(
+                  alignment: Alignment(
+                    index.isEven ? -1 : 1,
+                    index < 2 ? -1 : 1,
+                  ),
+                  minWidth: box.maxWidth * 2,
+                  maxWidth: box.maxWidth * 2,
+                  minHeight: box.maxHeight * 2,
+                  maxHeight: box.maxHeight * 2,
+                  child: child,
+                );
+              },
+            ),
           );
         }
         return child;
@@ -1827,13 +2075,83 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     );
   }
 
+  Widget _buildComicPresentation() {
+    // Capture both layers now; outgoing frames must not rebuild from new state.
+    final backdrop = _image();
+    final foreground = _image();
+    return RepaintBoundary(child: LayoutBuilder(
+    builder: (context, box) {
+      final width = math.min(box.maxWidth, box.maxHeight * 1.5);
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          const ColoredBox(color: NovelPalette.background),
+          ClipRect(
+            child: ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40, tileMode: ui.TileMode.clamp),
+              child: FittedBox(
+                fit: BoxFit.cover,
+                child: SizedBox(width: 1500, height: 1000, child: backdrop),
+              ),
+            ),
+          ),
+          Center(
+            child: SizedBox(
+              width: width,
+              height: width / 1.5,
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (r) => const LinearGradient(
+                  colors: [
+                    Colors.transparent,
+                    Color(0x50FFFFFF),
+                    Colors.white,
+                    Colors.white,
+                    Color(0x50FFFFFF),
+                    Colors.transparent,
+                  ],
+                  stops: [0, .08, .24, .76, .92, 1],
+                ).createShader(r),
+                child: ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (r) => const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Colors.white,
+                      Colors.white,
+                      Colors.transparent,
+                    ],
+                    stops: [0, .1, .9, 1],
+                  ).createShader(r),
+                  child: foreground,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  ));
+  }
+
   Widget _buildFlatImageLayer() {
     return AnimatedSwitcher(
-      duration: Duration(milliseconds: widget.storyboardMode ? 200 : (_lowPowerEffects ? 800 : 1500)),
+      duration: Duration(
+        milliseconds: widget.storyboardMode
+            ? 650
+            : (_lowPowerEffects ? 800 : 1500),
+      ),
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeOutCubic,
       transitionBuilder: (child, animation) {
-        final isIncoming = child.key == ValueKey<String>(_displayedUrl);
+        final isIncoming =
+            child.key ==
+            ValueKey<String>('$_displayedUrl:${widget.storyboardPanelIndex}');
+        if (isIncoming && widget.storyboardMode) {
+          return FadeTransition(opacity: animation, child: child);
+        }
         if (isIncoming) {
           return FadeTransition(
             opacity: animation,
@@ -1847,8 +2165,8 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
         return child;
       },
       child: SizedBox.expand(
-        key: ValueKey<String>(_displayedUrl),
-        child: _image(),
+        key: ValueKey<String>('$_displayedUrl:${widget.storyboardPanelIndex}'),
+        child: widget.storyboardMode ? _buildComicPresentation() : _image(),
       ),
     );
   }
@@ -1959,23 +2277,24 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   Widget build(BuildContext context) {
     // AI 背景统一后处理只发生在世界背景层内部：人物、正文、选项、输入框
     // 都不进入这条链路。时间 / 天气仍然在后面叠加，保留原有昼夜语义。
-    final weatherDim = widget.disableEnvironmentTint ? .0 : switch (widget.weatherEffect) {
-      NovelWeatherEffect.thunderstorm => .18,
-      NovelWeatherEffect.heavyRain => .09,
-      NovelWeatherEffect.blizzard => .06,
-      NovelWeatherEffect.cloudy => .03,
-      _ => .0,
-    };
-    final dim = math.max(
-      weatherDim,
-      widget.characterPresent ? .025 : .0,
-    );
+    final weatherDim = widget.disableEnvironmentTint
+        ? .0
+        : switch (widget.weatherEffect) {
+            NovelWeatherEffect.thunderstorm => .18,
+            NovelWeatherEffect.heavyRain => .09,
+            NovelWeatherEffect.blizzard => .06,
+            NovelWeatherEffect.cloudy => .03,
+            _ => .0,
+          };
+    final dim = math.max(weatherDim, widget.characterPresent ? .025 : .0);
 
     // 原来人物出现时整张背景 blur=2.2，会连中心主体一起明显变糊。
     // 现在只留极轻的空气柔化；手机低功耗路径本身不会执行 ImageFiltered。
     final blur = widget.characterPresent ? .65 : 0.0;
 
-    final rawBackgroundLayer = _parallaxReady
+    final rawBackgroundLayer = widget.storyboardMode
+        ? _buildFlatImageLayer()
+        : _parallaxReady
         ? _buildParallaxSurface(blur)
         : _buildLegacyBackgroundLayer(blur);
 
@@ -1983,10 +2302,26 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     // 因此不同来源的 AI 图会更接近同一套美术语言，又不会被统一染黄。
     final backgroundLayer = ColorFiltered(
       colorFilter: const ColorFilter.matrix(<double>[
-        .9448, .0596, .0116, 0, 0,
-        .0299, .9587, .0114, 0, 0,
-        .0295, .0578, .8977, 0, 0,
-        0, 0, 0, 1, 0,
+        .9448,
+        .0596,
+        .0116,
+        0,
+        0,
+        .0299,
+        .9587,
+        .0114,
+        0,
+        0,
+        .0295,
+        .0578,
+        .8977,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
       ]),
       child: rawBackgroundLayer,
     );
@@ -1995,9 +2330,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
       fit: StackFit.expand,
       children: <Widget>[
         // 1. 继续全屏铺满；只在背景本体内部做统一色彩处理。
-        ClipRect(
-          child: RepaintBoundary(child: backgroundLayer),
-        ),
+        ClipRect(child: RepaintBoundary(child: backgroundLayer)),
 
         // 2. 原有时间 / 天气保持原顺序，避免统一滤镜破坏夜晚、雨雪等语义。
         if (!widget.disableEnvironmentTint)
@@ -2005,13 +2338,13 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
             period: widget.timePeriod,
             weatherEffect: widget.weatherEffect,
           ),
-          
+
         AnimatedContainer(
           duration: const Duration(milliseconds: 760),
           curve: Curves.easeOutCubic,
           color: Colors.black.withOpacity(dim),
         ),
-        
+
         if (widget.weatherEffect != NovelWeatherEffect.none)
           NovelWeatherOverlay(
             effect: widget.weatherEffect,
@@ -2129,10 +2462,7 @@ class _NovelBackgroundParallaxPainter extends CustomPainter {
     shader.setImageSampler(0, source);
     shader.setImageSampler(1, depth);
 
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()..shader = shader,
-    );
+    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
 
   @override

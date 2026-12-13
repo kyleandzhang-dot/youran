@@ -68,6 +68,8 @@ class GameDrawer extends StatelessWidget {
     this.createWorldStep = '',
     this.createWorldError = false,
     this.presentation = GameDrawerPresentation.drawer,
+    this.discoverController,
+    this.splitDiscoverMode = false,
   });
 
   final List<GameData> games;
@@ -120,6 +122,12 @@ class GameDrawer extends StatelessWidget {
   /// drawer：剧情中由 Scaffold.drawer 弹出。
   /// sidebar：大厅中固定在左侧，不再响应 Navigator.pop() 关闭逻辑。
   final GameDrawerPresentation presentation;
+
+  /// 可选的外部发现页控制器，用于在宽屏分栏模式下让左侧筛选与右侧列表联动。
+  final DiscoverFeedController? discoverController;
+
+  /// 为 true 时，左侧「发现」仅保留分类与搜索控件，剧本网格由右侧主区展示。
+  final bool splitDiscoverMode;
 
   bool get _isSidebar => presentation == GameDrawerPresentation.sidebar;
 
@@ -278,6 +286,8 @@ class GameDrawer extends StatelessWidget {
           currentUserId: currentUserId,
           onScenarioLaunch: onScenarioLaunch,
           scenarioShareLinkBuilder: scenarioShareLinkBuilder,
+          controller: discoverController,
+          controlsOnly: _isSidebar && splitDiscoverMode,
         );
     }
   }
@@ -847,7 +857,7 @@ class _CreationProgressSlotState extends State<_CreationProgressSlot> {
             )
           : _BottomActionButton(
               key: const ValueKey('create_button'),
-              icon: LucideIcons.plus,
+              icon: LucideIcons.wandSparkles,
               label: '创建世界',
               onTap: widget.onCreateWorld,
             ),
@@ -1544,98 +1554,98 @@ String _discoverGenderOfStoreItem(StoreItem item) {
   return '';
 }
 
-class _DiscoverPanel extends StatefulWidget {
-  const _DiscoverPanel({
-    required this.isLoggedIn,
-    this.currentUserId,
-    this.onScenarioLaunch,
-    this.scenarioShareLinkBuilder,
-  });
-
-  final bool isLoggedIn;
-  final String? currentUserId;
-  final ScenarioLaunchCallback? onScenarioLaunch;
-  final String Function(String scenarioId)? scenarioShareLinkBuilder;
-
-  @override
-  State<_DiscoverPanel> createState() => _DiscoverPanelState();
-}
-
 // 发现页固定只展示「小说」类型剧本，不再需要分类切换。
 const String _kDiscoverFixedMode = 'novel';
 const String _kDiscoverFixedSort = 'recommend';
 
-enum _DiscoverGenderFilter { all, male, female }
+enum DiscoverGenderFilter { all, male, female }
 
-class _DiscoverPanelState extends State<_DiscoverPanel> {
-  List<StoreItem> _items = [];
+/// 发现页数据与筛选状态控制器：支持单抽屉模式，也支持宽屏分栏（左侧筛选+右侧全屏网格）联动。
+class DiscoverFeedController extends ChangeNotifier {
+  List<StoreItem> _items = const <StoreItem>[];
   final Map<String, String> _genderById = <String, String>{};
   final Set<String> _genderLoading = <String>{};
 
   bool _loading = true;
   bool _failed = false;
+  bool _hasInitialized = false;
+  bool _disposed = false;
+  int _loadEpoch = 0;
 
-  _DiscoverGenderFilter _genderFilter = _DiscoverGenderFilter.all;
-
-  bool _searchExpanded = false;
+  DiscoverGenderFilter _genderFilter = DiscoverGenderFilter.all;
   String _searchText = '';
-  final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
+  List<StoreItem> get items => _items;
+  bool get loading => _loading;
+  bool get failed => _failed;
+  bool get hasInitialized => _hasInitialized;
+  DiscoverGenderFilter get genderFilter => _genderFilter;
+  String get searchText => _searchText;
+
+  String genderOf(StoreItem item) =>
+      _genderById[item.id] ?? _discoverGenderOfStoreItem(item);
+
+  /// 客户端兜底过滤：在后端尚未支持 gender 参数、或某条剧本性别还没
+  /// 从详情接口补齐之前，先在本地按已知性别过滤一遍，避免看到不符的内容。
+  List<StoreItem> get filteredItems {
+    if (_genderFilter == DiscoverGenderFilter.all) return _items;
+    final target = _genderFilter == DiscoverGenderFilter.male ? '男' : '女';
+    return _items.where((item) => genderOf(item) == target).toList();
   }
 
-  @override
-  void dispose() {
-    _searchDebounce?.cancel();
-    _searchController.dispose();
-    super.dispose();
+  void _notifySafely() {
+    if (!_disposed) notifyListeners();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _failed = false;
-    });
+  Future<void> ensureLoaded() async {
+    if (_hasInitialized) return;
+    _hasInitialized = true;
+    await Future<void>.microtask(() => load(notifyLoading: false));
+  }
+
+  Future<void> load({bool notifyLoading = true}) async {
+    _hasInitialized = true;
+    final epoch = ++_loadEpoch;
+    _loading = true;
+    _failed = false;
+    if (notifyLoading) {
+      _notifySafely();
+    }
 
     try {
       final query = _searchText.trim();
-      final gender = _genderFilter == _DiscoverGenderFilter.all
+      final gender = _genderFilter == DiscoverGenderFilter.all
           ? null
-          : (_genderFilter == _DiscoverGenderFilter.male ? '男' : '女');
+          : (_genderFilter == DiscoverGenderFilter.male ? '男' : '女');
       final items = await StoreApi.getStoreList(
         mode: _kDiscoverFixedMode,
         sort: _kDiscoverFixedSort,
         query: query.isEmpty ? null : query,
         gender: gender,
       );
-      if (!mounted) return;
+      if (_disposed || epoch != _loadEpoch) return;
 
-      setState(() {
-        _items = items;
-        _loading = false;
-      });
+      _items = items;
+      _loading = false;
+      _notifySafely();
 
       // 列表先立即显示，性别随后从公开剧本详情补齐。
       // 每批 4 个，避免一次性同时发出二十多个详情请求。
-      unawaited(_loadDiscoverGenders(items));
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _failed = true;
-        _loading = false;
-      });
+      unawaited(_loadDiscoverGenders(items, epoch));
+    } catch (_) {
+      if (_disposed || epoch != _loadEpoch) return;
+      _failed = true;
+      _loading = false;
+      _notifySafely();
     }
   }
 
-  Future<void> _loadDiscoverGenders(List<StoreItem> items) async {
+  Future<void> _loadDiscoverGenders(List<StoreItem> items, int epoch) async {
     const batchSize = 4;
 
     for (var start = 0; start < items.length; start += batchSize) {
-      if (!mounted) return;
+      if (_disposed || epoch != _loadEpoch) return;
 
       final end = math.min(start + batchSize, items.length);
       final batch = items.sublist(start, end);
@@ -1665,66 +1675,331 @@ class _DiscoverPanelState extends State<_DiscoverPanel> {
         gender = _discoverGenderFromMap(detail);
       }
 
-      if (!mounted) return;
-      setState(() {
-        // 空字符串也缓存，避免同一条剧本在当前页面不断重复请求。
-        _genderById[id] = gender;
-      });
+      if (_disposed) return;
+      // 空字符串也缓存，避免同一条剧本在当前页面不断重复请求。
+      _genderById[id] = gender;
+      _notifySafely();
     } catch (e) {
       debugPrint('发现页读取主角性别失败：id=$id error=$e');
-      if (mounted) {
-        setState(() => _genderById[id] = '');
+      if (!_disposed) {
+        _genderById[id] = '';
+        _notifySafely();
       }
     } finally {
       _genderLoading.remove(id);
     }
   }
 
+  void setGenderFilter(DiscoverGenderFilter value) {
+    if (_genderFilter == value) return;
+    _genderFilter = value;
+    _notifySafely();
+    unawaited(load());
+  }
+
+  void setSearchText(String value, {bool immediate = false}) {
+    _searchDebounce?.cancel();
+    if (immediate) {
+      if (_searchText == value && _hasInitialized) return;
+      _searchText = value;
+      _notifySafely();
+      unawaited(load());
+      return;
+    }
+
+    _searchDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (_disposed || _searchText == value) return;
+      _searchText = value;
+      _notifySafely();
+      unawaited(load());
+    });
+  }
+
+  void clearSearch() {
+    _searchDebounce?.cancel();
+    if (_searchText.isEmpty) return;
+    _searchText = '';
+    _notifySafely();
+    unawaited(load());
+  }
+
+  void resetFilters() {
+    _searchDebounce?.cancel();
+    final changed =
+        _genderFilter != DiscoverGenderFilter.all || _searchText.isNotEmpty;
+    _genderFilter = DiscoverGenderFilter.all;
+    _searchText = '';
+    if (changed) {
+      _notifySafely();
+      unawaited(load());
+    }
+  }
+
+  void removeItem(String id) {
+    _items = _items.where((e) => e.id != id).toList();
+    _notifySafely();
+  }
+
+  void updateItemLike(String id, bool liked, int likes) {
+    final itemIndex = _items.indexWhere((e) => e.id == id);
+    if (itemIndex == -1) return;
+    final next = [..._items];
+    next[itemIndex] = next[itemIndex].copyWith(
+      isLiked: liked,
+      likes: likes,
+    );
+    _items = next;
+    _notifySafely();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+}
+
+class _DiscoverPanel extends StatefulWidget {
+  const _DiscoverPanel({
+    required this.isLoggedIn,
+    this.currentUserId,
+    this.onScenarioLaunch,
+    this.scenarioShareLinkBuilder,
+    this.controller,
+    this.controlsOnly = false,
+  });
+
+  final bool isLoggedIn;
+  final String? currentUserId;
+  final ScenarioLaunchCallback? onScenarioLaunch;
+  final String Function(String scenarioId)? scenarioShareLinkBuilder;
+  final DiscoverFeedController? controller;
+  final bool controlsOnly;
+
+  @override
+  State<_DiscoverPanel> createState() => _DiscoverPanelState();
+}
+
+class _DiscoverPanelState extends State<_DiscoverPanel> {
+  DiscoverFeedController? _ownedController;
+  DiscoverFeedController get _controller =>
+      widget.controller ?? _ownedController!;
+
+  bool _searchExpanded = false;
+  late final TextEditingController _searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.controller == null) {
+      _ownedController = DiscoverFeedController();
+    }
+    _searchController = TextEditingController(text: _controller.searchText);
+    _controller.addListener(_syncSearchTextFromController);
+    unawaited(_controller.ensureLoaded());
+  }
+
+  @override
+  void didUpdateWidget(covariant _DiscoverPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?.removeListener(_syncSearchTextFromController);
+      if (widget.controller == null && _ownedController == null) {
+        _ownedController = DiscoverFeedController();
+      } else if (widget.controller != null && _ownedController != null) {
+        _ownedController?.dispose();
+        _ownedController = null;
+      }
+      _controller.addListener(_syncSearchTextFromController);
+      _syncSearchTextFromController();
+      unawaited(_controller.ensureLoaded());
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_syncSearchTextFromController);
+    _searchController.dispose();
+    _ownedController?.dispose();
+    super.dispose();
+  }
+
+  void _syncSearchTextFromController() {
+    final target = _controller.searchText;
+    if (_searchController.text != target) {
+      _searchController.value = TextEditingValue(
+        text: target,
+        selection: TextSelection.collapsed(offset: target.length),
+      );
+    }
+  }
+
   void _toggleSearch() {
     setState(() => _searchExpanded = !_searchExpanded);
-    if (!_searchExpanded && _searchText.isNotEmpty) {
-      _searchDebounce?.cancel();
+    if (!_searchExpanded && _controller.searchText.isNotEmpty) {
       _searchController.clear();
-      _searchText = '';
-      _load();
+      _controller.clearSearch();
     }
   }
 
   void _onSearchChanged(String value) {
-    _searchDebounce?.cancel();
-    _searchDebounce = Timer(const Duration(milliseconds: 400), () {
-      if (!mounted || _searchText == value) return;
-      _searchText = value;
-      _load();
-    });
+    _controller.setSearchText(value);
   }
 
-  void _onGenderFilterChanged(_DiscoverGenderFilter value) {
-    if (_genderFilter == value) return;
-    setState(() => _genderFilter = value);
-    // gender 参数已经带给后端；这里重新请求一次，
-    // 等后端接入筛选后可以直接拿到服务端过滤+分页好的结果。
-    _load();
-  }
-
-  /// 客户端兜底过滤：在后端尚未支持 gender 参数、或某条剧本性别还没
-  /// 从详情接口补齐之前，先在本地按已知性别过滤一遍，避免看到不符的内容。
-  List<StoreItem> get _filteredItems {
-    if (_genderFilter == _DiscoverGenderFilter.all) return _items;
-    final target = _genderFilter == _DiscoverGenderFilter.male ? '男' : '女';
-    return _items.where((item) {
-      final gender = _genderById[item.id] ?? _discoverGenderOfStoreItem(item);
-      return gender == target;
-    }).toList();
+  void _onGenderFilterChanged(DiscoverGenderFilter value) {
+    _controller.setGenderFilter(value);
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        _buildFilterHeader(),
-        Expanded(child: _buildBody()),
-      ],
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        if (widget.controlsOnly) {
+          return _buildSplitControlsSidebar(context);
+        }
+        return Column(
+          children: [
+            _buildFilterHeader(),
+            Expanded(child: _buildBody()),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildSplitControlsSidebar(BuildContext context) {
+    final compactLandscape = _drawerCompactLandscape(context);
+    final filtered = _controller.filteredItems;
+    final hasFilter = _controller.genderFilter != DiscoverGenderFilter.all ||
+        _controller.searchText.trim().isNotEmpty;
+
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        compactLandscape ? 10 : 14,
+        compactLandscape ? 6 : 10,
+        compactLandscape ? 10 : 14,
+        compactLandscape ? 4 : 8,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '搜索剧本',
+            style: TextStyle(
+              color: AppColors.textOnDarkMuted,
+              fontSize: compactLandscape ? 10 : 11,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.6,
+            ),
+          ),
+          SizedBox(height: compactLandscape ? 5 : 8),
+          _DiscoverSearchField(
+            controller: _searchController,
+            autofocus: false,
+            onChanged: _onSearchChanged,
+            onClear: _searchController.text.isEmpty
+                ? null
+                : () {
+                    _searchController.clear();
+                    _controller.clearSearch();
+                  },
+          ),
+          SizedBox(height: compactLandscape ? 10 : 16),
+          Text(
+            '分类筛选',
+            style: TextStyle(
+              color: AppColors.textOnDarkMuted,
+              fontSize: compactLandscape ? 10 : 11,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.6,
+            ),
+          ),
+          SizedBox(height: compactLandscape ? 5 : 8),
+          _DiscoverGenderFilterRow(
+            value: _controller.genderFilter,
+            onChanged: _onGenderFilterChanged,
+          ),
+          SizedBox(height: compactLandscape ? 10 : 16),
+          Container(
+            width: double.infinity,
+            padding: EdgeInsets.all(compactLandscape ? 9 : 12),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.035),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.white.withOpacity(0.07)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      LucideIcons.compass,
+                      size: compactLandscape ? 12 : 14,
+                      color: _drawerAccent,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _controller.loading
+                            ? '正在探索剧本…'
+                            : (_controller.failed
+                                ? '加载失败'
+                                : '当前展示 ${filtered.length} 个剧本'),
+                        style: TextStyle(
+                          color: AppColors.textOnDark,
+                          fontSize: compactLandscape ? 11 : 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: _controller.load,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          LucideIcons.refreshCw,
+                          size: compactLandscape ? 12 : 13,
+                          color: AppColors.textOnDarkMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '右侧全屏浏览公开剧本，点击任意封面即可查看详情并开始体验。',
+                  style: TextStyle(
+                    color: AppColors.textOnDarkMuted,
+                    fontSize: compactLandscape ? 10 : 11,
+                    height: 1.45,
+                  ),
+                ),
+                if (hasFilter) ...[
+                  const SizedBox(height: 8),
+                  GestureDetector(
+                    onTap: () {
+                      _searchController.clear();
+                      _controller.resetFilters();
+                    },
+                    child: Text(
+                      '重置全部筛选',
+                      style: TextStyle(
+                        color: _drawerAccent,
+                        fontSize: compactLandscape ? 10.5 : 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1744,7 +2019,7 @@ class _DiscoverPanelState extends State<_DiscoverPanel> {
             children: [
               Expanded(
                 child: _DiscoverGenderFilterRow(
-                  value: _genderFilter,
+                  value: _controller.genderFilter,
                   onChanged: _onGenderFilterChanged,
                 ),
               ),
@@ -1775,10 +2050,8 @@ class _DiscoverPanelState extends State<_DiscoverPanel> {
     );
   }
 
-
-
   Widget _buildBody() {
-    if (_loading) {
+    if (_controller.loading) {
       return const Center(
         child: SizedBox(
           width: 22,
@@ -1788,7 +2061,7 @@ class _DiscoverPanelState extends State<_DiscoverPanel> {
       );
     }
 
-    if (_failed) {
+    if (_controller.failed) {
       return Center(
         child: Text(
           '加载失败，下拉重试',
@@ -1797,12 +2070,12 @@ class _DiscoverPanelState extends State<_DiscoverPanel> {
       );
     }
 
-    final filtered = _filteredItems;
+    final filtered = _controller.filteredItems;
 
     if (filtered.isEmpty) {
       return Center(
         child: Text(
-          _items.isEmpty ? '暂无内容' : '没有符合筛选条件的内容',
+          _controller.items.isEmpty ? '暂无内容' : '没有符合筛选条件的内容',
           style: TextStyle(color: AppColors.textOnDarkMuted, fontSize: 13),
         ),
       );
@@ -1810,7 +2083,7 @@ class _DiscoverPanelState extends State<_DiscoverPanel> {
 
     final compactLandscape = _drawerCompactLandscape(context);
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _controller.load,
       color: _drawerAccent,
       child: GridView.builder(
         padding: EdgeInsets.fromLTRB(
@@ -1839,26 +2112,13 @@ class _DiscoverPanelState extends State<_DiscoverPanel> {
             isLiked: item.isLiked,
             avatarUrl: item.avatarUrl,
             userName: item.authorName,
-            gender: _genderById[item.id] ?? _discoverGenderOfStoreItem(item),
+            gender: _controller.genderOf(item),
             isLoggedIn: widget.isLoggedIn,
             currentUserId: widget.currentUserId,
             onScenarioLaunch: widget.onScenarioLaunch,
             shareUrl: widget.scenarioShareLinkBuilder?.call(item.id),
-            onDeleted: (id) {
-              setState(() => _items = _items.where((e) => e.id != id).toList());
-            },
-            onLikeChanged: (id, liked, likes) {
-              final itemIndex = _items.indexWhere((e) => e.id == id);
-              if (itemIndex == -1) return;
-              setState(() {
-                final next = [..._items];
-                next[itemIndex] = next[itemIndex].copyWith(
-                  isLiked: liked,
-                  likes: likes,
-                );
-                _items = next;
-              });
-            },
+            onDeleted: _controller.removeItem,
+            onLikeChanged: _controller.updateItemLike,
           );
         },
       ),
@@ -1917,10 +2177,14 @@ class _DiscoverSearchField extends StatelessWidget {
   const _DiscoverSearchField({
     required this.controller,
     required this.onChanged,
+    this.autofocus = true,
+    this.onClear,
   });
 
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
+  final bool autofocus;
+  final VoidCallback? onClear;
 
   @override
   Widget build(BuildContext context) {
@@ -1944,7 +2208,7 @@ class _DiscoverSearchField extends StatelessWidget {
           Expanded(
             child: TextField(
               controller: controller,
-              autofocus: true,
+              autofocus: autofocus,
               onChanged: onChanged,
               onSubmitted: onChanged,
               style: TextStyle(
@@ -1963,26 +2227,43 @@ class _DiscoverSearchField extends StatelessWidget {
               ),
             ),
           ),
+          if (onClear != null)
+            GestureDetector(
+              onTap: onClear,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Icon(
+                  LucideIcons.x,
+                  size: compactLandscape ? 12 : 13,
+                  color: AppColors.textOnDarkMuted,
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-/// 主角性别筛选（客户端过滤，配色与卡片上的 ♂/♀ 徽章保持一致）。
+/// 主角性别筛选（客户端过滤，配色与卡片上的男/女主徽章保持一致）。
 class _DiscoverGenderFilterRow extends StatelessWidget {
   const _DiscoverGenderFilterRow({
     required this.value,
     required this.onChanged,
   });
 
-  final _DiscoverGenderFilter value;
-  final ValueChanged<_DiscoverGenderFilter> onChanged;
+  final DiscoverGenderFilter value;
+  final ValueChanged<DiscoverGenderFilter> onChanged;
 
   @override
   Widget build(BuildContext context) {
     final compactLandscape = _drawerCompactLandscape(context);
-    Widget chip(String label, _DiscoverGenderFilter target, Color accent) {
+    Widget chip(
+      String label,
+      DiscoverGenderFilter target,
+      Color accent, {
+      IconData? icon,
+    }) {
       final active = value == target;
       return Padding(
         padding: EdgeInsets.only(right: compactLandscape ? 4 : 6),
@@ -1990,13 +2271,13 @@ class _DiscoverGenderFilterRow extends StatelessWidget {
           color: Colors.transparent,
           child: InkWell(
             onTap: () =>
-                onChanged(active ? _DiscoverGenderFilter.all : target),
+                onChanged(active ? DiscoverGenderFilter.all : target),
             borderRadius: BorderRadius.circular(999),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 160),
               height: compactLandscape ? 22 : 26,
               padding: EdgeInsets.symmetric(
-                horizontal: compactLandscape ? 8 : 11,
+                horizontal: compactLandscape ? 8 : 10,
               ),
               alignment: Alignment.center,
               decoration: BoxDecoration(
@@ -2010,13 +2291,26 @@ class _DiscoverGenderFilterRow extends StatelessWidget {
                       : Colors.white.withOpacity(0.08),
                 ),
               ),
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: active ? accent : AppColors.textOnDarkMuted,
-                  fontSize: compactLandscape ? 9.5 : 11.5,
-                  fontWeight: FontWeight.w700,
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    Icon(
+                      icon,
+                      size: compactLandscape ? 11.5 : 13,
+                      color: active ? accent : AppColors.textOnDarkMuted,
+                    ),
+                    SizedBox(width: compactLandscape ? 2 : 3),
+                  ],
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: active ? accent : AppColors.textOnDarkMuted,
+                      fontSize: compactLandscape ? 9.5 : 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -2026,9 +2320,19 @@ class _DiscoverGenderFilterRow extends StatelessWidget {
 
     return Row(
       children: [
-        chip('全部', _DiscoverGenderFilter.all, _drawerAccent),
-        chip('♂ 男主', _DiscoverGenderFilter.male, const Color(0xFF72AFFF)),
-        chip('♀ 女主', _DiscoverGenderFilter.female, const Color(0xFFF28DB5)),
+        chip('全部', DiscoverGenderFilter.all, _drawerAccent),
+        chip(
+          '男主',
+          DiscoverGenderFilter.male,
+          const Color(0xFF72AFFF),
+          icon: Icons.male_rounded,
+        ),
+        chip(
+          '女主',
+          DiscoverGenderFilter.female,
+          const Color(0xFFF28DB5),
+          icon: Icons.female_rounded,
+        ),
       ],
     );
   }
@@ -3785,24 +4089,23 @@ class _DiscoverGenderBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final isFemale = gender == '女';
     final compactLandscape = _drawerCompactLandscape(context);
+    final accent = isFemale
+        ? const Color(0xFFF28DB5)
+        : const Color(0xFF72AFFF);
 
-    return Text(
-      isFemale ? '♀' : '♂',
-      style: TextStyle(
-        color: isFemale
-            ? const Color(0xFFF28DB5)
-            : const Color(0xFF72AFFF),
-        fontSize: compactLandscape ? 12 : 15,
-        fontWeight: FontWeight.w800,
-        height: 1,
-        // 非常微弱的阴影，只为了防纯白背景，去掉了原本厚重的黑影
-        shadows: const <Shadow>[
-          Shadow(
-            color: Color(0x66000000), // 透明度降低
-            blurRadius: 3,            // 模糊范围收敛
-            offset: Offset(0, 1),     // 微微向下偏移
-          ),
-        ],
+    return Container(
+      width: compactLandscape ? 19 : 23,
+      height: compactLandscape ? 19 : 23,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.56),
+        shape: BoxShape.circle,
+        border: Border.all(color: accent.withOpacity(0.50)),
+      ),
+      child: Icon(
+        isFemale ? Icons.female_rounded : Icons.male_rounded,
+        size: compactLandscape ? 12 : 14,
+        color: accent,
       ),
     );
   }
@@ -3845,6 +4148,762 @@ class _BottomActionButton extends StatelessWidget {
                   fontSize: compactLandscape ? 12.5 : 14,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 0.3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 首页右侧主区域共享的深邃微光背景，避免未选剧本时右侧呈现死黑一片。
+class _HomeRightBackdrop extends StatelessWidget {
+  const _HomeRightBackdrop({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color(0xFF131715),
+                Color(0xFF0D100E),
+                Color(0xFF090B0A),
+              ],
+            ),
+          ),
+        ),
+        Positioned(
+          top: -120,
+          right: -90,
+          child: IgnorePointer(
+            child: Container(
+              width: 360,
+              height: 360,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    _drawerAccent.withOpacity(0.085),
+                    _drawerAccent.withOpacity(0.0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
+/// 首页分栏模式下右侧全屏展示的「发现」剧本广场。
+class DiscoverRightPane extends StatefulWidget {
+  const DiscoverRightPane({
+    super.key,
+    required this.controller,
+    required this.isLoggedIn,
+    this.currentUserId,
+    this.onScenarioLaunch,
+    this.scenarioShareLinkBuilder,
+  });
+
+  final DiscoverFeedController controller;
+  final bool isLoggedIn;
+  final String? currentUserId;
+  final ScenarioLaunchCallback? onScenarioLaunch;
+  final String Function(String scenarioId)? scenarioShareLinkBuilder;
+
+  @override
+  State<DiscoverRightPane> createState() => _DiscoverRightPaneState();
+}
+
+class _DiscoverRightPaneState extends State<DiscoverRightPane> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.controller.ensureLoaded());
+  }
+
+  @override
+  void didUpdateWidget(covariant DiscoverRightPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      unawaited(widget.controller.ensureLoaded());
+    }
+  }
+
+  String _filterLabel(DiscoverGenderFilter filter) {
+    switch (filter) {
+      case DiscoverGenderFilter.all:
+        return '全部';
+      case DiscoverGenderFilter.male:
+        return '男主';
+      case DiscoverGenderFilter.female:
+        return '女主';
+    }
+  }
+
+  IconData? _filterIcon(DiscoverGenderFilter filter) {
+    switch (filter) {
+      case DiscoverGenderFilter.all:
+        return null;
+      case DiscoverGenderFilter.male:
+        return Icons.male_rounded;
+      case DiscoverGenderFilter.female:
+        return Icons.female_rounded;
+    }
+  }
+
+  Color _filterAccent(DiscoverGenderFilter filter) {
+    switch (filter) {
+      case DiscoverGenderFilter.all:
+        return _drawerAccent;
+      case DiscoverGenderFilter.male:
+        return const Color(0xFF72AFFF);
+      case DiscoverGenderFilter.female:
+        return const Color(0xFFF28DB5);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _HomeRightBackdrop(
+      child: SafeArea(
+        left: false,
+        child: ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) {
+            final filtered = widget.controller.filteredItems;
+            final searchQuery = widget.controller.searchText.trim();
+            final genderFilter = widget.controller.genderFilter;
+            final hasFilter =
+                genderFilter != DiscoverGenderFilter.all || searchQuery.isNotEmpty;
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 10,
+                          runSpacing: 6,
+                          children: [
+                            const Text(
+                              '发现世界',
+                              style: TextStyle(
+                                color: AppColors.textOnDark,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _filterAccent(genderFilter).withOpacity(0.14),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: _filterAccent(genderFilter).withOpacity(0.35),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (_filterIcon(genderFilter) != null) ...[
+                                    Icon(
+                                      _filterIcon(genderFilter),
+                                      size: 13,
+                                      color: _filterAccent(genderFilter),
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  Text(
+                                    _filterLabel(genderFilter),
+                                    style: TextStyle(
+                                      color: _filterAccent(genderFilter),
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (searchQuery.isNotEmpty)
+                              GestureDetector(
+                                onTap: widget.controller.clearSearch,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.06),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: Colors.white.withOpacity(0.12),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        '搜索：$searchQuery',
+                                        style: const TextStyle(
+                                          color: AppColors.textOnDark,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Icon(
+                                        LucideIcons.x,
+                                        size: 12,
+                                        color: AppColors.textOnDarkMuted,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (!widget.controller.loading && !widget.controller.failed)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: Text(
+                            '共 ${filtered.length} 个剧本',
+                            style: TextStyle(
+                              color: AppColors.textOnDarkMuted,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      _DiscoverIconButton(
+                        icon: LucideIcons.refreshCw,
+                        onTap: widget.controller.load,
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(
+                  height: 1,
+                  color: Colors.white.withOpacity(0.06),
+                ),
+                Expanded(
+                  child: _buildBody(filtered, hasFilter),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(List<StoreItem> filtered, bool hasFilter) {
+    if (widget.controller.loading) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: _drawerAccent,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '正在加载发现剧本…',
+              style: TextStyle(
+                color: AppColors.textOnDarkMuted,
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (widget.controller.failed) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              LucideIcons.wifiOff,
+              size: 28,
+              color: AppColors.textOnDarkMuted,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '加载失败，请重试',
+              style: TextStyle(
+                color: AppColors.textOnDarkMuted,
+                fontSize: 13.5,
+              ),
+            ),
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              onPressed: widget.controller.load,
+              icon: const Icon(LucideIcons.refreshCw, size: 14),
+              label: const Text('重新加载'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _drawerAccent,
+                side: BorderSide(color: _drawerAccent.withOpacity(0.45)),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (filtered.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              LucideIcons.compass,
+              size: 32,
+              color: Colors.white.withOpacity(0.25),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              widget.controller.items.isEmpty
+                  ? '暂时还没有公开剧本'
+                  : '没有符合筛选条件的剧本',
+              style: TextStyle(
+                color: AppColors.textOnDarkMuted,
+                fontSize: 13.5,
+              ),
+            ),
+            if (hasFilter) ...[
+              const SizedBox(height: 14),
+              OutlinedButton(
+                onPressed: widget.controller.resetFilters,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _drawerAccent,
+                  side: BorderSide(color: _drawerAccent.withOpacity(0.45)),
+                ),
+                child: const Text('重置筛选'),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final crossAxisCount = width >= 1120
+            ? 5
+            : (width >= 820 ? 4 : (width >= 520 ? 3 : 2));
+
+        return RefreshIndicator(
+          onRefresh: widget.controller.load,
+          color: _drawerAccent,
+          child: GridView.builder(
+            padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: crossAxisCount,
+              mainAxisSpacing: 16,
+              crossAxisSpacing: 16,
+              childAspectRatio: 0.72,
+            ),
+            itemCount: filtered.length,
+            itemBuilder: (context, index) {
+              final item = filtered[index];
+              return _DiscoverItem(
+                id: item.id,
+                imageUrl: item.coverUrl,
+                title: item.title,
+                likes: item.likes,
+                isLiked: item.isLiked,
+                avatarUrl: item.avatarUrl,
+                userName: item.authorName,
+                gender: widget.controller.genderOf(item),
+                isLoggedIn: widget.isLoggedIn,
+                currentUserId: widget.currentUserId,
+                onScenarioLaunch: widget.onScenarioLaunch,
+                shareUrl: widget.scenarioShareLinkBuilder?.call(item.id),
+                onDeleted: widget.controller.removeItem,
+                onLikeChanged: widget.controller.updateItemLike,
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 首页分栏模式下右侧展示的「我的世界」大屏面板，避免有剧本但未进入时右侧黑屏。
+class WorldsRightPane extends StatelessWidget {
+  const WorldsRightPane({
+    super.key,
+    required this.games,
+    required this.selectedGameIndex,
+    required this.onGameSelected,
+    required this.onCreateWorld,
+    required this.onGoDiscover,
+    this.onEditWorld,
+  });
+
+  final List<GameData> games;
+  final int selectedGameIndex;
+  final ValueChanged<int> onGameSelected;
+  final VoidCallback onCreateWorld;
+  final VoidCallback onGoDiscover;
+  final ValueChanged<int>? onEditWorld;
+
+  @override
+  Widget build(BuildContext context) {
+    return _HomeRightBackdrop(
+      child: SafeArea(
+        left: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 10,
+                      runSpacing: 6,
+                      children: [
+                        const Text(
+                          '我的世界',
+                          style: TextStyle(
+                            color: AppColors.textOnDark,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                        Text(
+                          '共 ${games.length} 个世界',
+                          style: TextStyle(
+                            color: AppColors.textOnDarkMuted,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: onGoDiscover,
+                    icon: const Icon(LucideIcons.compass, size: 14),
+                    label: const Text('去发现'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.textOnDark,
+                      side: BorderSide(color: Colors.white.withOpacity(0.14)),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  ElevatedButton.icon(
+                    onPressed: onCreateWorld,
+                    icon: const Icon(LucideIcons.wandSparkles, size: 15),
+                    label: const Text('创建世界'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _drawerAccent,
+                      foregroundColor: const Color(0xFF0A0D0A),
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      textStyle: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Divider(
+              height: 1,
+              color: Colors.white.withOpacity(0.06),
+            ),
+            Expanded(
+              child: games.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              LucideIcons.sparkles,
+                              size: 34,
+                              color: _drawerAccent.withOpacity(0.75),
+                            ),
+                            const SizedBox(height: 14),
+                            const Text(
+                              '还没有创建或加入的世界',
+                              style: TextStyle(
+                                color: AppColors.textOnDark,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '你可以先去「发现」浏览公开剧本，或直接创建一个属于自己的新世界。',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: AppColors.textOnDarkMuted,
+                                fontSize: 13,
+                                height: 1.5,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 10,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                ElevatedButton.icon(
+                                  onPressed: onGoDiscover,
+                                  icon: const Icon(LucideIcons.compass, size: 15),
+                                  label: const Text('浏览发现剧本'),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: _drawerAccent,
+                                    foregroundColor: const Color(0xFF0A0D0A),
+                                    elevation: 0,
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: onCreateWorld,
+                                  icon: const Icon(LucideIcons.wandSparkles, size: 15),
+                                  label: const Text('创建世界'),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppColors.textOnDark,
+                                    side: BorderSide(
+                                      color: Colors.white.withOpacity(0.18),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final width = constraints.maxWidth;
+                        final crossAxisCount = width >= 1040
+                            ? 4
+                            : (width >= 720 ? 3 : 2);
+
+                        return GridView.builder(
+                          padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+                          physics: const BouncingScrollPhysics(),
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: crossAxisCount,
+                            mainAxisSpacing: 16,
+                            crossAxisSpacing: 16,
+                            childAspectRatio: 0.78,
+                          ),
+                          itemCount: games.length,
+                          itemBuilder: (context, index) {
+                            final game = games[index];
+                            final selected = selectedGameIndex == index;
+                            return _WorldShowcaseCard(
+                              game: game,
+                              selected: selected,
+                              onTap: () => onGameSelected(index),
+                              onEditTap: onEditWorld == null
+                                  ? null
+                                  : () => onEditWorld!(index),
+                            );
+                          },
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WorldShowcaseCard extends StatelessWidget {
+  const _WorldShowcaseCard({
+    required this.game,
+    required this.selected,
+    required this.onTap,
+    this.onEditTap,
+  });
+
+  final GameData game;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback? onEditTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.03),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected
+                  ? _drawerAccent.withOpacity(0.65)
+                  : Colors.white.withOpacity(0.08),
+              width: selected ? 1.4 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(11),
+                      ),
+                      child: Image.network(
+                        CdnUtil.resize(game.imageUrl, width: 420),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          color: Colors.white.withOpacity(0.05),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            Icons.image_outlined,
+                            size: 28,
+                            color: AppColors.textOnDarkMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 10,
+                      top: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.58),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: Colors.white.withOpacity(0.14),
+                          ),
+                        ),
+                        child: Text(
+                          game.category.isEmpty ? game.mode : game.category,
+                          style: const TextStyle(
+                            color: AppColors.textOnDark,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (onEditTap != null)
+                      Positioned(
+                        right: 8,
+                        top: 8,
+                        child: Material(
+                          color: Colors.black.withOpacity(0.55),
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            onTap: onEditTap,
+                            customBorder: const CircleBorder(),
+                            child: const Padding(
+                              padding: EdgeInsets.all(7),
+                              child: Icon(
+                                LucideIcons.moreHorizontal,
+                                size: 15,
+                                color: AppColors.textOnDark,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      game.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.textOnDark,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      height: 32,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: _drawerAccent.withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: _drawerAccent.withOpacity(0.35),
+                        ),
+                      ),
+                      child: const Text(
+                        '进入世界',
+                        style: TextStyle(
+                          color: _drawerAccent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

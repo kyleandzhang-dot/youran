@@ -432,10 +432,12 @@ class _ActionTile extends StatelessWidget {
     this.number,
     this.assetIconPath = '',
     this.highlighted = false,
+    this.titleStyle,
   });
 
   final IconData icon;
   final String title;
+  final TextStyle? titleStyle;
   final String subtitle;
   final VoidCallback onTap;
   final int? number;
@@ -514,7 +516,7 @@ class _ActionTile extends StatelessWidget {
                         fontSize: 13,
                         height: 1.4,
                         fontWeight: FontWeight.w600,
-                      ),
+                      ).merge(titleStyle),
                     ),
                     if (subtitle.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 3),

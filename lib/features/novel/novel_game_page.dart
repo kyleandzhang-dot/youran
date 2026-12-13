@@ -13,6 +13,8 @@ import '../../api/user_api.dart';
 import 'novel_ending_page.dart';
 import 'novel_backend.dart';
 import 'novel_game_controller.dart';
+import 'novel_scene_proximity.dart';
+import 'novel_scene_idle.dart';
 import 'novel_image_provider.dart';
 import 'novel_display_mode.dart';
 import 'http_novel_backend.dart';
@@ -21,11 +23,12 @@ import 'novel_sheets.dart';
 import 'novel_widgets.dart';
 import 'novel_battle_page.dart';
 
-typedef NovelEndingBuilder = Widget Function(
-  BuildContext context,
-  NovelGameController controller,
-  NovelEnding ending,
-);
+typedef NovelEndingBuilder =
+    Widget Function(
+      BuildContext context,
+      NovelGameController controller,
+      NovelEnding ending,
+    );
 
 class NovelGamePage extends StatefulWidget {
   const NovelGamePage({
@@ -48,19 +51,11 @@ class NovelGamePage extends StatefulWidget {
   State<NovelGamePage> createState() => _NovelGamePageState();
 }
 
-enum _NovelPrimaryTab {
-  story,
-  characters,
-  team,
-  inventory,
-  journey,
-  world,
-}
+enum _NovelPrimaryTab { story, characters, team, inventory, journey, world }
 
 class _NovelGamePageState extends State<NovelGamePage>
     with WidgetsBindingObserver {
-  static const Duration _sceneArrivalDuration =
-      Duration(milliseconds: 2800);
+  static const Duration _sceneArrivalDuration = Duration(milliseconds: 2800);
   static const List<Duration> _sceneRecoveryBackoff = <Duration>[
     Duration(seconds: 1),
     Duration(seconds: 2),
@@ -71,8 +66,8 @@ class _NovelGamePageState extends State<NovelGamePage>
   // 自动重连没有次数上限：超出列表后固定使用最后一档（8 秒）间隔。
   static Duration _recoveryDelay(int attempt) =>
       attempt < _sceneRecoveryBackoff.length
-          ? _sceneRecoveryBackoff[attempt]
-          : _sceneRecoveryBackoff.last;
+      ? _sceneRecoveryBackoff[attempt]
+      : _sceneRecoveryBackoff.last;
 
   Timer? _initRetryTimer;
   int _initRetryAttempt = 0;
@@ -92,11 +87,65 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   bool _characterOpenedFromAvatar = false;
   bool _characterSetupOpen = false;
-  
+
   // 🌟 摇杆信号与探索状态控制
   final ValueNotifier<Offset> _joystickIntent = ValueNotifier(Offset.zero);
   final ValueNotifier<bool> _joystickActive = ValueNotifier(false);
   bool _joystickTouched = false;
+  Timer? _sceneIdleTimer;
+  final _sceneIdleGate = NovelSceneIdleGate();
+  final _sceneIdleClock = Stopwatch()..start();
+
+  void _markScenePlayerActivity() {
+    _sceneIdleGate.activity(_sceneIdleClock.elapsed);
+    controller.markScenePlayerActivity();
+  }
+
+  Timer? _worldClockTimer;
+  bool _worldClockWasActive = false;
+  int _seenWorldEventNarrationRevision = 0;
+  int _seenPlayerNavigationRevision = 0;
+  DateTime? _lastWorldClockRequest;
+
+  void _syncOnlineWorldClock() {
+    if (!mounted) return;
+    final active =
+        controller.isInitialized &&
+        controller.storyStarted &&
+        _primaryTab == _NovelPrimaryTab.story &&
+        _joystickTouched &&
+        _explorationSceneLoaded &&
+        controller.canExploreScene &&
+        !controller.isGenerating &&
+        !controller.isReverting &&
+        !controller.isSurvivalActionBusy &&
+        !controller.forcedBattlePending &&
+        !controller.isCinematic &&
+        !controller.showEnding &&
+        !controller.pendingFateRevert &&
+        !_battleOpen &&
+        !_endingOpen &&
+        !_openingOpen &&
+        !_characterSetupOpen &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    final now = DateTime.now();
+    final recovering =
+        controller.playerScenePose == 'crouch' &&
+        (double.tryParse('${controller.survivalState['stamina']}') ?? 100) < 50;
+    final syncSeconds = recovering ? 1 : 5;
+    if (active == _worldClockWasActive &&
+        (!active ||
+            (_lastWorldClockRequest != null &&
+                now.difference(_lastWorldClockRequest!).inSeconds <
+                    syncSeconds)))
+      return;
+    _worldClockWasActive = active;
+    _lastWorldClockRequest = now;
+    unawaited(controller.syncWorldTick(active: active));
+  }
+
+  bool _entryModeHydrated = false;
+  bool _explorationSceneLoaded = false;
 
   bool _openingOpen = false;
   bool _fateOpen = false;
@@ -126,8 +175,12 @@ class _NovelGamePageState extends State<NovelGamePage>
   String? _sceneArrivalPreviewSubtitle;
   int _sceneArrivalRunId = 0;
   List<NovelSceneBark> _sceneBarks = const <NovelSceneBark>[];
+  NovelSceneBarkActor? _pendingTalkTarget;
   List<NovelSceneBarkActor> _talkTargets = const <NovelSceneBarkActor>[];
   NovelSceneBarkActor? _targetSceneActor;
+  String _actorInputMode = 'choose';
+  bool _pendingItemReference = false;
+  bool _itemDragging = false;
   String _sceneBarkRefreshToken = '';
   int _sceneBarkRefreshRequestId = 0;
   Timer? _sceneBarkRefreshTimer;
@@ -151,12 +204,9 @@ class _NovelGamePageState extends State<NovelGamePage>
                 DeviceOrientation.landscapeLeft,
                 DeviceOrientation.landscapeRight,
               ]
-            : const <DeviceOrientation>[
-                DeviceOrientation.portraitUp,
-              ],
+            : const <DeviceOrientation>[DeviceOrientation.portraitUp],
       );
-    } catch (_) {
-    }
+    } catch (_) {}
   }
 
   Future<void> _restoreDisplayModePreference() async {
@@ -200,22 +250,62 @@ class _NovelGamePageState extends State<NovelGamePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _seenWorldEventNarrationRevision = controller.worldEventNarrationRevision;
+    _seenPlayerNavigationRevision = controller.playerNavigationRevision;
     controller.addListener(_onControllerChanged);
+    novelSceneApproach.addListener(_onApproachChanged);
+    controller.scenePositionUpdates.addListener(_onTalkRangeChanged);
+
+    _worldClockTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _syncOnlineWorldClock(),
+    );
 
     // 🌟 监听输入框，聚焦或有文字时自动退出探索模式
-    _inputFocusNode.addListener(_onExplorationExitCheck);
-    _inputController.addListener(_onExplorationExitCheck);
+    _sceneIdleTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final snapshot = controller.sceneSpatialSnapshot;
+      final available =
+          _joystickTouched &&
+          _explorationSceneLoaded &&
+          _primaryTab == _NovelPrimaryTab.story &&
+          controller.canExploreScene &&
+          !_inputFocusNode.hasFocus &&
+          _inputController.text.trim().isEmpty &&
+          !controller.isGenerating &&
+          !controller.isSceneTalking &&
+          !controller.isSceneConversationPlaying &&
+          !controller.isSurvivalActionBusy &&
+          !controller.forcedBattlePending &&
+          !controller.isCinematic &&
+          !controller.showEnding &&
+          !controller.pendingFateRevert &&
+          !_battleOpen &&
+          !_endingOpen &&
+          !_openingOpen &&
+          !_characterSetupOpen &&
+          snapshot != null &&
+          snapshot['scene_id'] == controller.sceneMap.currentSceneId &&
+          (snapshot['player'] is! Map ||
+              snapshot['player']['moving'] != true) &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      if (!_sceneIdleGate.takeAttempt(
+        _sceneIdleClock.elapsed,
+        sceneId: controller.sceneMap.currentSceneId,
+        available: available,
+      )) {
+        return;
+      }
+      unawaited(
+        controller
+            .sendSceneTalk('', event: 'idle')
+            .catchError((Object _) => <String, dynamic>{}),
+      );
+    });
 
     unawaited(_restoreDisplayModePreference());
     unawaited(_loadAdminStatus());
     unawaited(_initializeGame());
-  }
-
-  void _onExplorationExitCheck() {
-    if (!mounted || !_joystickTouched) return;
-    if (_inputFocusNode.hasFocus || _inputController.text.isNotEmpty) {
-      setState(() => _joystickTouched = false);
-    }
   }
 
   Future<void> _loadAdminStatus() async {
@@ -229,9 +319,17 @@ class _NovelGamePageState extends State<NovelGamePage>
     }
   }
 
+  void _restoreEntryMode() {
+    if (_entryModeHydrated || !controller.isInitialized) return;
+    _entryModeHydrated = true;
+    if (controller.restoreExplorationEntry())
+      setState(() => _joystickTouched = true);
+  }
+
   Future<void> _initializeGame() async {
     await controller.initialize();
     if (!mounted) return;
+    _restoreEntryMode();
 
     _syncSceneArrival();
     _syncSceneRecovery();
@@ -249,9 +347,13 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _markScenePlayerActivity();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
+      controller.cancelSleep();
+      _worldClockWasActive = false;
+      unawaited(controller.syncWorldTick(active: false));
       unawaited(controller.bgm.stop());
       return;
     }
@@ -280,10 +382,12 @@ class _NovelGamePageState extends State<NovelGamePage>
         } else {
           unawaited(controller.recoverAfterResume());
         }
-        unawaited(controller.bgm.init(
-          controller.bgm.currentIntensity,
-          controller.bgm.currentSceneMode,
-        ));
+        unawaited(
+          controller.bgm.init(
+            controller.bgm.currentIntensity,
+            controller.bgm.currentSceneMode,
+          ),
+        );
         unawaited(_syncActiveWeatherAudio(force: true));
       });
     }
@@ -291,6 +395,24 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   void _onControllerChanged() {
     if (!mounted) return;
+    if (_seenPlayerNavigationRevision != controller.playerNavigationRevision) {
+      _seenPlayerNavigationRevision = controller.playerNavigationRevision;
+      // Only an accepted player entry opens the CG reader; NPC travel does not.
+      _showMainView(exploring: false);
+    }
+
+    if (_seenWorldEventNarrationRevision !=
+        controller.worldEventNarrationRevision) {
+      _seenWorldEventNarrationRevision = controller.worldEventNarrationRevision;
+      setState(() => _joystickTouched = false);
+    }
+    _syncOnlineWorldClock();
+    if ((_targetSceneActor != null || _pendingTalkTarget != null) &&
+        novelSceneApproach.value['scene_id'] !=
+            controller.sceneMap.currentSceneId) {
+      _clearTargetSceneActor();
+    }
+    _restoreEntryMode();
 
     final generationNotice = controller.takeGenerationNotice();
     if (generationNotice != null) {
@@ -325,7 +447,13 @@ class _NovelGamePageState extends State<NovelGamePage>
         SnackBar(
           content: Text(message),
           behavior: SnackBarBehavior.floating,
-          duration: const Duration(milliseconds: 3200),
+          duration: Duration(seconds: notice['kind'] == 'illustration' ? 8 : 3),
+          action: notice['kind'] == 'illustration'
+              ? SnackBarAction(
+                  label: '知道了',
+                  onPressed: messenger.hideCurrentSnackBar,
+                )
+              : null,
         ),
       );
   }
@@ -410,8 +538,9 @@ class _NovelGamePageState extends State<NovelGamePage>
       return;
     }
 
-    final delay =
-        immediate ? Duration.zero : _recoveryDelay(_sceneRecoveryAttempt);
+    final delay = immediate
+        ? Duration.zero
+        : _recoveryDelay(_sceneRecoveryAttempt);
     _sceneRecoveryTimer = Timer(delay, () {
       _sceneRecoveryTimer = null;
       unawaited(_attemptSceneRecovery());
@@ -451,7 +580,8 @@ class _NovelGamePageState extends State<NovelGamePage>
       return;
     }
 
-    final failed = thrownError != null ||
+    final failed =
+        thrownError != null ||
         !controller.isInitialized ||
         controller.lastError.trim().isNotEmpty;
 
@@ -497,10 +627,7 @@ class _NovelGamePageState extends State<NovelGamePage>
     _startSceneArrival();
   }
 
-  void _startSceneArrival({
-    String? previewTitle,
-    String? previewSubtitle,
-  }) {
+  void _startSceneArrival({String? previewTitle, String? previewSubtitle}) {
     _sceneArrivalTimer?.cancel();
     setState(() {
       _sceneArrivalActive = true;
@@ -550,7 +677,9 @@ class _NovelGamePageState extends State<NovelGamePage>
     if (characters == null || characters.isEmpty) return null;
 
     final actorId = actor.id.trim();
-    final actorName = actor.cleanName.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+    final actorName = actor.cleanName
+        .replaceAll(RegExp(r'\s+'), '')
+        .toLowerCase();
     NovelCharacter? nameMatch;
 
     for (final entry in characters.entries) {
@@ -566,8 +695,10 @@ class _NovelGamePageState extends State<NovelGamePage>
       }
 
       if (actorName.isNotEmpty) {
-        final characterName =
-            character.name.trim().replaceAll(RegExp(r'\s+'), '').toLowerCase();
+        final characterName = character.name
+            .trim()
+            .replaceAll(RegExp(r'\s+'), '')
+            .toLowerCase();
         if (characterName == actorName) {
           nameMatch ??= character;
         }
@@ -583,10 +714,12 @@ class _NovelGamePageState extends State<NovelGamePage>
 
     final gameAvatar = character.avatarUrl.trim();
     final gamePortrait = character.portraitUrl.trim();
-    final resolvedAvatar =
-        gameAvatar.isNotEmpty ? gameAvatar : actor.avatarUrl.trim();
-    final resolvedPortrait =
-        gamePortrait.isNotEmpty ? gamePortrait : actor.portraitUrl.trim();
+    final resolvedAvatar = gameAvatar.isNotEmpty
+        ? gameAvatar
+        : actor.avatarUrl.trim();
+    final resolvedPortrait = gamePortrait.isNotEmpty
+        ? gamePortrait
+        : actor.portraitUrl.trim();
 
     if (resolvedAvatar == actor.avatarUrl.trim() &&
         resolvedPortrait == actor.portraitUrl.trim()) {
@@ -603,12 +736,20 @@ class _NovelGamePageState extends State<NovelGamePage>
       priority: actor.priority,
       source: actor.source,
       ephemeral: actor.ephemeral,
+      sceneBehavior: actor.sceneBehavior,
+      poseAssets: resolvedPortrait == actor.portraitUrl.trim()
+          ? actor.poseAssets
+          : const <String, dynamic>{},
     );
   }
 
-  List<NovelSceneBarkActor> get _resolvedTalkTargets => _talkTargets
-      .map(_resolveSceneActorVisuals)
-      .toList(growable: false);
+  List<NovelSceneBarkActor> get _resolvedTalkTargets {
+    final payload = controller.sceneMapPayload;
+    final targets = payload.containsKey('conversation_targets')
+        ? NovelSceneBarkActor.talkTargetsFromSceneMap(payload)
+        : _talkTargets;
+    return targets.map(_resolveSceneActorVisuals).toList(growable: false);
+  }
 
   NovelSceneBarkActor? get _resolvedTargetSceneActor {
     final actor = _targetSceneActor;
@@ -648,7 +789,9 @@ class _NovelGamePageState extends State<NovelGamePage>
     final requestId = ++_sceneBarkRefreshRequestId;
     _sceneBarkRefreshToken = token;
     try {
-      final payload = await controller.backend.fetchSceneMap(controller.sessionId);
+      final payload = await controller.backend.fetchSceneMap(
+        controller.sessionId,
+      );
       if (!mounted || requestId != _sceneBarkRefreshRequestId) return;
       final nextBarks = NovelSceneBark.listFromSceneMap(payload);
       final nextTargets = NovelSceneBarkActor.talkTargetsFromSceneMap(payload);
@@ -656,8 +799,12 @@ class _NovelGamePageState extends State<NovelGamePage>
         _sceneBarks = nextBarks;
         _talkTargets = nextTargets;
         if (_targetSceneActor != null &&
+            _targetSceneActor!.id != 'self' &&
             !nextTargets.any((actor) => actor.id == _targetSceneActor!.id) &&
-            !nextBarks.any((bark) => bark.clickable && bark.actor.id == _targetSceneActor!.id)) {
+            !nextBarks.any(
+              (bark) =>
+                  bark.clickable && bark.actor.id == _targetSceneActor!.id,
+            )) {
           _targetSceneActor = null;
         }
       });
@@ -681,30 +828,348 @@ class _NovelGamePageState extends State<NovelGamePage>
   }
 
   void _handleSceneBarkTap(NovelSceneBark bark) {
-    if (!bark.clickable || bark.actor.cleanName.isEmpty) return;
-    setState(() => _targetSceneActor = _resolveSceneActorVisuals(bark.actor));
+    if (bark.clickable) _handleTalkTargetTap(bark.actor);
   }
 
   void _handleTalkTargetTap(NovelSceneBarkActor actor) {
-    if (actor.cleanName.isEmpty) return;
-    setState(() => _targetSceneActor = _resolveSceneActorVisuals(actor));
+    if (actor.cleanName.isEmpty ||
+        controller.isGenerating ||
+        controller.isSurvivalActionBusy)
+      return;
+    _pendingItemReference = false;
+    if (controller.playerScenePose == 'crouch') {
+      unawaited(
+        controller
+            .performSurvivalAction('stand')
+            .then((_) {
+              if (mounted) _handleTalkTargetTap(actor);
+            })
+            .catchError((Object _) {}),
+      );
+      return;
+    }
+    controller.goLatest();
+    _inputFocusNode.unfocus();
+    setState(() {
+      _primaryTab = _NovelPrimaryTab.story;
+      _joystickTouched = true;
+      _targetSceneActor = null;
+      _actorInputMode = 'choose';
+      _pendingTalkTarget = _resolveSceneActorVisuals(actor);
+    });
+    novelSceneApproach.value = {
+      'target_id': actor.id,
+      'scene_id': controller.sceneMap.currentSceneId,
+      'nonce': DateTime.now().microsecondsSinceEpoch,
+      'status': 'walking',
+    };
+  }
+
+  void _onApproachChanged() {
+    if (!mounted || _pendingTalkTarget == null) return;
+    final state = novelSceneApproach.value;
+    if (state['status'] == 'arrived' &&
+        state['target_id'] == _pendingTalkTarget!.id &&
+        state['scene_id'] == controller.sceneMap.currentSceneId) {
+      final itemReference = _pendingItemReference;
+      setState(() {
+        _targetSceneActor = _pendingTalkTarget;
+        _pendingTalkTarget = null;
+        if (itemReference) _actorInputMode = 'interaction';
+        _pendingItemReference = false;
+      });
+      if (itemReference) {
+        novelSceneApproach.value = {
+          ...state,
+          'status': 'selected',
+          'item_mode': true,
+        };
+        _requestStoryInputFocusAfterFrame();
+      }
+    } else if (state['status'] == 'cancelled' || state.isEmpty) {
+      final wasItemReference = _pendingItemReference;
+      setState(() {
+        _pendingTalkTarget = null;
+        _pendingItemReference = false;
+      });
+      if (wasItemReference) controller.referenceInteractionItem(null);
+    }
+  }
+
+  void _onTalkRangeChanged() {
+    if (controller.sceneSpatialSnapshot?['player']?['moving'] == true) {
+      _markScenePlayerActivity();
+    }
+    if (!mounted ||
+        _targetSceneActor == null ||
+        _targetSceneActor!.id == 'self')
+      return;
+    final snapshot = controller.sceneSpatialSnapshot;
+    if (snapshot?['scene_id'] != controller.sceneMap.currentSceneId ||
+        !novelCanPrivateTalk(snapshot, _targetSceneActor!.id))
+      _clearTargetSceneActor();
+  }
+
+  void _handleExplorationEntityTap(JsonMap entity) {
+    if (entity['kind'] == 'item_reference') {
+      _referenceItemForActor(
+        stringValue(entity['item_id']),
+        stringValue(entity['target_id']),
+      );
+      return;
+    }
+    if (entity['kind'] == 'npc_action') {
+      if (_targetSceneActor?.id != stringValue(entity['character_id'])) return;
+      setState(() => _actorInputMode = stringValue(entity['action']));
+      novelSceneApproach.value = {
+        ...novelSceneApproach.value,
+        'status': 'selected',
+      };
+      _requestStoryInputFocusAfterFrame();
+      return;
+    }
+    if (entity['kind'] == 'item_drop' || entity['kind'] == 'ground_pickup') {
+      unawaited(_performItemAction(entity));
+      return;
+    }
+    if (entity['kind'] == 'player_action') {
+      unawaited(_performPlayerAction(stringValue(entity['action'])));
+      return;
+    }
+    if (entity['kind'] != 'scene_character' || controller.isGenerating) return;
+    final actorId = stringValue(entity['character_id']);
+    final matches = _resolvedTalkTargets.where((actor) => actor.id == actorId);
+    if (matches.isEmpty) return;
+    _handleTalkTargetTap(matches.first);
+  }
+
+  void _referenceItemForActor(String itemId, String actorId) {
+    final item = controller.inventory.storyItems
+        .where((i) => i.id == itemId)
+        .firstOrNull;
+    if (item == null || controller.isSceneTalking || controller.isGenerating)
+      return;
+    final player = controller.protagonist;
+    final actor = actorId == 'self'
+        ? NovelSceneBarkActor(
+            id: 'self',
+            name: '自己',
+            kind: 'player',
+            avatarUrl: player?.avatarUrl ?? '',
+            portraitUrl: player?.portraitUrl ?? '',
+          )
+        : _resolvedTalkTargets.where((a) => a.id == actorId).firstOrNull;
+    if (actor == null) return;
+    if (actorId != 'self' &&
+        !novelCanPrivateTalk(controller.sceneSpatialSnapshot, actorId)) {
+      _handleTalkTargetTap(actor);
+      _pendingItemReference = true;
+      novelSceneApproach.value = {
+        ...novelSceneApproach.value,
+        'item_mode': true,
+      };
+      controller.referenceInteractionItem(item);
+      return;
+    }
+    controller.goLatest();
+    setState(() {
+      _targetSceneActor = actor;
+      _pendingTalkTarget = null;
+      _pendingItemReference = false;
+      _actorInputMode = 'interaction';
+    });
+    novelSceneApproach.value = {
+      'scene_id': controller.sceneMap.currentSceneId,
+      'status': 'selected',
+      'target_id': actorId,
+      'item_mode': true,
+    };
+    controller.referenceInteractionItem(item);
+    _requestStoryInputFocusAfterFrame();
+  }
+
+  Future<void> _useReferencedItem(String text, String targetId) async {
+    try {
+      final result = await controller.performSceneInteraction(
+        action: 'use',
+        targetId: targetId,
+        message: text,
+        itemId: controller.interactionItem?.id ?? '',
+      );
+      if (!mounted) return;
+      if (result['trigger_story'] == true)
+        setState(() => _joystickTouched = false);
+      final summary = stringValue(result['summary']);
+      if (summary.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+            content: Center(
+              child: Text(
+                summary,
+                style: const TextStyle(
+                  color: Colors.white,
+                  shadows: [Shadow(color: Colors.black, blurRadius: 5)],
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+      if (targetId == 'self') _clearTargetSceneActor();
+    } catch (error) {
+      if (!mounted) return;
+      _inputController.text = text;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  Future<void> _performItemAction(JsonMap entity) async {
+    try {
+      await controller.performSceneInteraction(
+        action: entity['kind'] == 'ground_pickup'
+            ? 'pickup'
+            : (stringValue(entity['target_id']).isEmpty ? 'drop' : 'give'),
+        targetId: stringValue(entity['target_id']),
+        itemId: stringValue(entity['item_id']),
+        groundItemId: stringValue(entity['ground_item_id']),
+        point: asJsonMap(entity['point']),
+      );
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  Future<void> _performPlayerAction(String action) async {
+    if (controller.isGenerating ||
+        controller.isSurvivalActionBusy ||
+        _battleOpen ||
+        _endingOpen)
+      return;
+    if (!const {'rest', 'stand', 'sleep'}.contains(action)) return;
+    _inputFocusNode.unfocus();
+    try {
+      if (action != 'stand' && controller.playerPoseAssets.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('首次使用正在准备主角动作，请稍候')));
+      }
+      await controller.performSurvivalAction(action);
+      if (mounted && action == 'sleep')
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              controller.lastSleepCancelled ? '已取消睡眠' : '你醒来了，体力已恢复',
+            ),
+          ),
+        );
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e is NovelBackendException ? e.message : '操作失败，请重试'),
+          ),
+        );
+    }
   }
 
   void _clearTargetSceneActor() {
-    if (_targetSceneActor == null) return;
-    setState(() => _targetSceneActor = null);
+    if (_targetSceneActor == null && _pendingTalkTarget == null) return;
+    setState(() {
+      _targetSceneActor = null;
+      _pendingTalkTarget = null;
+      _pendingItemReference = false;
+    });
+    controller.referenceInteractionItem(null);
+    novelSceneApproach.value = <String, dynamic>{};
   }
 
   void _sendStoryInput(String text) {
-    controller.goLatest();
-    final target = _targetSceneActor;
-    final cleanText = text.trim();
-    if (target != null && target.cleanName.isNotEmpty) {
-      setState(() => _targetSceneActor = null);
-      unawaited(controller.sendPlayerMessage('对${target.cleanName}说：$cleanText'));
+    assert(() {
+      debugPrint(
+        '[NovelSend] attempt generating=${controller.isGenerating} npcBusy=${controller.isSceneTalking} actionBusy=${controller.isSurvivalActionBusy} battle=${controller.forcedBattlePending} exploring=$_joystickTouched',
+      );
+      return true;
+    }());
+    _markScenePlayerActivity();
+    if (controller.isSurvivalActionBusy)
+      throw const NovelBackendException('正在处理角色动作，请稍后再发送');
+    if (controller.isGenerating)
+      throw const NovelBackendException('剧情正在生成，请稍后再发送');
+    if (controller.isSceneTalking)
+      throw const NovelBackendException('角色正在回应，请稍后再发送');
+    if (controller.forcedBattlePending)
+      throw const NovelBackendException('请先处理当前战斗');
+    final target = _actorInputMode == 'choose' ? null : _targetSceneActor;
+    if (controller.interactionItem != null &&
+        target != null &&
+        _actorInputMode == 'interaction') {
+      unawaited(_useReferencedItem(text, target.id));
       return;
     }
-    unawaited(controller.sendPlayerMessage(cleanText));
+    if (target != null && _actorInputMode == 'interaction') {
+      unawaited(
+        controller
+            .performSceneInteraction(
+              targetId: target.id,
+              message: text,
+              itemId: controller.interactionItem?.id ?? '',
+            )
+            .then((_) {
+              if (mounted) setState(() => _joystickTouched = false);
+            })
+            .catchError((Object error) {
+              if (mounted) {
+                _inputController.text = text;
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text('$error')));
+              }
+            }),
+      );
+      return;
+    }
+    unawaited(
+      controller
+          .sendPlayerInput(
+            text,
+            exploring: _joystickTouched && !controller.isCinematic,
+            targetId: target?.id ?? '',
+          )
+          .then((result) {
+            if (!mounted) return;
+            if (result['trigger_story'] == true)
+              setState(() => _joystickTouched = false);
+            if (result['channel'] == 'story' &&
+                controller.lastError.isNotEmpty &&
+                _inputController.text.isEmpty) {
+              _inputController.text = text;
+            }
+            if (result.containsKey('audience') &&
+                (result['audience'] as List).isEmpty) {
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(const SnackBar(content: Text('附近没有角色听见，请走近后再说。')));
+            }
+          })
+          .catchError((Object error) {
+            if (!mounted) return;
+            if (_inputController.text.isEmpty) _inputController.text = text;
+            if ('$error'.contains('离开范围') || '$error'.contains('走近交谈'))
+              _clearTargetSceneActor();
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('$error')));
+          }),
+    );
   }
 
   Future<void> _openSceneMap() async {
@@ -890,25 +1355,28 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   @override
   void dispose() {
+    _worldClockTimer?.cancel();
+    if (_worldClockWasActive)
+      unawaited(controller.syncWorldTick(active: false));
+    _sceneIdleTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     controller.removeListener(_onControllerChanged);
+    novelSceneApproach.removeListener(_onApproachChanged);
+    controller.scenePositionUpdates.removeListener(_onTalkRangeChanged);
     _sceneArrivalTimer?.cancel();
     _sceneBarkRefreshTimer?.cancel();
     _sceneRecoveryTimer?.cancel();
     _initRetryTimer?.cancel();
-    _inputFocusNode.removeListener(_onExplorationExitCheck);
-    _inputController.removeListener(_onExplorationExitCheck);
     _inputController.dispose();
     _inputFocusNode.dispose();
-    
+
     // 🌟 销毁摇杆控制器
     _joystickIntent.dispose();
     _joystickActive.dispose();
-    
+
     if (widget.disposeController) controller.dispose();
     super.dispose();
   }
-
 
   NovelWeatherEffect get _backendWeatherEffect =>
       novelWeatherEffectFromKey(controller.world.weather);
@@ -935,9 +1403,11 @@ class _NovelGamePageState extends State<NovelGamePage>
     if (!controller.isInitialized) return;
     final effect = _activeWeatherEffect;
     final key = _weatherAudioKey(effect);
-    final enabled = _weatherPreviewOverride != null ||
+    final enabled =
+        _weatherPreviewOverride != null ||
         controller.settings.weatherEffectsEnabled;
-    final token = '$key:$enabled:${_weatherPreviewOverride == null ? 'auto' : 'preview'}';
+    final token =
+        '$key:$enabled:${_weatherPreviewOverride == null ? 'auto' : 'preview'}';
     if (!force && token == _lastWeatherSyncToken) return;
     _lastWeatherSyncToken = token;
     await controller.bgm.setWeatherAmbient(
@@ -956,7 +1426,10 @@ class _NovelGamePageState extends State<NovelGamePage>
       NovelWeatherEffect.heavyRain => NovelWeatherEffect.thunderstorm,
       NovelWeatherEffect.thunderstorm => NovelWeatherEffect.snow,
       NovelWeatherEffect.snow => NovelWeatherEffect.blizzard,
-      NovelWeatherEffect.blizzard => null,
+      NovelWeatherEffect.blizzard => NovelWeatherEffect.fog,
+      NovelWeatherEffect.fog => NovelWeatherEffect.wind,
+      NovelWeatherEffect.wind => NovelWeatherEffect.sandstorm,
+      NovelWeatherEffect.sandstorm => null,
     };
     if (mounted) setState(() => _weatherPreviewOverride = next);
     _lastWeatherSyncToken = '';
@@ -1005,17 +1478,28 @@ class _NovelGamePageState extends State<NovelGamePage>
         previewEndingIntro: _previewEndingIntro,
         previewEnding: _previewEnding,
         previewImageTransition: _previewImageTransition,
-        previewAffectionUp: () async => controller.previewDeveloperFeedback('affection_up'),
-        previewAffectionDown: () async => controller.previewDeveloperFeedback('affection_down'),
-        previewItemObtained: () async => controller.previewDeveloperFeedback('item_obtained'),
-        previewScoreGain: () async => controller.previewDeveloperFeedback('score_gain'),
-        previewGoalRefresh: () async => controller.previewDeveloperFeedback('goal_refresh'),
-        previewGoalSuccess: () async => controller.previewDeveloperFeedback('goal_completed'),
-        previewGoalFailure: () async => controller.previewDeveloperFeedback('goal_failed'),
-        previewDamageLight: () async => controller.previewDeveloperFeedback('damage_light'),
-        previewDamage: () async => controller.previewDeveloperFeedback('damage'),
-        previewDamageCritical: () async => controller.previewDeveloperFeedback('damage_critical'),
-        previewRecovery: () async => controller.previewDeveloperFeedback('recovery'),
+        previewAffectionUp: () async =>
+            controller.previewDeveloperFeedback('affection_up'),
+        previewAffectionDown: () async =>
+            controller.previewDeveloperFeedback('affection_down'),
+        previewItemObtained: () async =>
+            controller.previewDeveloperFeedback('item_obtained'),
+        previewScoreGain: () async =>
+            controller.previewDeveloperFeedback('score_gain'),
+        previewGoalRefresh: () async =>
+            controller.previewDeveloperFeedback('goal_refresh'),
+        previewGoalSuccess: () async =>
+            controller.previewDeveloperFeedback('goal_completed'),
+        previewGoalFailure: () async =>
+            controller.previewDeveloperFeedback('goal_failed'),
+        previewDamageLight: () async =>
+            controller.previewDeveloperFeedback('damage_light'),
+        previewDamage: () async =>
+            controller.previewDeveloperFeedback('damage'),
+        previewDamageCritical: () async =>
+            controller.previewDeveloperFeedback('damage_critical'),
+        previewRecovery: () async =>
+            controller.previewDeveloperFeedback('recovery'),
         previewRisk: () async => controller.previewDeveloperFeedback('risk'),
         previewNarrationStyles: _previewNarrationStyles,
         recognizeAndAcquireContent:
@@ -1047,8 +1531,9 @@ class _NovelGamePageState extends State<NovelGamePage>
     setState(() {
       _backgroundPreviewVersion++;
       _backgroundPreviewBytes = bytes;
-      _backgroundPreviewFileName =
-          fileName.trim().isEmpty ? '本地背景' : fileName.trim();
+      _backgroundPreviewFileName = fileName.trim().isEmpty
+          ? '本地背景'
+          : fileName.trim();
       _backgroundPreviewOverride = null;
     });
   }
@@ -1081,11 +1566,7 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   Future<void> _previewCharacterSetup() async {
     if (!mounted) return;
-    await showNovelCharacterSetupDialog(
-      context,
-      controller,
-      previewOnly: true,
-    );
+    await showNovelCharacterSetupDialog(context, controller, previewOnly: true);
   }
 
   Future<void> _previewOpening() async {
@@ -1095,10 +1576,7 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   Future<void> _previewSceneArrival() async {
     if (!mounted) return;
-    _startSceneArrival(
-      previewTitle: '雾隐长街',
-      previewSubtitle: '夜雨 · 南城旧区',
-    );
+    _startSceneArrival(previewTitle: '雾隐长街', previewSubtitle: '夜雨 · 南城旧区');
   }
 
   Future<void> _previewStoryBrewing() async {
@@ -1235,19 +1713,9 @@ class _NovelGamePageState extends State<NovelGamePage>
   Future<void> _previewChoices() async {
     if (!mounted) return;
     const previewChoices = <NovelChoice>[
-      NovelChoice(
-        text: '询问她究竟发生了什么',
-        type: 'dialogue',
-      ),
-      NovelChoice(
-        text: '冒险穿过正在坍塌的回廊',
-        type: 'action',
-        dice: true,
-      ),
-      NovelChoice(
-        text: '迎战挡在前方的对手',
-        type: 'battle',
-      ),
+      NovelChoice(text: '询问她究竟发生了什么', type: 'dialogue'),
+      NovelChoice(text: '冒险穿过正在坍塌的回廊', type: 'action', dice: true),
+      NovelChoice(text: '迎战挡在前方的对手', type: 'battle'),
     ];
 
     await showGeneralDialog<void>(
@@ -1262,7 +1730,8 @@ class _NovelGamePageState extends State<NovelGamePage>
         final footerBaseHeight = compact ? 52.0 : 54.0;
         final footerOuterGap = compact ? 4.0 : 6.0;
         const choiceBottomGap = 2.0;
-        final bottom = media.viewPadding.bottom +
+        final bottom =
+            media.viewPadding.bottom +
             footerBaseHeight +
             footerOuterGap +
             choiceBottomGap;
@@ -1323,6 +1792,7 @@ class _NovelGamePageState extends State<NovelGamePage>
         builder: (_) => NovelExplorationPage(
           backend: controller.backend,
           controller: controller,
+          timePeriod: _timePreviewOverride,
           sessionId: controller.sessionId,
           initialSceneName: initialSceneName,
         ),
@@ -1346,10 +1816,7 @@ class _NovelGamePageState extends State<NovelGamePage>
     }
     return learnedSkills.isEmpty
         ? yoranDefaultBattleSkills
-        : <YoranBattleSkill>[
-            yoranDefaultBattleSkills.first,
-            ...learnedSkills,
-          ];
+        : <YoranBattleSkill>[yoranDefaultBattleSkills.first, ...learnedSkills];
   }
 
   JsonMap _battleCompanionStateWithPortraitAvatar(JsonMap raw) {
@@ -1375,19 +1842,21 @@ class _NovelGamePageState extends State<NovelGamePage>
 
     dynamic normalizeList(dynamic value) {
       if (value is! List) return value;
-      return value.map((item) {
-        if (item is Map<String, dynamic>) {
-          return _battleCompanionStateWithPortraitAvatar(item);
-        }
-        if (item is Map) {
-          return _battleCompanionStateWithPortraitAvatar(
-            item.map<String, dynamic>(
-              (key, value) => MapEntry<String, dynamic>('$key', value),
-            ),
-          );
-        }
-        return item;
-      }).toList(growable: false);
+      return value
+          .map((item) {
+            if (item is Map<String, dynamic>) {
+              return _battleCompanionStateWithPortraitAvatar(item);
+            }
+            if (item is Map) {
+              return _battleCompanionStateWithPortraitAvatar(
+                item.map<String, dynamic>(
+                  (key, value) => MapEntry<String, dynamic>('$key', value),
+                ),
+              );
+            }
+            return item;
+          })
+          .toList(growable: false);
     }
 
     for (final key in <String>[
@@ -1482,22 +1951,18 @@ class _NovelGamePageState extends State<NovelGamePage>
     final face = slotQuality('face');
     final handheld = slotQuality('handheld');
     final lower = slotQuality('lower');
-    final playerMaxHp = (100 *
-            (1 + upper * .10 +
-                affixTotal('max_hp_percent', 40) / 100))
-        .round();
-    final playerMaxEnergy = (100 *
-            (1 + face * .10 +
-                affixTotal('max_energy_percent', 40) / 100))
-        .round();
-    final attackMultiplier = 1 +
-        handheld * .10 +
-        affixTotal('attack_percent', 40) / 100;
-    final incomingMultiplier = (1 -
-            lower * .05 -
-            affixTotal('defense_percent', 15) / 100)
-        .clamp(.35, 1.0)
-        .toDouble();
+    final playerMaxHp =
+        (100 * (1 + upper * .10 + affixTotal('max_hp_percent', 40) / 100))
+            .round();
+    final playerMaxEnergy =
+        (100 * (1 + face * .10 + affixTotal('max_energy_percent', 40) / 100))
+            .round();
+    final attackMultiplier =
+        1 + handheld * .10 + affixTotal('attack_percent', 40) / 100;
+    final incomingMultiplier =
+        (1 - lower * .05 - affixTotal('defense_percent', 15) / 100)
+            .clamp(.35, 1.0)
+            .toDouble();
 
     final ratio = switch (normalizedQuality) {
       1 => .50,
@@ -1514,8 +1979,10 @@ class _NovelGamePageState extends State<NovelGamePage>
         .round()
         .clamp(12, 1000)
         .toInt();
-    final basicAttackPowerPercent =
-        (65 * attackRatio).round().clamp(35, 220).toInt();
+    final basicAttackPowerPercent = (65 * attackRatio)
+        .round()
+        .clamp(35, 220)
+        .toInt();
     final difficulty = switch (normalizedQuality) {
       1 => ('轻松', '约为玩家当前战力的50%'),
       2 => ('略弱', '约为玩家当前战力的70%'),
@@ -1528,10 +1995,7 @@ class _NovelGamePageState extends State<NovelGamePage>
     return YoranBattleEnemy(
       name: name.trim().isEmpty ? '测试敌人' : name.trim(),
       maxHp: maxHp,
-      currentEnergy: (playerMaxEnergy * ratio)
-          .round()
-          .clamp(20, 100)
-          .toInt(),
+      currentEnergy: (playerMaxEnergy * ratio).round().clamp(20, 100).toInt(),
       condition: elite ? '高度警戒' : '警戒',
       realm: '探索品质 $normalizedQuality',
       difficultyLabel: difficulty.$1,
@@ -1574,12 +2038,11 @@ class _NovelGamePageState extends State<NovelGamePage>
       equipment: inventory,
       enemyName: enemy.name,
       enemies: <YoranBattleEnemy>[enemy],
-      sceneBackground: controller.currentSceneBackdropUrl.isNotEmpty 
-    ? controller.currentSceneBackdropUrl 
-    : controller.world.backgroundUrl.trim(),
+      sceneBackground: controller.currentSceneBackdropUrl.isNotEmpty
+          ? controller.currentSceneBackdropUrl
+          : controller.world.backgroundUrl.trim(),
       sceneTitle: '探索测试 · 海滩边缘',
-      sceneSubtitle:
-          '${elite ? '高级敌人' : '普通敌人'} · 品质 ${quality.clamp(1, 6)}',
+      sceneSubtitle: '${elite ? '高级敌人' : '普通敌人'} · 品质 ${quality.clamp(1, 6)}',
       socketService: controller.socket,
     );
     return outcome?.name;
@@ -1626,9 +2089,7 @@ class _NovelGamePageState extends State<NovelGamePage>
     if (backend is! HttpNovelBackend) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(content: Text('当前后端不支持开发者对手生成接口')),
-        );
+        ..showSnackBar(const SnackBar(content: Text('当前后端不支持开发者对手生成接口')));
       return;
     }
 
@@ -1641,8 +2102,7 @@ class _NovelGamePageState extends State<NovelGamePage>
 
     try {
       await controller.refreshNovelCharacterRoster(notify: false);
-    } catch (_) {
-    }
+    } catch (_) {}
     if (!mounted) return;
 
     await showYoranGeneratedBattlePage(
@@ -1651,9 +2111,9 @@ class _NovelGamePageState extends State<NovelGamePage>
       playerAvatar: localAvatar,
       playerPortrait: localPortrait,
       enemyName: opponentName,
-      sceneBackground: controller.currentSceneBackdropUrl.isNotEmpty 
-    ? controller.currentSceneBackdropUrl 
-    : controller.world.backgroundUrl.trim(),
+      sceneBackground: controller.currentSceneBackdropUrl.isNotEmpty
+          ? controller.currentSceneBackdropUrl
+          : controller.world.backgroundUrl.trim(),
       sceneTitle: controller.locationTitle,
       sceneSubtitle: controller.locationSubtitle.trim(),
       socketService: controller.socket,
@@ -1692,10 +2152,7 @@ class _NovelGamePageState extends State<NovelGamePage>
     );
   }
 
-
-  Future<void> _openPendingStoryBattle(
-    NovelPendingBattleStart request,
-  ) async {
+  Future<void> _openPendingStoryBattle(NovelPendingBattleStart request) async {
     if (!mounted) return;
     FocusManager.instance.primaryFocus?.unfocus();
 
@@ -1718,9 +2175,9 @@ class _NovelGamePageState extends State<NovelGamePage>
       playerAvatar: localAvatar,
       playerPortrait: localPortrait,
       enemyName: targetName,
-      sceneBackground: controller.currentSceneBackdropUrl.isNotEmpty 
-    ? controller.currentSceneBackdropUrl 
-    : controller.world.backgroundUrl.trim(),
+      sceneBackground: controller.currentSceneBackdropUrl.isNotEmpty
+          ? controller.currentSceneBackdropUrl
+          : controller.world.backgroundUrl.trim(),
       sceneTitle: controller.locationTitle,
       sceneSubtitle: controller.locationSubtitle.trim(),
       socketService: controller.socket,
@@ -1728,8 +2185,8 @@ class _NovelGamePageState extends State<NovelGamePage>
         try {
           final response = await request.loadPayload();
           final setup = YoranGeneratedBattleSetup.fromJson(
-              _battlePayloadWithPortraitAvatars(response),
-            );
+            _battlePayloadWithPortraitAvatars(response),
+          );
 
           battleId = stringValue(response['battle_id']).trim();
           if (battleId.isEmpty) {
@@ -1738,8 +2195,10 @@ class _NovelGamePageState extends State<NovelGamePage>
 
           final target = asJsonMap(response['target']);
           final design = asJsonMap(response['battle_opponent']);
-          final resolvedTargetName =
-              stringValue(target['name'], setup.enemy.name).trim();
+          final resolvedTargetName = stringValue(
+            target['name'],
+            setup.enemy.name,
+          ).trim();
           if (resolvedTargetName.isNotEmpty) {
             targetName = resolvedTargetName;
           }
@@ -1794,15 +2253,16 @@ class _NovelGamePageState extends State<NovelGamePage>
     FocusManager.instance.primaryFocus?.unfocus();
     try {
       final setup = YoranGeneratedBattleSetup.fromJson(
-              _battlePayloadWithPortraitAvatars(response),
-            );
+        _battlePayloadWithPortraitAvatars(response),
+      );
       final battleId = stringValue(response['battle_id']).trim();
       final target = asJsonMap(response['target']);
       final design = asJsonMap(response['battle_opponent']);
       final targetName = stringValue(target['name'], setup.enemy.name).trim();
-      final battleMode = stringValue(design['battle_mode'], 'hostile')
-          .trim()
-          .toLowerCase();
+      final battleMode = stringValue(
+        design['battle_mode'],
+        'hostile',
+      ).trim().toLowerCase();
       if (battleId.isEmpty) {
         throw const FormatException('后端没有返回有效的 battle_id');
       }
@@ -1847,9 +2307,9 @@ class _NovelGamePageState extends State<NovelGamePage>
         enemyName: setup.enemy.name,
         enemyPortrait: setup.enemy.portrait,
         enemies: <YoranBattleEnemy>[setup.enemy],
-        sceneBackground: controller.currentSceneBackdropUrl.isNotEmpty 
-    ? controller.currentSceneBackdropUrl 
-    : controller.world.backgroundUrl.trim(),
+        sceneBackground: controller.currentSceneBackdropUrl.isNotEmpty
+            ? controller.currentSceneBackdropUrl
+            : controller.world.backgroundUrl.trim(),
         sceneTitle: controller.locationTitle,
         sceneSubtitle: subtitleParts.join(' · '),
         socketService: controller.socket,
@@ -1865,8 +2325,8 @@ class _NovelGamePageState extends State<NovelGamePage>
       final message = error is NovelBackendException
           ? error.message
           : error is FormatException
-              ? error.message.toString()
-              : '进入战斗失败，请稍后重试。';
+          ? error.message.toString()
+          : '进入战斗失败，请稍后重试。';
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message)));
@@ -1913,8 +2373,7 @@ class _NovelGamePageState extends State<NovelGamePage>
         controller.refreshCharacterStatus(notify: false),
         controller.refreshNovelCharacterRoster(notify: false),
       ]);
-    } catch (_) {
-    }
+    } catch (_) {}
     if (!mounted) return;
 
     final protagonist = controller.protagonist;
@@ -1935,9 +2394,9 @@ class _NovelGamePageState extends State<NovelGamePage>
       equipment: battleInventory,
       enemyName: '赛诺',
       enemyPortrait: 'assets/images/red_wolf.png',
-      sceneBackground: controller.currentSceneBackdropUrl.isNotEmpty 
-    ? controller.currentSceneBackdropUrl 
-    : controller.world.backgroundUrl.trim(),
+      sceneBackground: controller.currentSceneBackdropUrl.isNotEmpty
+          ? controller.currentSceneBackdropUrl
+          : controller.world.backgroundUrl.trim(),
       sceneTitle: controller.locationTitle,
       sceneSubtitle: controller.locationSubtitle,
       socketService: controller.socket,
@@ -2003,15 +2462,8 @@ class _NovelGamePageState extends State<NovelGamePage>
       title: '风停在黎明之前',
       code: 'ENDING  ·  01',
       text: '漫长的夜终于退去。你回头望向走过的路，那些选择、失去与相逢，都在晨光里有了新的意义。',
-      milestones: <String>[
-        '第一次并肩走过雨夜',
-        '在最危险的时刻选择相信彼此',
-        '兑现了最初的约定',
-      ],
-      triggeredEvents: <String>[
-        '隐藏线索被完整揭开',
-        '关键角色关系达到最终阶段',
-      ],
+      milestones: <String>['第一次并肩走过雨夜', '在最危险的时刻选择相信彼此', '兑现了最初的约定'],
+      triggeredEvents: <String>['隐藏线索被完整揭开', '关键角色关系达到最终阶段'],
       affection: 86,
       romance: 72,
     );
@@ -2025,7 +2477,7 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   Future<void> _previewImageTransition() async {
     if (!mounted) return;
-    
+
     final randomTimestamp = DateTime.now().millisecondsSinceEpoch;
     final testUrl = 'https://picsum.photos/1080/1920?random=$randomTimestamp';
 
@@ -2061,6 +2513,7 @@ class _NovelGamePageState extends State<NovelGamePage>
     await controller.initialize();
     if (!mounted) return;
     if (controller.isInitialized) {
+      _restoreEntryMode();
       _initRetryAttempt = 0;
       _syncSceneArrival();
       _syncSceneRecovery();
@@ -2093,7 +2546,7 @@ class _NovelGamePageState extends State<NovelGamePage>
       if (callback != null) {
         callback();
       } else {
-        openDrawer(); 
+        openDrawer();
       }
     });
   }
@@ -2107,7 +2560,98 @@ class _NovelGamePageState extends State<NovelGamePage>
     }
   }
 
+  Future<void> _showQuestDetails() async {
+    await controller.refreshCurrentGoal();
+    if (!mounted) return;
+    final contract = controller.currentQuestContract;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                stringValue(contract['objective'], controller.currentGoal),
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (stringValue(contract['known_problem']).isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(stringValue(contract['known_problem'])),
+              ],
+              const SizedBox(height: 20),
+              const Text(
+                '完成以下任一结果',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              for (final row in asJsonList(contract['outcomes']))
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text('• ${stringValue(row['text'])}'),
+                ),
+              const SizedBox(height: 8),
+              const Text(
+                '可以用自己的方法达成等价结果。',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              if (asJsonList(contract['progress']).isNotEmpty) ...[
+                const SizedBox(height: 20),
+                const Text(
+                  '已记录的对话进展',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                for (final row in asJsonList(contract['progress']))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text('• ${stringValue(row['text'])}'),
+                  ),
+              ],
+              if (contract['not_complete'] is List &&
+                  (contract['not_complete'] as List).isNotEmpty) ...[
+                const SizedBox(height: 20),
+                const Text(
+                  '这些还不算完成',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                for (final row in contract['not_complete'] as List)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text('• $row'),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showMainView({required bool exploring}) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _joystickActive.value = false;
+    _joystickIntent.value = Offset.zero;
+    unawaited(controller.bgm.stopTypingSound());
+    setState(() {
+      _characterOpenedFromAvatar = false;
+      _primaryTab = _NovelPrimaryTab.story;
+      _mountedPrimaryTabs.add(_NovelPrimaryTab.story);
+      _joystickTouched = exploring;
+    });
+  }
+
   void _selectPrimaryTab(_NovelPrimaryTab tab) {
+    // The former journey entry now opens the existing illustrated reader.
+    if (tab == _NovelPrimaryTab.journey) {
+      _showMainView(exploring: false);
+      return;
+    }
     if (_primaryTab == tab) {
       if (_characterOpenedFromAvatar) {
         setState(() => _characterOpenedFromAvatar = false);
@@ -2128,8 +2672,8 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   String _characterArchiveKey(NovelCharacter character) =>
       character.id.trim().isNotEmpty
-          ? character.id.trim()
-          : character.name.trim();
+      ? character.id.trim()
+      : character.name.trim();
 
   void _focusCharacterInArchive(NovelCharacter character) {
     final key = _characterArchiveKey(character);
@@ -2168,712 +2712,921 @@ class _NovelGamePageState extends State<NovelGamePage>
     _focusCharacterInArchive(character);
   }
 
-
   Widget _buildPrimaryArchiveTab(_NovelPrimaryTab tab) {
     return switch (tab) {
-      _NovelPrimaryTab.characters =>
-        NovelCharactersTab(
-          controller: controller,
-          focusCharacterKey: _characterFocusKey,
-          focusRequestId: _characterFocusRequestId,
-          onBackToStory: _characterOpenedFromAvatar
-              ? () => _selectPrimaryTab(_NovelPrimaryTab.story)
-              : null,
-        ),
-      _NovelPrimaryTab.team =>
-        NovelTeamTab(controller: controller),
-      _NovelPrimaryTab.inventory =>
-        NovelInventoryTab(controller: controller),
-      _NovelPrimaryTab.journey =>
-        NovelJourneyTab(controller: controller),
-      _NovelPrimaryTab.world =>                           
-        NovelWorldMapTab(
-          controller: controller,
-          onMoveStarted: () => _selectPrimaryTab(_NovelPrimaryTab.story),
-        ),
+      _NovelPrimaryTab.characters => NovelCharactersTab(
+        controller: controller,
+        focusCharacterKey: _characterFocusKey,
+        focusRequestId: _characterFocusRequestId,
+        onBackToStory: _characterOpenedFromAvatar
+            ? () => _selectPrimaryTab(_NovelPrimaryTab.story)
+            : null,
+      ),
+      _NovelPrimaryTab.team => NovelTeamTab(controller: controller),
+      _NovelPrimaryTab.inventory => NovelInventoryTab(controller: controller),
+      _NovelPrimaryTab.journey => const SizedBox.shrink(),
+      _NovelPrimaryTab.world => NovelWorldMapTab(
+        controller: controller,
+        onMoveStarted: () => _selectPrimaryTab(_NovelPrimaryTab.story),
+      ),
       _NovelPrimaryTab.story => const SizedBox.shrink(),
     };
   }
 
   @override
   Widget build(BuildContext context) {
-    return GameShell(
-      activeScenarioId: controller.scenarioId,
-      resizeToAvoidBottomInset: false,
-      backgroundColor: controller.settings.backgroundColor,
-      builder: (context, openDrawer) {
-        return AnimatedBuilder(
-          animation: Listenable.merge(<Listenable>[
-            controller,
-            controller.settings,
-            novelDisplayMode,
-          ]),
-          builder: (context, _) {
-            
-            // ✅ 将代码粘贴到这里：现在它们处于 AnimatedBuilder 内部
-            // 这样每次文字打完、状态改变时，这里都会重新计算并实时显示摇杆
-            final canExitStory = !controller.isGenerating &&
-                                 !controller.isReaderRevealing &&
-                                 !controller.hasNext;
+    return Listener(
+      onPointerDown: (_) => _markScenePlayerActivity(),
+      onPointerMove: (_) => _markScenePlayerActivity(),
+      onPointerSignal: (_) => _markScenePlayerActivity(),
+      child: GameShell(
+        activeScenarioId: controller.scenarioId,
+        resizeToAvoidBottomInset: false,
+        backgroundColor: controller.settings.backgroundColor,
+        builder: (context, openDrawer) {
+          return AnimatedBuilder(
+            animation: Listenable.merge(<Listenable>[
+              controller,
+              controller.settings,
+              novelDisplayMode,
+            ]),
+            builder: (context, _) {
+              // ✅ 将代码粘贴到这里：现在它们处于 AnimatedBuilder 内部
+              // 这样每次文字打完、状态改变时，这里都会重新计算并实时显示摇杆
+              final canExitStory =
+                  controller.canExploreScene &&
+                  !controller.isGenerating &&
+                  (!controller.isReaderRevealing || _joystickTouched) &&
+                  !controller.forcedBattlePending &&
+                  !controller.showEnding &&
+                  !controller.isCinematic &&
+                  !controller.pendingFateRevert &&
+                  (!controller.hasNext || _joystickTouched);
 
-            final isExploring = canExitStory && _joystickTouched;
+              final isExploring = canExitStory && _joystickTouched;
+              final explorationActive =
+                  isExploring && _primaryTab == _NovelPrimaryTab.story;
+              final hasBackgroundPreview =
+                  (_backgroundPreviewBytes?.isNotEmpty ?? false) ||
+                  (_backgroundPreviewOverride?.trim().isNotEmpty ?? false);
+              final hasDialogueBackground =
+                  hasBackgroundPreview ||
+                  (novelStoryboardEnabled &&
+                      controller.currentStoryboardReadyImageUrl.isNotEmpty);
 
-            if (!canExitStory && _joystickTouched) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted && _joystickTouched) {
-                  setState(() => _joystickTouched = false);
-                }
-              });
-            }
-            final loadFailed = !controller.isInitializing &&
-                !controller.isInitialized &&
-                controller.lastError.isNotEmpty;
-            final hasRuntimeSceneError = !loadFailed &&
-                (controller.lastError.isNotEmpty || _sceneRecoveryActive);
-
-            if (controller.isInitialized) {
-              _loadFailureHandled = false;
-            } else if (loadFailed) {
-              if (controller.insufficientBalance) {
-                _handleLoadFailure(openDrawer);
-              } else {
+              if (!canExitStory &&
+                  (_joystickTouched ||
+                      _joystickActive.value ||
+                      _joystickIntent.value != Offset.zero)) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) _scheduleInitRetry();
+                  if (mounted) {
+                    _joystickActive.value = false;
+                    _joystickIntent.value = Offset.zero;
+                    setState(() => _joystickTouched = false);
+                  }
                 });
               }
-            }
+              final loadFailed =
+                  !controller.isInitializing &&
+                  !controller.isInitialized &&
+                  controller.lastError.isNotEmpty;
+              final hasRuntimeSceneError =
+                  !loadFailed &&
+                  (controller.lastError.isNotEmpty || _sceneRecoveryActive);
 
-            final rootMedia = MediaQuery.of(context);
-            novelDisplayMode.ensureInitialized(
-              viewportWidth: rootMedia.size.width,
-              nativeMobile: _isNativeMobilePlatform,
-            );
-            final desktopMode = controller.desktopMode;
+              if (controller.isInitialized) {
+                _loadFailureHandled = false;
+              } else if (loadFailed) {
+                if (controller.insufficientBalance) {
+                  _handleLoadFailure(openDrawer);
+                } else {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _scheduleInitRetry();
+                  });
+                }
+              }
 
-            // 通过 defaultTargetPlatform 判断是否为真正的桌面系统
-            final isDesktopOS = defaultTargetPlatform == TargetPlatform.macOS || 
-                                defaultTargetPlatform == TargetPlatform.windows || 
-                                defaultTargetPlatform == TargetPlatform.linux;
+              final rootMedia = MediaQuery.of(context);
+              novelDisplayMode.ensureInitialized(
+                viewportWidth: rootMedia.size.width,
+                nativeMobile: _isNativeMobilePlatform,
+              );
+              final desktopMode = controller.desktopMode;
 
-            final previewingPhoneOnDesktop = !desktopMode &&
-                isDesktopOS && 
-                rootMedia.size.width > 600;
-            const referencePhoneSize = Size(430, 932);
-            final previewHeight = previewingPhoneOnDesktop
-                ? math.min(referencePhoneSize.height, rootMedia.size.height)
-                : rootMedia.size.height;
-            final previewWidth = previewingPhoneOnDesktop
-                ? math.min(
-                    referencePhoneSize.width,
-                    previewHeight *
-                        referencePhoneSize.width /
-                        referencePhoneSize.height,
-                  )
-                : rootMedia.size.width;
-            final mobilePreviewSize = Size(previewWidth, previewHeight);
-            final previewScale = previewingPhoneOnDesktop
-                ? previewHeight / referencePhoneSize.height
-                : 1.0;
-            final simulatedPhoneSafeArea = EdgeInsets.only(
-              top: 47.0 * previewScale,
-              bottom: 34.0 * previewScale,
-            );
-            final effectiveMedia = previewingPhoneOnDesktop
-                ? rootMedia.copyWith(
-                    size: mobilePreviewSize,
-                    padding: simulatedPhoneSafeArea,
-                    viewPadding: simulatedPhoneSafeArea,
-                    viewInsets: EdgeInsets.zero,
-                  )
-                : rootMedia.copyWith(size: mobilePreviewSize);
-            final isCompactWidth = mobilePreviewSize.width <= 600;
-            final keyboardInset = rootMedia.viewInsets.bottom;
-            final keyboardActive = isCompactWidth && keyboardInset > 0;
-            
-            final showBottomNav = !_immersiveInputMode &&
-                controller.storyStarted &&
-                !controller.isCinematic &&
-                !_endingOpen &&
-                !_battleOpen &&
-                !keyboardActive;
+              // 通过 defaultTargetPlatform 判断是否为真正的桌面系统
+              final isDesktopOS =
+                  defaultTargetPlatform == TargetPlatform.macOS ||
+                  defaultTargetPlatform == TargetPlatform.windows ||
+                  defaultTargetPlatform == TargetPlatform.linux;
 
-            final gameScaffold = Scaffold(
-              resizeToAvoidBottomInset: false,
-              backgroundColor: controller.settings.backgroundColor,
-              body: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  NovelExplorationPage(
-                    backend: controller.backend,
-                    controller: controller,
-                    sessionId: controller.sessionId,
-                    initialSceneName: controller.locationTitle.isNotEmpty 
-                        ? controller.locationTitle 
-                        : '斗破苍穹 乌坦城萧家坊市',
-                    asLayer: true, 
-                    canExitStory: canExitStory,
-                    joystickIntent: _joystickIntent, 
-                    joystickActive: _joystickActive, 
-                    onExitStoryTriggered: () {
-                      FocusManager.instance.primaryFocus?.unfocus();
-                      if (!_joystickTouched) {
-                        setState(() => _joystickTouched = true);
-                      }
-                    },
-                  ),
-                  
-                  IgnorePointer(
-                    ignoring: isExploring,
-                    child: AnimatedOpacity(
-                      opacity: isExploring ? 0.0 : 1.0,
-                      duration: const Duration(milliseconds: 400),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                        child: Container(color: Colors.black.withOpacity(0.55)),
-                      ),
+              final previewingPhoneOnDesktop =
+                  !desktopMode && isDesktopOS && rootMedia.size.width > 600;
+              const referencePhoneSize = Size(430, 932);
+              final previewHeight = previewingPhoneOnDesktop
+                  ? math.min(referencePhoneSize.height, rootMedia.size.height)
+                  : rootMedia.size.height;
+              final previewWidth = previewingPhoneOnDesktop
+                  ? math.min(
+                      referencePhoneSize.width,
+                      previewHeight *
+                          referencePhoneSize.width /
+                          referencePhoneSize.height,
+                    )
+                  : rootMedia.size.width;
+              final mobilePreviewSize = Size(previewWidth, previewHeight);
+              final previewScale = previewingPhoneOnDesktop
+                  ? previewHeight / referencePhoneSize.height
+                  : 1.0;
+              final simulatedPhoneSafeArea = EdgeInsets.only(
+                top: 47.0 * previewScale,
+                bottom: 34.0 * previewScale,
+              );
+              final effectiveMedia = previewingPhoneOnDesktop
+                  ? rootMedia.copyWith(
+                      size: mobilePreviewSize,
+                      padding: simulatedPhoneSafeArea,
+                      viewPadding: simulatedPhoneSafeArea,
+                      viewInsets: EdgeInsets.zero,
+                    )
+                  : rootMedia.copyWith(size: mobilePreviewSize);
+              final isCompactWidth = mobilePreviewSize.width <= 600;
+              final keyboardInset = rootMedia.viewInsets.bottom;
+              final keyboardActive = isCompactWidth && keyboardInset > 0;
+
+              final showBottomNav =
+                  !_immersiveInputMode &&
+                  controller.storyStarted &&
+                  !controller.isCinematic &&
+                  !_endingOpen &&
+                  !_battleOpen &&
+                  !keyboardActive;
+
+              final gameScaffold = Scaffold(
+                resizeToAvoidBottomInset: false,
+                backgroundColor: controller.settings.backgroundColor,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    NovelExplorationPage(
+                      backend: controller.backend,
+                      controller: controller,
+                      timePeriod: _timePreviewOverride,
+                      showWeather: false,
+                      onSceneLoadedChanged: (loaded) {
+                        if (mounted && _explorationSceneLoaded != loaded) {
+                          setState(() => _explorationSceneLoaded = loaded);
+                        }
+                      },
+                      sceneCharacters: _resolvedTalkTargets
+                          .map((actor) => actor.toJson())
+                          .toList(growable: false),
+                      speechEnabled:
+                          isExploring &&
+                          !_inputFocusNode.hasFocus &&
+                          !keyboardActive &&
+                          !controller.isSceneTalking &&
+                          !controller.isSceneConversationPlaying &&
+                          !controller.isGenerating &&
+                          !controller.forcedBattlePending &&
+                          _primaryTab == _NovelPrimaryTab.story,
+                      movementEnabled: explorationActive,
+                      textInputFocusNode: _inputFocusNode,
+                      keyboardMovementEnabled:
+                          controller.storyStarted &&
+                          explorationActive &&
+                          !_characterSetupOpen &&
+                          !_openingOpen &&
+                          !_fateOpen &&
+                          !_endingOpen &&
+                          !_balanceOpen &&
+                          !_battleOpen,
+                      onCharacterTap: _handleExplorationEntityTap,
+                      sessionId: controller.sessionId,
+                      initialSceneName: controller.locationTitle.isNotEmpty
+                          ? controller.locationTitle
+                          : '斗破苍穹 乌坦城萧家坊市',
+                      asLayer: true,
+                      canExitStory: explorationActive,
+                      joystickIntent: _joystickIntent,
+                      joystickActive: _joystickActive,
+                      onExitStoryTriggered: () {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                        if (!_joystickTouched) {
+                          setState(() => _joystickTouched = true);
+                        }
+                      },
                     ),
-                  ),
 
-                  IgnorePointer(
-                    ignoring: isExploring,
-                    child: RepaintBoundary(
+                    IgnorePointer(
+                      ignoring: isExploring,
                       child: AnimatedOpacity(
                         opacity: isExploring ? 0.0 : 1.0,
-                        duration: const Duration(milliseconds: 300),
-                        child: _NovelStoryboardStage(
-                          controller: controller,
-                          fallbackAsset:
-                              widget.fallbackBackgroundAsset.trim().isNotEmpty
+                        duration: const Duration(milliseconds: 400),
+                        child: BackdropFilter(
+                          // An empty dialogue image reveals the existing movable scene.
+                          filter: ImageFilter.blur(
+                            sigmaX: hasDialogueBackground ? 12 : 0,
+                            sigmaY: hasDialogueBackground ? 12 : 0,
+                          ),
+                          child: Container(
+                            color: Colors.black.withOpacity(
+                              hasDialogueBackground ? 0.55 : 0.16,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    if (novelStoryboardEnabled || hasBackgroundPreview)
+                      IgnorePointer(
+                        child: RepaintBoundary(
+                          child: AnimatedOpacity(
+                            opacity: isExploring ? 0.0 : 1.0,
+                            duration: const Duration(milliseconds: 300),
+                            child: _NovelStoryboardStage(
+                              controller: controller,
+                              fallbackAsset:
+                                  widget.fallbackBackgroundAsset
+                                      .trim()
+                                      .isNotEmpty
                                   ? widget.fallbackBackgroundAsset.trim()
                                   : 'assets/images/background_home.png',
-                          weatherEffect: (_weatherPreviewOverride != null ||
-                                  controller.settings.weatherEffectsEnabled)
-                              ? _activeWeatherEffect
-                              : NovelWeatherEffect.none,
-                          timePeriod: _activeTimePeriod,
-                          parallaxStrength: _backgroundParallaxStrength,
-                          backgroundPreviewBytes: _backgroundPreviewBytes,
-                          backgroundPreviewUrl: _backgroundPreviewOverride ?? '',
-                          backgroundPreviewCacheKey:
-                              'developer-background-$_backgroundPreviewVersion',
+                              weatherEffect: NovelWeatherEffect.none,
+                              timePeriod: _activeTimePeriod,
+                              parallaxStrength: _backgroundParallaxStrength,
+                              backgroundPreviewBytes: _backgroundPreviewBytes,
+                              backgroundPreviewUrl:
+                                  _backgroundPreviewOverride ?? '',
+                              backgroundPreviewCacheKey:
+                                  'developer-background-$_backgroundPreviewVersion',
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
 
-                  SafeArea(
-                    minimum: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final viewport = NovelViewportMetrics.of(
-                          context,
-                          desktopMode: desktopMode,
-                        );
-                        final compact = viewport.compactChrome;
-                        final shortWide = viewport.shortWide;
-                        final sceneArrivalTitle =
-                            _sceneArrivalPreviewTitle ?? controller.locationTitle;
-                        final sceneArrivalSubtitle =
-                            _sceneArrivalPreviewSubtitle ??
-                                controller.locationSubtitle;
-                        final sceneHudTransitionDuration = _sceneArrivalActive
-                            ? const Duration(milliseconds: 180)
-                            : const Duration(milliseconds: 620);
-
-                        final storyClock = controller.storyClock;
-                        final storyDayLabel = storyClock.enabled
-                            ? (storyClock.dayLabel.trim().isNotEmpty
-                                ? storyClock.dayLabel.trim()
-                                : '第${storyClock.dayIndex < 1 ? 1 : storyClock.dayIndex}天')
-                            : '';
-                        final storyPeriodLabel = storyClock.enabled
-                            ? (storyClock.timeDescription.trim().isNotEmpty
-                                ? storyClock.timeDescription.trim()
-                                : switch (storyClock.periodKey) {
-                                    'morning' => '早晨',
-                                    'noon' => '中午',
-                                    'afternoon' => '下午',
-                                    'evening' => '傍晚',
-                                    'night' => '夜晚',
-                                    'midnight' => '深夜',
-                                    _ => '',
-                                  })
-                            : '';
-                        return Stack(
-                          clipBehavior: Clip.none,
-                          children: <Widget>[
-                            if (controller.storyStarted && controller.isCinematic)
-                              Positioned.fill(
-                                child: NovelCinematicControls(
-                                  controller: controller,
-                                  text: controller.currentSentence?.readerText ?? '',
-                                  speakerName: controller.currentSpeakerName,
-                                  isGenerating: controller.isGenerating,
-                                  isFirst: !controller.hasPrevious,
-                                  isLast: !controller.hasNext,
-                                  fontFamily: controller.settings.fontFamily,
-                                  fontSize: controller.settings.fontSize,
-                                  onRevert: () => showNovelRevertDialog(context, controller),
-                                  onPrevious: controller.goPrevious,
-                                  onNext: controller.goNext,
-                                  onContinue: controller.hasNext || controller.pendingFateRevert
-                                      ? controller.goNext
-                                      : controller.continueStory,
-                                ),
-                              ),
-                            Align(
-                              alignment: Alignment.topCenter,
-                              child: NovelTopHud(
-                                controller: controller,
-                                onMenu: widget.onBack ?? openDrawer,
-                                onOpenProfile: _openHostCharacterArchive,
-                                onOpenStore: () =>
-                                    showNovelStoreSheet(context, controller),
-                                onOpenSettings: () => showNovelSettingsSheet(
-                                  context,
-                                  controller,
-                                  immersiveMode: desktopMode,
-                                  onReadingModeChanged: _setReadingMode,
-                                  isAdmin: _isAdmin,
-                                  developerPreview:
-                                      _isAdmin ? _developerPreviewActions : null,
-                                ),
-                              ),
+                    // One weather layer above every visual background, below interactive UI.
+                    if ((_explorationSceneLoaded ||
+                            hasBackgroundPreview ||
+                            hasDialogueBackground) &&
+                        (_weatherPreviewOverride != null ||
+                            controller.settings.weatherEffectsEnabled) &&
+                        _activeWeatherEffect != NovelWeatherEffect.none)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: RepaintBoundary(
+                            child: NovelWeatherOverlay(
+                              key: const ValueKey('novel-scene-weather'),
+                              effect: _activeWeatherEffect,
                             ),
+                          ),
+                        ),
+                      ),
 
-                            if (!_immersiveInputMode &&
-                                !desktopMode &&
-                                controller.storyStarted &&
-                                !controller.isCinematic &&
-                                !keyboardActive &&
-                                !_battleOpen &&
-                                !_endingOpen &&
-                                storyDayLabel.isNotEmpty)
-                              Positioned(
-                                right: compact ? 10 : 18,
-                                top: shortWide ? 48 : 66,
-                                child: _NovelSceneTimeStamp(
-                                  dayLabel: storyDayLabel,
-                                  periodLabel: storyPeriodLabel,
-                                  compact: compact,
-                                  shortWide: shortWide,
+                    SafeArea(
+                      minimum: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final viewport = NovelViewportMetrics.of(
+                            context,
+                            desktopMode: desktopMode,
+                          );
+                          final compact = viewport.compactChrome;
+                          final shortWide = viewport.shortWide;
+                          final sceneArrivalTitle =
+                              _sceneArrivalPreviewTitle ??
+                              controller.locationTitle;
+                          final sceneArrivalSubtitle =
+                              _sceneArrivalPreviewSubtitle ??
+                              controller.locationSubtitle;
+                          final sceneHudTransitionDuration = _sceneArrivalActive
+                              ? const Duration(milliseconds: 180)
+                              : const Duration(milliseconds: 620);
+
+                          final storyClock = controller.storyClock;
+                          final storyDayLabel = storyClock.enabled
+                              ? (storyClock.dayLabel.trim().isNotEmpty
+                                    ? storyClock.dayLabel.trim()
+                                    : '第${storyClock.dayIndex < 1 ? 1 : storyClock.dayIndex}天')
+                              : '';
+                          final storyPeriodLabel = storyClock.enabled
+                              ? (storyClock.timeDescription.trim().isNotEmpty
+                                    ? storyClock.timeDescription.trim()
+                                    : switch (storyClock.periodKey) {
+                                        'morning' => '早晨',
+                                        'noon' => '中午',
+                                        'afternoon' => '下午',
+                                        'evening' => '傍晚',
+                                        'night' => '夜晚',
+                                        'midnight' => '深夜',
+                                        _ => '',
+                                      })
+                              : '';
+                          return Stack(
+                            clipBehavior: Clip.none,
+                            children: <Widget>[
+                              if (controller.storyStarted &&
+                                  controller.isCinematic)
+                                Positioned.fill(
+                                  child: NovelCinematicControls(
+                                    controller: controller,
+                                    text:
+                                        controller
+                                            .currentSentence
+                                            ?.readerText ??
+                                        '',
+                                    speakerName: controller.currentSpeakerName,
+                                    isGenerating: controller.isGenerating,
+                                    isFirst: !controller.hasPrevious,
+                                    isLast: !controller.hasNext,
+                                    fontFamily: controller.settings.fontFamily,
+                                    fontSize: controller.settings.fontSize,
+                                    onRevert: () => showNovelRevertDialog(
+                                      context,
+                                      controller,
+                                    ),
+                                    onPrevious: controller.goPrevious,
+                                    onNext: controller.goNext,
+                                    onContinue:
+                                        controller.hasNext ||
+                                            controller.pendingFateRevert
+                                        ? controller.goNext
+                                        : controller.continueStory,
+                                  ),
+                                ),
+                              // Reader gestures stay below the interactive HUD.
+                              if (controller.storyStarted &&
+                                  !controller.isCinematic)
+                                Align(
+                                  key: const ValueKey<String>(
+                                    'novel-story-reader-stage',
+                                  ),
+                                  alignment: Alignment.bottomCenter,
+                                  child: Padding(
+                                    padding: EdgeInsets.zero,
+                                    child: SizedBox(
+                                      width: desktopMode
+                                          ? constraints.maxWidth
+                                          : math.min(
+                                              720.0,
+                                              constraints.maxWidth,
+                                            ),
+                                      child: NovelChoiceDockActionScope(
+                                        visible: false,
+                                        label: '',
+                                        attention: false,
+                                        loading: false,
+                                        onTap: () {},
+                                        child: NovelDialogPanel(
+                                          controller: controller,
+                                          isExploring: isExploring,
+                                          bottomReservedHeight: 0,
+                                          active:
+                                              _primaryTab ==
+                                                  _NovelPrimaryTab.story &&
+                                              !isExploring,
+                                          textController: _inputController,
+                                          focusNode: _inputFocusNode,
+                                          onSend: _sendStoryInput,
+                                          onContinue: controller.continueStory,
+                                          onForceContinue:
+                                              controller.forceContinue,
+                                          onOpenChoices: () =>
+                                              showNovelChoicesSheet(
+                                                context,
+                                                controller,
+                                              ),
+                                          onOpenInventory: () =>
+                                              _selectPrimaryTab(
+                                                _NovelPrimaryTab.inventory,
+                                              ),
+                                          onOpenCharacters: () =>
+                                              _selectPrimaryTab(
+                                                _NovelPrimaryTab.characters,
+                                              ),
+                                          onOpenJourney: () =>
+                                              _selectPrimaryTab(
+                                                _NovelPrimaryTab.journey,
+                                              ),
+                                          onRevert: () => showNovelRevertDialog(
+                                            context,
+                                            controller,
+                                          ),
+                                          onOpenPortrait:
+                                              controller
+                                                      .currentSpeakerCharacter ==
+                                                  null
+                                              ? null
+                                              : _openCurrentSpeakerProfile,
+                                          targetActorName:
+                                              _actorInputMode == 'choose'
+                                              ? ''
+                                              : (_targetSceneActor?.cleanName ??
+                                                    ''),
+                                          targetActorAvatarUrl:
+                                              _actorInputMode == 'choose'
+                                              ? ''
+                                              : _resolvedTargetSceneActorImageSource,
+                                          targetActorPlaceholder:
+                                              _targetSceneActor == null ||
+                                                  _actorInputMode == 'choose'
+                                              ? ''
+                                              : (_actorInputMode ==
+                                                        'interaction'
+                                                    ? '对${_targetSceneActor!.cleanName}做什么？'
+                                                    : '对${_targetSceneActor!.cleanName}说…'),
+                                          targetActorMode: _actorInputMode,
+                                          onClearTargetActor:
+                                              _clearTargetSceneActor,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              Align(
+                                alignment: Alignment.topCenter,
+                                child: NovelTopHud(
+                                  controller: controller,
+                                  onMenu: widget.onBack ?? openDrawer,
+                                  onOpenProfile: _openHostCharacterArchive,
+                                  onOpenStore: () =>
+                                      showNovelStoreSheet(context, controller),
+                                  onOpenSettings: () => showNovelSettingsSheet(
+                                    context,
+                                    controller,
+                                    immersiveMode: desktopMode,
+                                    onReadingModeChanged: _setReadingMode,
+                                    isAdmin: _isAdmin,
+                                    developerPreview: _isAdmin
+                                        ? _developerPreviewActions
+                                        : null,
+                                  ),
                                 ),
                               ),
 
-                            if (!_immersiveInputMode && controller.storyStarted && !keyboardActive)
-                              Positioned(
-                                left: 0,
-                                top: shortWide ? 48 : 56, 
-                                child: AnimatedSlide(
-                                  duration: sceneHudTransitionDuration,
-                                  curve: Curves.easeOutCubic,
-                                  offset: _sceneArrivalActive
-                                      ? const Offset(-.04, 0)
-                                      : Offset.zero,
-                                  child: AnimatedOpacity(
+                              if (!_immersiveInputMode &&
+                                  !desktopMode &&
+                                  controller.storyStarted &&
+                                  !controller.isCinematic &&
+                                  !keyboardActive &&
+                                  !_battleOpen &&
+                                  !_endingOpen &&
+                                  storyDayLabel.isNotEmpty)
+                                Positioned(
+                                  right: compact ? 10 : 18,
+                                  top: shortWide ? 48 : 66,
+                                  child: _NovelSceneTimeStamp(
+                                    dayLabel: storyDayLabel,
+                                    periodLabel: storyPeriodLabel,
+                                    compact: compact,
+                                    shortWide: shortWide,
+                                  ),
+                                ),
+
+                              if (!_immersiveInputMode &&
+                                  controller.storyStarted &&
+                                  !keyboardActive)
+                                Positioned(
+                                  left: 0,
+                                  top: shortWide ? 48 : 56,
+                                  child: AnimatedSlide(
                                     duration: sceneHudTransitionDuration,
                                     curve: Curves.easeOutCubic,
-                                    opacity: _sceneArrivalActive ? 0 : 1,
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (_showLegacyLocationHud)
-                                          NovelLocationHud(
-                                            title: controller.locationHudTitle,
-                                            loading: false,
-                                            onTap: null,
+                                    offset: _sceneArrivalActive
+                                        ? const Offset(-.04, 0)
+                                        : Offset.zero,
+                                    child: AnimatedOpacity(
+                                      duration: sceneHudTransitionDuration,
+                                      curve: Curves.easeOutCubic,
+                                      opacity: _sceneArrivalActive ? 0 : 1,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (_showLegacyLocationHud)
+                                            NovelLocationHud(
+                                              title:
+                                                  controller.locationHudTitle,
+                                              loading: false,
+                                              onTap: null,
+                                            ),
+                                          if (_showLegacyLocationHud)
+                                            const SizedBox(height: 6),
+                                          NovelGoalHud(
+                                            text: controller.currentGoal,
+                                            onTap: _showQuestDetails,
+                                            feedbackEvent: controller.hudEvent,
                                           ),
-                                        if (_showLegacyLocationHud)
-                                          const SizedBox(height: 6),
-                                        NovelGoalHud(
-                                          text: controller.currentGoal,
-                                          feedbackEvent: controller.hudEvent,
-                                        ),
-                                      ],
+                                          NovelSubtaskHud(
+                                            tasks: controller.subtasks,
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
 
-                            if (controller.storyStarted &&
-                                !keyboardActive &&
-                                _sceneArrivalActive)
-                              Positioned(
-                                left: compact ? 12 : 16,
-                                right: compact
-                                    ? 50
-                                    : constraints.maxWidth * .28,
-                                top: shortWide ? 48 : 56,
-                                child: IgnorePointer(
+                              if (controller.storyStarted &&
+                                  !keyboardActive &&
+                                  _sceneArrivalActive)
+                                Positioned(
+                                  left: compact ? 12 : 16,
+                                  right: compact
+                                      ? 50
+                                      : constraints.maxWidth * .28,
+                                  top: shortWide ? 48 : 56,
+                                  child: IgnorePointer(
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 620,
+                                        ),
+                                        child: NovelSceneArrivalTitle(
+                                          key: ValueKey<int>(
+                                            _sceneArrivalRunId,
+                                          ),
+                                          title: sceneArrivalTitle,
+                                          subtitle: sceneArrivalSubtitle,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (_primaryTab == _NovelPrimaryTab.story &&
+                                  !isExploring &&
+                                  controller.storyStarted &&
+                                  !controller.isCinematic &&
+                                  !keyboardActive &&
+                                  !_battleOpen &&
+                                  !_endingOpen &&
+                                  !controller.isGenerating &&
+                                  _resolvedTalkTargets.isNotEmpty)
+                                Positioned(
+                                  top: shortWide ? 84 : 104,
+                                  bottom: 100,
+                                  right: compact ? 52 : 66,
+                                  width: shortWide ? 94 : (compact ? 104 : 124),
                                   child: Align(
-                                    alignment: Alignment.centerLeft,
+                                    alignment: Alignment.centerRight,
                                     child: ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: 620,
-                                      ),
-                                      child: NovelSceneArrivalTitle(
-                                        key: ValueKey<int>(_sceneArrivalRunId),
-                                        title: sceneArrivalTitle,
-                                        subtitle: sceneArrivalSubtitle,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            if (controller.storyStarted && !controller.isCinematic)
-                              Align(
-                                key: const ValueKey<String>('novel-story-reader-stage'),
-                                alignment: Alignment.bottomCenter,
-                                child: Padding(
-                                  padding: EdgeInsets.zero,
-                                  child: SizedBox(
-                                    width: desktopMode
-                                        ? constraints.maxWidth
-                                        : math.min(720.0, constraints.maxWidth),
-                                    child: NovelChoiceDockActionScope(
-                                      visible: false,
-                                      label: '',
-                                      attention: false,
-                                      loading: false,
-                                      onTap: () {},
-                                      child: NovelDialogPanel(
-                                        controller: controller,
-                                        isExploring: isExploring, 
-                                        bottomReservedHeight: 0,
-                                        active: _primaryTab == _NovelPrimaryTab.story,
-                                        textController: _inputController,
-                                        focusNode: _inputFocusNode,
-                                        onSend: _sendStoryInput,
-                                        onContinue: controller.continueStory,
-                                        onForceContinue: controller.forceContinue,
-                                        onOpenChoices: () =>
-                                            showNovelChoicesSheet(context, controller),
-                                        onOpenInventory: () => _selectPrimaryTab(
-                                          _NovelPrimaryTab.inventory,
-                                        ),
-                                        onOpenCharacters: () => _selectPrimaryTab(
-                                          _NovelPrimaryTab.characters,
-                                        ),
-                                        onOpenJourney: () => _selectPrimaryTab(
-                                          _NovelPrimaryTab.journey,
-                                        ),
-                                        onRevert: () =>
-                                            showNovelRevertDialog(context, controller),
-                                        onOpenPortrait:
-                                            controller.currentSpeakerCharacter == null
-                                                ? null
-                                                : _openCurrentSpeakerProfile,
-                                        targetActorName:
-                                            _targetSceneActor?.cleanName ?? '',
-                                        targetActorAvatarUrl:
-                                            _resolvedTargetSceneActorImageSource,
-                                        targetActorPlaceholder:
-                                            _targetSceneActor?.inputPlaceholder ?? '',
-                                        onClearTargetActor: _clearTargetSceneActor,
+                                      constraints: BoxConstraints(maxHeight: shortWide ? 142 : 280),
+                                      child: NovelTalkTargetBar(
+                                        targets: _resolvedTalkTargets,
+                                        selectedActorId: _targetSceneActor?.id ?? '',
+                                        onSelected: _handleTalkTargetTap,
+                                        onClear: _clearTargetSceneActor,
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            if (_primaryTab == _NovelPrimaryTab.story &&
-                                controller.storyStarted &&
-                                !controller.isCinematic &&
-                                !keyboardActive &&
-                                !controller.hasNext &&
-                                !controller.isGenerating &&
-                                !controller.forcedBattlePending &&
-                                !_sceneArrivalActive &&
-                                !_battleOpen &&
-                                !_endingOpen &&
-                                _talkTargets.isNotEmpty)
-                              Positioned(
-                                // 【修改这里】：加大右边距，把附近角色头像往左推，避开右侧垂直按钮
-                                right: shortWide ? 84.0 : (compact ? 56.0 : 64.0), // 原来是 (compact ? 6.0 : 14.0)
-                                top: shortWide ? 106 : 136,
-                                bottom: shortWide ? 84 : 212,
-                                child: Transform.scale(
-                                  scale: shortWide
-                                      ? 1.30
-                                      : (compact ? 1.26 : 1.10),
-                                  alignment: Alignment.topRight,
-                                  child: NovelRightSceneDock(
-                                    targets: _resolvedTalkTargets,
-                                    selectedActorId:
-                                        _resolvedTargetSceneActor?.id ?? '',
-                                    onSelected: _handleTalkTargetTap,
-                                    onClear: _clearTargetSceneActor,
-                                    exploreVisible: false,
-                                    exploreLabel: '',
-                                    exploreAttention:
-                                        false,
-                                    exploreLoading:
-                                        false,
-                                    onExplore: () {},
+                              if (isExploring &&
+                                  !keyboardActive &&
+                                  !_battleOpen &&
+                                  !_endingOpen &&
+                                  !controller.isGenerating)
+                                Positioned(
+                                  top: 100,
+                                  bottom: 100,
+                                  right: compact ? 52 : 66,
+                                  width: 52,
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: SizedBox(
+                                      height: math.min(
+                                        362,
+                                        math.max(
+                                          1,
+                                          constraints.maxHeight - 200,
+                                        ),
+                                      ),
+                                      child: NovelQuickItemBar(
+                                        axis: Axis.vertical,
+                                        items: controller.inventory.storyItems,
+                                        selectedId:
+                                            controller.interactionItem?.id ??
+                                            '',
+                                        enabled: !controller.isSceneTalking,
+                                        onSelected: (item) {
+                                          final next =
+                                              controller.interactionItem?.id ==
+                                                  item.id
+                                              ? null
+                                              : item;
+                                          setState(() {
+                                            if (_targetSceneActor != null)
+                                              _actorInputMode = 'interaction';
+                                          });
+                                          controller.referenceInteractionItem(
+                                            next,
+                                          );
+                                        },
+                                        onDragging: (value) {
+                                          if (mounted)
+                                            setState(
+                                              () => _itemDragging = value,
+                                            );
+                                        },
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            if (_primaryTab == _NovelPrimaryTab.story &&
-                                controller.storyStarted &&
-                                !controller.isCinematic &&
-                                !keyboardActive &&
-                                !controller.isGenerating &&
-                                !_sceneArrivalActive &&
-                                !_battleOpen &&
-                                !_endingOpen &&
-                                _sceneBarks.isNotEmpty)
-                              Positioned.fill(
-                                child: IgnorePointer(
-                                  ignoring: isExploring,
-                                  child: NovelSceneBarkLayer(
-                                    barks: _sceneBarks,
-                                    enabled: true,
-                                    bottomReserve: 0,
-                                    onBarkTap: _handleSceneBarkTap,
+                              if (_itemDragging)
+                                Positioned(
+                                  top: 80,
+                                  right: 20,
+                                  child: NovelItemCancelTarget(),
+                                ),
+                              if (_itemDragging)
+                                const Positioned.fill(
+                                  child: NovelItemDragGuide(),
+                                ),
+                              if (_primaryTab == _NovelPrimaryTab.story &&
+                                  controller.storyStarted &&
+                                  !controller.isCinematic &&
+                                  !keyboardActive &&
+                                  !controller.isGenerating &&
+                                  !_sceneArrivalActive &&
+                                  !_battleOpen &&
+                                  !_endingOpen &&
+                                  !_explorationSceneLoaded &&
+                                  !_inputFocusNode.hasFocus &&
+                                  !controller.isSceneTalking &&
+                                  !controller.isSceneConversationPlaying &&
+                                  _sceneBarks.isNotEmpty)
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    ignoring: isExploring,
+                                    child: NovelSceneBarkLayer(
+                                      barks: _sceneBarks,
+                                      enabled: true,
+                                      bottomReserve: 0,
+                                      onBarkTap: _handleSceneBarkTap,
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-
-                  if (_primaryTab == _NovelPrimaryTab.story &&
-                      controller.storyStarted &&
-                      !controller.isCinematic)
-                    Positioned.fill(
-                      child: RepaintBoundary(
-                        child: NovelDamageFeedbackOverlay(
-                          hp: controller.protagonistHp,
-                        ),
-                      ),
-                    ),
-
-                  if (controller.storyStarted && !controller.isCinematic)
-                    for (final tab in const <_NovelPrimaryTab>[
-                      _NovelPrimaryTab.characters,
-                      _NovelPrimaryTab.team,
-                      _NovelPrimaryTab.inventory,
-                      _NovelPrimaryTab.journey,
-                      _NovelPrimaryTab.world,
-                    ])
-                      if (_mountedPrimaryTabs.contains(tab))
-                        Positioned.fill(
-                          key: ValueKey<String>('novel-primary-${tab.name}'),
-                          child: Offstage(
-                            offstage: _primaryTab != tab,
-                            child: TickerMode(
-                              enabled: _primaryTab == tab,
-                              child: _buildPrimaryArchiveTab(tab),
-                            ),
-                          ),
-                        ),
-
-                  if (showBottomNav)
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      width: desktopMode ? 126.0 : 104.0,
-                      height: desktopMode ? 520.0 : 432.0,
-                      child: IgnorePointer(
-                        child: ShaderMask(
-                          blendMode: BlendMode.dstIn,
-                          shaderCallback: (bounds) => const LinearGradient(
-                            begin: Alignment.bottomCenter,
-                            end: Alignment.topCenter,
-                            colors: <Color>[
-                              Colors.white,
-                              Colors.white,
-                              Color(0xD9FFFFFF),
-                              Color(0x66FFFFFF),
-                              Color(0x00FFFFFF),
                             ],
-                            stops: <double>[0, .52, .70, .88, 1],
-                          ).createShader(bounds),
-                          child: const DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.centerRight,
-                                end: Alignment.centerLeft,
-                                colors: <Color>[
-                                  Color(0x78000000),
-                                  Color(0x56000000),
-                                  Color(0x30000000),
-                                  Color(0x12000000),
-                                  Color(0x00000000),
-                                ],
-                                stops: <double>[0, .22, .48, .74, 1],
+                          );
+                        },
+                      ),
+                    ),
+
+                    if (_primaryTab == _NovelPrimaryTab.story &&
+                        controller.storyStarted &&
+                        !controller.isCinematic)
+                      Positioned.fill(
+                        child: RepaintBoundary(
+                          child: NovelDamageFeedbackOverlay(
+                            hp: controller.protagonistHp,
+                          ),
+                        ),
+                      ),
+
+                    if (controller.storyStarted && !controller.isCinematic)
+                      for (final tab in const <_NovelPrimaryTab>[
+                        _NovelPrimaryTab.characters,
+                        _NovelPrimaryTab.team,
+                        _NovelPrimaryTab.inventory,
+                        _NovelPrimaryTab.world,
+                      ])
+                        if (_mountedPrimaryTabs.contains(tab))
+                          Positioned.fill(
+                            key: ValueKey<String>('novel-primary-${tab.name}'),
+                            child: Offstage(
+                              offstage: _primaryTab != tab,
+                              child: TickerMode(
+                                enabled: _primaryTab == tab,
+                                child: _buildPrimaryArchiveTab(tab),
+                              ),
+                            ),
+                          ),
+
+                    if (showBottomNav)
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        width: desktopMode ? 126.0 : 104.0,
+                        height: desktopMode ? 520.0 : 432.0,
+                        child: IgnorePointer(
+                          child: ShaderMask(
+                            blendMode: BlendMode.dstIn,
+                            shaderCallback: (bounds) => const LinearGradient(
+                              begin: Alignment.bottomCenter,
+                              end: Alignment.topCenter,
+                              colors: <Color>[
+                                Colors.white,
+                                Colors.white,
+                                Color(0xD9FFFFFF),
+                                Color(0x66FFFFFF),
+                                Color(0x00FFFFFF),
+                              ],
+                              stops: <double>[0, .52, .70, .88, 1],
+                            ).createShader(bounds),
+                            child: const DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.centerRight,
+                                  end: Alignment.centerLeft,
+                                  colors: <Color>[
+                                    Color(0x78000000),
+                                    Color(0x56000000),
+                                    Color(0x30000000),
+                                    Color(0x12000000),
+                                    Color(0x00000000),
+                                  ],
+                                  stops: <double>[0, .22, .48, .74, 1],
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
 
-                  if (showBottomNav)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: SafeArea(
-                        top: false,
-                        child: NovelBottomArchiveBar(
-                          desktopMode: desktopMode,
-                          selectedIndex: switch (_primaryTab) {
-                            _NovelPrimaryTab.characters => 1,
-                            _NovelPrimaryTab.team => 2,
-                            _NovelPrimaryTab.inventory => 3,
-                            _NovelPrimaryTab.journey => 4,
-                            _NovelPrimaryTab.world => 5,
-                            _ => 0, 
-                          },
-                          onSelected: (index) {
-                            final tab = switch(index) {
-                              1 => _NovelPrimaryTab.characters,
-                              2 => _NovelPrimaryTab.team,
-                              3 => _NovelPrimaryTab.inventory,
-                              4 => _NovelPrimaryTab.journey,
-                              5 => _NovelPrimaryTab.world,
-                              _ => _NovelPrimaryTab.story,
-                            };
-                            _selectPrimaryTab(tab);
-                          },
+                    if (showBottomNav)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: SafeArea(
+                          top: false,
+                          child: NovelBottomArchiveBar(
+                            desktopMode: desktopMode,
+                            selectedIndex: switch (_primaryTab) {
+                              _NovelPrimaryTab.characters => 1,
+                              _NovelPrimaryTab.team => 2,
+                              _NovelPrimaryTab.inventory => 3,
+                              _NovelPrimaryTab.journey => 4,
+                              _NovelPrimaryTab.world => 5,
+                              _ => isExploring ? 0 : 4,
+                            },
+                            onSelected: (index) {
+                              if (index == 0 || index == 4) {
+                                _showMainView(exploring: index == 0);
+                                return;
+                              }
+                              final tab = switch (index) {
+                                1 => _NovelPrimaryTab.characters,
+                                2 => _NovelPrimaryTab.team,
+                                3 => _NovelPrimaryTab.inventory,
+                                4 => _NovelPrimaryTab.journey,
+                                5 => _NovelPrimaryTab.world,
+                                _ => _NovelPrimaryTab.story,
+                              };
+                              _selectPrimaryTab(tab);
+                            },
+                          ),
                         ),
                       ),
-                    ),
 
-                  // 最顶层的公共摇杆，与剧情和输入框完全共存
-                  // 最顶层的公共摇杆，与剧情和输入框完全共存
-                  if (canExitStory && _primaryTab == _NovelPrimaryTab.story)
-                    AnimatedPositioned(
-                      duration: const Duration(milliseconds: 250),
-                      curve: Curves.easeOutCubic,
-                      left: 84, 
-                      bottom: 48 + MediaQuery.paddingOf(context).bottom,
-                      child: AnimatedOpacity(
-                        opacity: 1.0,
+                    // 移动输入只属于探索场景，插画剧情页不显示轮盘。
+                    if (explorationActive)
+                      AnimatedPositioned(
                         duration: const Duration(milliseconds: 250),
-                        child: NovelExplorationJoystick(
-                          onChanged: (val) {
-                            _joystickIntent.value = val;
-                            if (val != Offset.zero && !_joystickTouched) {
-                              setState(() => _joystickTouched = true);
-                              FocusManager.instance.primaryFocus?.unfocus();
-                            }
-                          },
-                          onActiveChanged: (val) {
-                            _joystickActive.value = val;
-                            if (val && !_joystickTouched) {
-                              setState(() => _joystickTouched = true);
-                              FocusManager.instance.primaryFocus?.unfocus();
-                            }
-                          },
+                        curve: Curves.easeOutCubic,
+                        left: 84,
+                        bottom: 48 + MediaQuery.paddingOf(context).bottom,
+                        child: AnimatedOpacity(
+                          opacity: 1.0,
+                          duration: const Duration(milliseconds: 250),
+                          child: NovelExplorationJoystick(
+                            onChanged: (val) {
+                              _joystickIntent.value = val;
+                              if (val != Offset.zero && !_joystickTouched) {
+                                setState(() => _joystickTouched = true);
+                                FocusManager.instance.primaryFocus?.unfocus();
+                              }
+                            },
+                            onActiveChanged: (val) {
+                              _joystickActive.value = val;
+                              if (val && !_joystickTouched) {
+                                setState(() => _joystickTouched = true);
+                                FocusManager.instance.primaryFocus?.unfocus();
+                              }
+                            },
+                          ),
                         ),
                       ),
-                    ),
 
-                  if (_primaryTab == _NovelPrimaryTab.story &&
-                      controller.showStoryBrewing)
-                    const NovelBrewingOverlay(),
+                    if (_primaryTab == _NovelPrimaryTab.story &&
+                        controller.showStoryBrewing)
+                      const NovelBrewingOverlay(),
 
-                  if (_primaryTab == _NovelPrimaryTab.story &&
-                      controller.storyStarted &&
-                      controller.hudEvent != null &&
-                      controller.hudEvent!.kind != 'affection' &&
-                      controller.hudEvent!.kind != 'score' &&
-                      !(controller.hudEvent!.kind == 'milestone' &&
-                          controller.hudEvent!.title.trim() == '目标更新'))
-                    KeyedSubtree(
-                      key: ValueKey<int>(controller.hudEvent!.id),
-                      child: NovelHudEventOverlay(event: controller.hudEvent!),
-                    ),
+                    if (_primaryTab == _NovelPrimaryTab.story &&
+                        controller.storyStarted &&
+                        controller.hudEvent != null &&
+                        controller.hudEvent!.kind != 'affection' &&
+                        controller.hudEvent!.kind != 'score' &&
+                        !(controller.hudEvent!.kind == 'milestone' &&
+                            controller.hudEvent!.title.trim() == '目标更新'))
+                      KeyedSubtree(
+                        key: ValueKey<int>(controller.hudEvent!.id),
+                        child: NovelHudEventOverlay(
+                          event: controller.hudEvent!,
+                        ),
+                      ),
 
-                  if (controller.isInitializing)
-                    ColoredBox(
-                      color: Colors.black.withOpacity(.58),
-                      child: const Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Color(0xB3FFFFFF),
+                    if (controller.isInitializing)
+                      ColoredBox(
+                        color: Colors.black.withOpacity(.58),
+                        child: const Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Color(0xB3FFFFFF),
+                                ),
                               ),
-                            ),
-                            SizedBox(height: 14),
-                            Text('正在载入世界…', style: TextStyle(color: NovelPalette.text, letterSpacing: 2)),
-                          ],
+                              SizedBox(height: 14),
+                              Text(
+                                '正在载入世界…',
+                                style: TextStyle(
+                                  color: NovelPalette.text,
+                                  letterSpacing: 2,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  if (controller.showDice && controller.diceRoll != null)
-                    IgnorePointer(child: NovelDiceOverlay(roll: controller.diceRoll!)),
-                  if (controller.timeSkipLabel.isNotEmpty)
-                    NovelTimeSkipOverlay(
-                      label: controller.timeSkipLabel,
-                      onDismiss: controller.dismissTimeSkip,
-                    ),
-                  if (controller.showEndingIntro)
-                    GestureDetector(
-                      onTap: () {
-                        controller.showEndingIntro = false;
-                        controller.clearMessages();
-                      },
-                      child: const ColoredBox(
-                        color: Colors.black,
-                        child: Center(
-                          child: Text(
-                            '故事走向终章',
-                            style: TextStyle(
-                              color: NovelPalette.text,
-                              fontSize: 18,
-                              letterSpacing: 5,
+                    if (controller.showDice && controller.diceRoll != null)
+                      IgnorePointer(
+                        child: NovelDiceOverlay(roll: controller.diceRoll!),
+                      ),
+                    if (controller.timeSkipLabel.isNotEmpty)
+                      NovelTimeSkipOverlay(
+                        label: controller.timeSkipLabel,
+                        onDismiss: controller.dismissTimeSkip,
+                      ),
+                    if (controller.showEndingIntro)
+                      GestureDetector(
+                        onTap: () {
+                          controller.showEndingIntro = false;
+                          controller.clearMessages();
+                        },
+                        child: const ColoredBox(
+                          color: Colors.black,
+                          child: Center(
+                            child: Text(
+                              '故事走向终章',
+                              style: TextStyle(
+                                color: NovelPalette.text,
+                                fontSize: 18,
+                                letterSpacing: 5,
+                              ),
                             ),
                           ),
                         ),
                       ),
+                    if (!loadFailed || !controller.insufficientBalance)
+                      NovelStatusBanner(
+                        message: loadFailed
+                            ? '网络连接异常，正在自动重连…'
+                            : hasRuntimeSceneError
+                            ? _sceneRecoveryStatusMessage
+                            : controller.infoMessage,
+                        isError: loadFailed || hasRuntimeSceneError,
+                        onDismiss: hasRuntimeSceneError
+                            ? _dismissSceneRecoveryStatus
+                            : controller.clearMessages,
+                      ),
+                    Positioned.fill(
+                      child: NovelSleepOverlay(
+                        visible: controller.sleepTransitionVisible,
+                        opacity: controller.sleepOverlayOpacity,
+                        cancellable: controller.sleepCancellable,
+                        onCancel: controller.cancelSleep,
+                      ),
                     ),
-                  if (!loadFailed || !controller.insufficientBalance)
-                    NovelStatusBanner(
-                      message: loadFailed
-                          ? '网络连接异常，正在自动重连…'
-                          : hasRuntimeSceneError
-                              ? _sceneRecoveryStatusMessage
-                              : controller.infoMessage,
-                      isError: loadFailed || hasRuntimeSceneError,
-                      onDismiss: hasRuntimeSceneError
-                          ? _dismissSceneRecoveryStatus
-                          : controller.clearMessages,
-                    ),
-                ],
-              ),
-            );
-
-            final sizedGame = MediaQuery(
-              data: effectiveMedia,
-              child: gameScaffold,
-            );
-
-            if (previewingPhoneOnDesktop) {
-              return ColoredBox(
-                color: controller.settings.backgroundColor,
-                child: Center(
-                  child: SizedBox(
-                    width: mobilePreviewSize.width,
-                    height: mobilePreviewSize.height,
-                    child: ClipRect(child: sizedGame),
-                  ),
+                  ],
                 ),
               );
-            }
-            return sizedGame;
-          },
-        );
-      },
+
+              final sizedGame = MediaQuery(
+                data: effectiveMedia,
+                child: gameScaffold,
+              );
+
+              if (previewingPhoneOnDesktop) {
+                return ColoredBox(
+                  color: controller.settings.backgroundColor,
+                  child: Center(
+                    child: SizedBox(
+                      width: mobilePreviewSize.width,
+                      height: mobilePreviewSize.height,
+                      child: ClipRect(child: sizedGame),
+                    ),
+                  ),
+                );
+              }
+              return sizedGame;
+            },
+          );
+        },
+      ),
     );
   }
 }
@@ -2919,7 +3672,7 @@ class _NovelSceneTimeStamp extends StatelessWidget {
                   fontFamily: 'WenJinMinchoP0',
                   fontSize: shortWide ? 10.4 : (compact ? 11.0 : 11.7),
                   height: 1.05,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w900,
                   letterSpacing: .48,
                   shadows: const <Shadow>[
                     Shadow(
@@ -2927,10 +3680,7 @@ class _NovelSceneTimeStamp extends StatelessWidget {
                       blurRadius: 6,
                       offset: Offset(0, 1),
                     ),
-                    Shadow(
-                      color: Color(0x52000000),
-                      blurRadius: 12,
-                    ),
+                    Shadow(color: Color(0x52000000), blurRadius: 12),
                   ],
                 ),
               ),
@@ -2946,7 +3696,7 @@ class _NovelSceneTimeStamp extends StatelessWidget {
                     fontFamily: 'WenJinMinchoP0',
                     fontSize: shortWide ? 8.5 : (compact ? 9.0 : 9.5),
                     height: 1.0,
-                    fontWeight: FontWeight.w500,
+                    fontWeight: FontWeight.w800,
                     letterSpacing: 1.18,
                     shadows: const <Shadow>[
                       Shadow(
@@ -2989,17 +3739,28 @@ class _FatalError extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                const Icon(Icons.cloud_off_rounded, color: NovelPalette.danger, size: 40),
+                const Icon(
+                  Icons.cloud_off_rounded,
+                  color: NovelPalette.danger,
+                  size: 40,
+                ),
                 const SizedBox(height: 18),
                 const Text(
                   '世界暂时无法载入',
-                  style: TextStyle(color: NovelPalette.text, fontSize: 21, fontWeight: FontWeight.w800),
+                  style: TextStyle(
+                    color: NovelPalette.text,
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Text(
                   message,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: NovelPalette.muted, height: 1.6),
+                  style: const TextStyle(
+                    color: NovelPalette.muted,
+                    height: 1.6,
+                  ),
                 ),
                 const SizedBox(height: 24),
                 Row(
@@ -3008,7 +3769,10 @@ class _FatalError extends StatelessWidget {
                     TextButton(onPressed: onBack, child: const Text('打开菜单')),
                     const SizedBox(width: 10),
                     FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: NovelPalette.accent, foregroundColor: NovelPalette.accentDark),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: NovelPalette.accent,
+                        foregroundColor: NovelPalette.accentDark,
+                      ),
                       onPressed: onRetry,
                       child: const Text('重新载入'),
                     ),
@@ -3158,6 +3922,7 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
 
   Set<String>? _preloadingUrlsStore;
   String? _displayedStoryboardUrlStore;
+  int _displayedStoryboardPanelIndex = -1;
   String? _displayedStoryboardTurnIdStore;
   int? _promoteTokenStore;
   String? _promotingUrlStore;
@@ -3166,8 +3931,7 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
   Map<String, int> get _promoteFailureCounts =>
       _promoteFailureCountsStore ??= <String, int>{};
 
-  Set<String> get _preloadingUrls =>
-      _preloadingUrlsStore ??= <String>{};
+  Set<String> get _preloadingUrls => _preloadingUrlsStore ??= <String>{};
 
   String get _displayedStoryboardUrl =>
       _displayedStoryboardUrlStore?.trim() ?? '';
@@ -3208,6 +3972,7 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
       _promoteToken += 1;
       _promotingUrl = '';
       _displayedStoryboardUrl = '';
+      _displayedStoryboardPanelIndex = -1;
       _displayedStoryboardTurnId = widget.controller.currentStoryboardTurnId;
       _preloadedUrls.clear();
       _preloadingUrls.clear();
@@ -3225,8 +3990,16 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
 
   void _syncVisualState() {
     final controller = widget.controller;
-    // Keep the last successful CG while the next turn is written/generated.
-    // Floor updates belong to the exploration layer and never clear this stage.
+    final currentTurnId = controller.currentStoryboardTurnId.trim();
+    if (_displayedStoryboardTurnId != currentTurnId) {
+      _promoteToken += 1;
+      _promotingUrl = '';
+      _displayedStoryboardUrl = '';
+      _displayedStoryboardPanelIndex = -1;
+      _displayedStoryboardTurnId = currentTurnId;
+      if (mounted) setState(() {});
+    }
+    // Until this turn has its own image, show the movable scene underneath.
     if (controller.isGenerating) {
       if (_promotingUrl.isNotEmpty) {
         _promoteToken += 1;
@@ -3234,14 +4007,8 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
       }
       return;
     }
-    final currentTurnId = controller.currentStoryboardTurnId.trim();
-    if (_displayedStoryboardTurnId != currentTurnId) {
-      _promoteToken += 1;
-      _promotingUrl = '';
-      _displayedStoryboardTurnId = currentTurnId;
-    }
-
-    final currentCandidate = controller.currentStoryboardDisplayCandidateUrl.trim();
+    final currentCandidate = controller.currentStoryboardDisplayCandidateUrl
+        .trim();
     final currentReadyImage = controller.currentStoryboardReadyImageUrl.trim();
     final hasTimeline = controller.currentStoryboardShots.isNotEmpty;
     final currentSheetUrls = controller.currentStoryboardSheetUrls;
@@ -3251,8 +4018,8 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
     final preferredCandidate = currentCandidate.isNotEmpty
         ? currentCandidate
         : ((!hasTimeline || (!controller.hasNext && singleReadyCurrentTurn))
-            ? currentReadyImage
-            : '');
+              ? currentReadyImage
+              : '');
     if (preferredCandidate.isNotEmpty &&
         preferredCandidate != _displayedStoryboardUrl) {
       unawaited(_promoteStoryboard(preferredCandidate));
@@ -3282,9 +4049,13 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
       final thumb = NovelImageProvider.thumb(clean);
       if (thumb != null) {
         Object? thumbError;
-        await precacheImage(thumb, context, onError: (error, stack) {
-          thumbError = error;
-        });
+        await precacheImage(
+          thumb,
+          context,
+          onError: (error, stack) {
+            thumbError = error;
+          },
+        );
         thumbReady = thumbError == null;
       }
       if (!mounted) {
@@ -3296,9 +4067,13 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
         unawaited(precacheImage(full, context, onError: (error, stack) {}));
       } else {
         Object? loadError;
-        await precacheImage(full, context, onError: (error, stack) {
-          loadError = error;
-        });
+        await precacheImage(
+          full,
+          context,
+          onError: (error, stack) {
+            loadError = error;
+          },
+        );
         if (loadError != null) throw loadError!;
       }
     } catch (error) {
@@ -3311,14 +4086,16 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
       if (attempt <= 2) {
         Future<void>.delayed(const Duration(milliseconds: 900), () {
           if (!mounted || _displayedStoryboardUrl == clean) return;
-          final current = widget.controller.currentStoryboardDisplayCandidateUrl.trim();
+          final current = widget.controller.currentStoryboardDisplayCandidateUrl
+              .trim();
           final ready = widget.controller.currentStoryboardReadyImageUrl.trim();
           if (current == clean || ready == clean) _scheduleVisualSync();
         });
       }
       return;
     }
-    if (!mounted || token != _promoteToken ||
+    if (!mounted ||
+        token != _promoteToken ||
         expectedSession != _sessionKey ||
         expectedTurn != widget.controller.currentStoryboardTurnId.trim() ||
         widget.controller.isGenerating) {
@@ -3327,13 +4104,16 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
     }
 
     if (_promotingUrl == clean) _promotingUrl = '';
-    debugPrint('[NovelImageTiming] storyboard promoted ms=${watch.elapsedMilliseconds}');
+    debugPrint(
+      '[NovelImageTiming] storyboard promoted ms=${watch.elapsedMilliseconds}',
+    );
     _promoteFailureCounts.remove(clean);
     _preloadedUrls.add(clean);
     _preloadingUrls.remove(clean);
     setState(() {
       _displayedStoryboardUrl = clean;
-      _displayedStoryboardTurnId = widget.controller.currentStoryboardTurnId.trim();
+      _displayedStoryboardTurnId = widget.controller.currentStoryboardTurnId
+          .trim();
     });
   }
 
@@ -3358,9 +4138,13 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
           unawaited(precacheImage(thumb, context, onError: (error, stack) {}));
         }
         var failed = false;
-        precacheImage(NovelImageProvider.network(url), context, onError: (error, stack) {
-          failed = true;
-        }).then((_) {
+        precacheImage(
+          NovelImageProvider.network(url),
+          context,
+          onError: (error, stack) {
+            failed = true;
+          },
+        ).then((_) {
           _preloadingUrls.remove(url);
           if (!mounted || failed) return;
           _preloadedUrls.add(url);
@@ -3381,21 +4165,29 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
         ? previewUrl
         : displayedStoryboardUrl;
 
-    final Widget visual = hasMemoryPreview || selectedUrl.isNotEmpty
-        ? NovelWorldBackground(
-            url: hasMemoryPreview ? '' : selectedUrl,
-            memoryBytes: hasMemoryPreview ? previewBytes : null,
-            memoryCacheKey:
-                hasMemoryPreview ? widget.backgroundPreviewCacheKey : '',
-            parallaxStrength: widget.parallaxStrength,
-            fallbackAsset: widget.fallbackAsset,
-            storyboardMode: !hasMemoryPreview && previewUrl.isEmpty && displayedStoryboardUrl.isNotEmpty,
-            characterPresent: false,
-            isGenerating: controller.isGenerating,
-            weatherEffect: widget.weatherEffect,
-            timePeriod: widget.timePeriod,
-          )
-        : _NovelStoryboardPlaceholder(fallbackAsset: widget.fallbackAsset);
+    if (!hasMemoryPreview && selectedUrl.isEmpty) {
+      return const SizedBox.expand();
+    }
+
+    if (displayedStoryboardUrl == controller.currentStoryboardDisplayCandidateUrl) {
+      _displayedStoryboardPanelIndex = controller.currentStoryboardPanelIndex;
+    }
+    final Widget visual = NovelWorldBackground(
+      url: hasMemoryPreview ? '' : selectedUrl,
+      memoryBytes: hasMemoryPreview ? previewBytes : null,
+      memoryCacheKey: hasMemoryPreview ? widget.backgroundPreviewCacheKey : '',
+      parallaxStrength: widget.parallaxStrength,
+      fallbackAsset: widget.fallbackAsset,
+      storyboardMode:
+          !hasMemoryPreview &&
+          previewUrl.isEmpty &&
+          displayedStoryboardUrl.isNotEmpty,
+      storyboardPanelIndex: _displayedStoryboardPanelIndex,
+      characterPresent: false,
+      isGenerating: controller.isGenerating,
+      weatherEffect: widget.weatherEffect,
+      timePeriod: widget.timePeriod,
+    );
 
     return Stack(
       fit: StackFit.expand,
@@ -3417,35 +4209,6 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
             ),
           ),
         ),
-      ],
-    );
-  }
-}
-
-class _NovelStoryboardPlaceholder extends StatelessWidget {
-  const _NovelStoryboardPlaceholder({
-    super.key,
-    required this.fallbackAsset,
-  });
-
-  final String fallbackAsset;
-
-  @override
-  Widget build(BuildContext context) {
-    final asset = fallbackAsset.trim();
-    return Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        const ColoredBox(color: Color(0xFF090A0C)),
-        if (asset.isNotEmpty)
-          Opacity(
-            opacity: .16,
-            child: Image.asset(
-              asset,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-            ),
-          ),
       ],
     );
   }
