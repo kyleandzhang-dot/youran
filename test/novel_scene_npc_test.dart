@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_scene_npc.dart';
+import 'package:youran_ai/features/novel/novel_scene_scale.dart';
 import 'package:youran_ai/features/novel/novel_backend.dart';
 import 'package:youran_ai/features/novel/novel_sheets.dart';
 import 'package:youran_ai/features/novel/novel_game_controller.dart';
@@ -14,6 +15,22 @@ class _UnusedBackend implements NovelBackend {
 }
 
 class _SceneController extends ChangeNotifier implements NovelGameController {
+  @override
+  int get protagonistHp => 100;
+  @override
+  double get survivalMovementMultiplier => 1.0;
+  @override
+  bool get isSurvivalActionBusy => false;
+  @override
+  String get playerScenePose => 'stand';
+  @override
+  JsonMap get playerPoseAssets => {};
+  @override
+  NovelInventoryData get inventory => const NovelInventoryData();
+  @override
+  void recordSceneSpatialSnapshot(JsonMap value) {}
+  @override
+  Future<void> acknowledgeSceneCharacterMotion(JsonMap motion) async {}
 
   @override
   NovelStoryClock storyClock = const NovelStoryClock(period: 'noon');
@@ -203,7 +220,7 @@ void main() {
     Widget page(String pose, {bool speech = true}) => MaterialApp(home: Scaffold(body: NovelExplorationPage(
       backend: _UnusedBackend(), controller: controller, asLayer: true, canExitStory: true,
       speechEnabled: speech, onCharacterTap: (value) => tapped = value['character_id'] as String?,
-      sceneCharacters: [{'id': '2', 'name': '郑海生', 'portrait_url': 'assets/images/portrait_female.png',
+      sceneCharacters: [{'id': '12', 'name': '郑海生', 'portrait_url': 'assets/images/portrait_female.png',
         'scene_behavior': {'pose': pose, 'scene_id': 'scene-a', 'source_turn': 10,
           'lines': [{'text': '脚下湿滑，小心一些。', 'trigger': 'idle'}]},
         'pose_assets': {'sit': {'url': 'assets/images/portrait_female.png'},
@@ -240,8 +257,21 @@ void main() {
     final dynamic painter = tester.widget<CustomPaint>(canvas).painter;
     final Offset foot = painter.metrics.project(position.dx, position.dy, .03);
     final box = tester.renderObject<RenderBox>(canvas);
-    await tester.tapAt(box.localToGlobal(foot - const Offset(0, 30)));
-    expect(tapped, '2');
+    // Sitting sprites have a different silhouette from standing sprites.
+    final standingSize = Size(npc().image.width.toDouble(), npc().image.height.toDouble());
+    final drawSize = novelSceneStandingSize(
+      canvasSize: painter.metrics.canvasSize, imageSize: standingSize,
+      groundWidth: painter.metrics.groundWidth, sideScroll: painter.metrics.sideScroll,
+      stage: const {},
+    );
+    final poseBounds = novelScenePoseRect(
+      ground: foot, standingSize: standingSize,
+      spriteSize: Size(npc().poseImage.width.toDouble(), npc().poseImage.height.toDouble()),
+      standingDrawWidth: drawSize.width, pose: 'sit',
+    );
+    await tester.tapAt(box.localToGlobal(poseBounds.center));
+    await tester.pump();
+    expect(tapped, '12');
     await tester.pumpWidget(page('stand', speech: false));
     novelDevCharacterPosePreview.value = 'crouch';
     for (var i = 0; i < 30 && npc().pose != 'crouch'; i++) {
