@@ -36,10 +36,10 @@ class NovelTeamTab extends StatelessWidget {
 
 const Color _characterInk = Color(0xFF171B22);
 const Color _characterInkSoft = Color(0xFF242A33);
-const Color _characterBlue = Color(0xFF76B900);
-const Color _characterBlueBright = Color(0xFF92D126);
-const Color _characterGold = Color(0xFF76B900);
-const Color _characterGoldSoft = Color(0xFF679E0B);
+const Color _characterBlue = NovelPalette.accent;
+const Color _characterBlueBright = NovelPalette.accent;
+const Color _characterGold = NovelPalette.accent;
+const Color _characterGoldSoft = NovelPalette.accentDeep;
 const Color _characterText = Color(0xFFFFFFFF);
 const Color _characterTextSoft = Color(0xFFE0E0E0);
 const Color _characterTextMuted = Color(0x80FFFFFF);

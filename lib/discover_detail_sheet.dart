@@ -1,10 +1,12 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'dream_theme.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'app_shared.dart';
+import 'world_cover.dart';
 import 'api/api_client.dart';
 import 'api/store_api.dart';
 
@@ -55,11 +57,11 @@ class DiscoverDetailWindow extends StatefulWidget {
 }
 
 class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
-  static const Color _pageBg = Color(0xFF08090B);
-  static const Color _surface = Color(0xFF0D0E10);
-  static const Color _surfaceStrong = Color(0xFF151619);
-  static const Color _accent = Color(0xFFE7E4DC);
-  static const Color _hairline = Color(0x24FFFFFF);
+  static Color get _pageBg => DreamTheme.page;
+  static Color get _surface => DreamTheme.light ? Colors.white : const Color(0xFF0D0E10);
+  static Color get _surfaceStrong => DreamTheme.light ? DreamTheme.field : const Color(0xFF151619);
+  static Color get _accent => DreamTheme.light ? DreamTheme.ink : const Color(0xFFE7E4DC);
+  static Color get _hairline => DreamTheme.line;
   static const Color _danger = Color(0xFFE0554A);
 
   OverlayEntry? _currentToast;
@@ -268,13 +270,13 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                           const Icon(Icons.error_outline, size: 16, color: Color(0xFFE0554A)),
                           const SizedBox(width: 8),
                         ] else ...[
-                          const Icon(Icons.check_circle_outline, size: 16, color: Colors.white),
+                          Icon(Icons.check_circle_outline, size: 16, color: DreamTheme.ink),
                           const SizedBox(width: 8),
                         ],
                         Text(
                           message,
                           style: TextStyle(
-                            color: isError ? const Color(0xFFE0554A) : Colors.white,
+                            color: isError ? const Color(0xFFE0554A) : DreamTheme.ink,
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
                           ),
@@ -610,17 +612,17 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
         backgroundColor: _surfaceStrong,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
-          side: const BorderSide(color: _hairline, width: .8),
+          side: BorderSide(color: _hairline, width: .8),
         ),
-        title: const Text('删除评论', style: TextStyle(color: AppColors.textOnDark, fontSize: 16, fontWeight: FontWeight.w600)),
-        content: const Text(
+        title: Text('删除评论', style: TextStyle(color: DreamTheme.text, fontSize: 16, fontWeight: FontWeight.w600)),
+        content: Text(
           '确定要删除这条评论吗？',
-          style: TextStyle(color: AppColors.textOnDarkMuted),
+          style: TextStyle(color: DreamTheme.muted),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消', style: TextStyle(color: AppColors.textOnDarkMuted)),
+            child: Text('取消', style: TextStyle(color: DreamTheme.muted)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
@@ -890,10 +892,17 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
     );
   }
 
+  Widget _cover([String url = '']) => WorldCover(
+    title: widget.title,
+    url: url,
+    pixelWidth: 1080,
+    fit: BoxFit.contain,
+  );
+
   Widget _buildMediaArea() {
     final media = _mediaItems;
     if (media.isEmpty) {
-      return AspectRatio(aspectRatio: 1, child: _errorPlaceholder());
+      return AspectRatio(aspectRatio: 1, child: _cover());
     }
 
     return Stack(
@@ -916,7 +925,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                       imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                       child: _image(CdnUtil.resize(item.url, width: 200), fit: BoxFit.cover, opacity: 0.4),
                     ),
-                    _image(CdnUtil.resize(item.url, width: 1080), fit: BoxFit.contain), 
+                    _cover(item.url),
                   ],
                 ),
               );
@@ -983,7 +992,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
 
   Widget _buildLandscapeMediaPane() {
     final media = _mediaItems;
-    if (media.isEmpty) return _errorPlaceholder();
+    if (media.isEmpty) return _cover();
 
     final compact = _compactLandscape(context);
     return ColoredBox(
@@ -1018,10 +1027,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                         compact ? 12 : 22,
                         compact ? 8 : 18,
                       ),
-                      child: _image(
-                        CdnUtil.resize(item.url, width: 1080),
-                        fit: BoxFit.contain,
-                      ),
+                      child: _cover(item.url),
                     ),
                   ],
                 ),
@@ -1126,11 +1132,11 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
 
   Widget _errorPlaceholder() {
     return Container(
-      color: Colors.white.withOpacity(0.02),
+      color: DreamTheme.ink.withOpacity(0.02),
       alignment: Alignment.center,
-      child: const Icon(
+      child: Icon(
         Icons.image_outlined,
-        color: AppColors.textOnDarkMuted,
+        color: DreamTheme.muted,
         size: 40,
       ),
     );
@@ -1187,7 +1193,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
               borderRadius: BorderRadius.circular(4),
               border: Border.all(color: _hairline, width: .8),
             ),
-            child: Icon(icon, size: 20, color: AppColors.textOnDark),
+            child: Icon(icon, size: 20, color: DreamTheme.text),
           ),
         ),
       ),
@@ -1219,9 +1225,9 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
           Text(
             title,
             style: TextStyle(
-              color: AppColors.textOnDark,
-              fontSize: compact ? 19 : 24,
-              fontWeight: FontWeight.w700,
+              color: DreamTheme.text,
+              fontSize: compact ? 20 : 28,
+              fontFamily: 'WenJinMinchoP0',
               height: compact ? 1.2 : 1.3,
             ),
           ),
@@ -1247,7 +1253,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: AppColors.textOnDark,
+                    color: DreamTheme.text,
                     fontSize: compact ? 12 : 14,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1280,7 +1286,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
             Text(
               _formatDate(detail!.createdAt),
               style: TextStyle(
-                color: AppColors.textOnDarkMuted,
+                color: DreamTheme.muted,
                 fontSize: compact ? 10.5 : 12,
               ),
             ),
@@ -1290,7 +1296,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
             Text(
               description,
               style: TextStyle(
-                color: AppColors.textOnDark.withOpacity(0.85),
+                color: DreamTheme.text.withOpacity(0.85),
                 fontSize: compact ? 13 : 15,
                 height: compact ? 1.45 : 1.6,
               ),
@@ -1303,9 +1309,9 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
 
   Widget _avatarPlaceholder() {
     return Container(
-      color: Colors.white.withOpacity(0.04),
+      color: DreamTheme.ink.withOpacity(0.04),
       alignment: Alignment.center,
-      child: const Icon(Icons.person, size: 14, color: AppColors.textOnDarkMuted),
+      child: Icon(Icons.person, size: 14, color: DreamTheme.muted),
     );
   }
 
@@ -1331,14 +1337,14 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                   vertical: compact ? 4 : 6,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.025),
+                  color: DreamTheme.ink.withOpacity(0.025),
                   borderRadius: BorderRadius.circular(3),
                   border: Border.all(color: _hairline, width: .7),
                 ),
                 child: Text(
                   tag,
                   style: TextStyle(
-                    color: AppColors.textOnDark,
+                    color: DreamTheme.text,
                     fontSize: compact ? 10.5 : 12,
                   ),
                 ),
@@ -1365,7 +1371,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
             child: Text(
               '登场角色',
               style: TextStyle(
-                color: AppColors.textOnDark,
+                color: DreamTheme.text,
                 fontSize: compact ? 13 : 15,
                 fontWeight: FontWeight.w600,
               ),
@@ -1392,15 +1398,15 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                           width: avatarSize,
                           height: avatarSize,
                           decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.035),
+                            color: DreamTheme.ink.withOpacity(0.035),
                             borderRadius: BorderRadius.circular(4),
                             border: Border.all(color: _hairline, width: .7),
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: (char.avatarUrl ?? '').isEmpty
-                              ? const Icon(
+                              ? Icon(
                                   Icons.person,
-                                  color: AppColors.textOnDarkMuted,
+                                  color: DreamTheme.muted,
                                 )
                               : _image(
                                   CdnUtil.resize(char.avatarUrl!, width: 120),
@@ -1413,7 +1419,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: AppColors.textOnDark,
+                            color: DreamTheme.text,
                             fontSize: compact ? 9.5 : 12,
                           ),
                         ),
@@ -1440,9 +1446,9 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
       ),
       child: Material(
         color: _accent,
-        borderRadius: BorderRadius.zero,
+        borderRadius: BorderRadius.circular(9),
         child: InkWell(
-          borderRadius: BorderRadius.zero,
+          borderRadius: BorderRadius.circular(9),
           onTap: _launching ? null : _playScenario,
           child: Container(
             width: double.infinity,
@@ -1452,24 +1458,24 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                 ? SizedBox(
                     width: compact ? 16 : 20,
                     height: compact ? 16 : 20,
-                    child: const CircularProgressIndicator(
+                    child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: Color(0xFF121212),
+                      color: DreamTheme.light ? Colors.white : const Color(0xFF0A0A0A),
                     ),
                   )
                 : Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(
-                        LucideIcons.play,
+                        LucideIcons.arrowRight,
                         size: compact ? 15 : 18,
-                        color: const Color(0xFF0A0A0A),
+                        color: DreamTheme.light ? Colors.white : const Color(0xFF0A0A0A),
                       ),
                       SizedBox(width: compact ? 6 : 8),
                       Text(
-                        '进入世界',
+                        '进入梦境',
                         style: TextStyle(
-                          color: const Color(0xFF0A0A0A),
+                          color: DreamTheme.light ? Colors.white : const Color(0xFF0A0A0A),
                           fontSize: compact ? 13 : 15,
                           fontWeight: FontWeight.bold,
                         ),
@@ -1497,14 +1503,14 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
           Text(
             '评论区${_totalComments > 0 ? ' ($_totalComments)' : ''}',
             style: TextStyle(
-              color: AppColors.textOnDark,
+              color: DreamTheme.text,
               fontSize: compact ? 14 : 16,
               fontWeight: FontWeight.w600,
             ),
           ),
           SizedBox(height: compact ? 14 : 24), 
           if (_commentsLoading)
-            const Center(
+            Center(
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: 20),
                 child: SizedBox(
@@ -1529,13 +1535,13 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                     children: [
                       Text(
                         _commentsError!,
-                        style: const TextStyle(
-                          color: AppColors.textOnDarkMuted,
+                        style: TextStyle(
+                          color: DreamTheme.muted,
                           fontSize: 13,
                         ),
                       ),
                       const SizedBox(width: 8),
-                      const Text(
+                      Text(
                         '重试',
                         style: TextStyle(
                           color: _accent,
@@ -1549,13 +1555,13 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
               ),
             )
           else if (_comments.isEmpty)
-            const Center(
+            Center(
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: 30),
                 child: Text(
                   '还没有评论，来抢个沙发吧',
                   style: TextStyle(
-                    color: AppColors.textOnDarkMuted,
+                    color: DreamTheme.muted,
                     fontSize: 13,
                   ),
                 ),
@@ -1592,7 +1598,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
       padding: isTarget ? const EdgeInsets.all(12) : EdgeInsets.zero,
       decoration: isTarget
           ? BoxDecoration(
-              color: Colors.white.withOpacity(0.035),
+              color: DreamTheme.ink.withOpacity(0.035),
               borderRadius: BorderRadius.circular(3),
               border: Border.all(color: _hairline, width: .7),
             )
@@ -1625,7 +1631,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                         comment.authorName,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: AppColors.textOnDarkMuted,
+                          color: DreamTheme.muted,
                           fontSize: isReply ? 12 : 13,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1640,7 +1646,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                           borderRadius: BorderRadius.circular(2),
                           border: Border.all(color: _accent.withOpacity(.22), width: .6),
                         ),
-                        child: const Text(
+                        child: Text(
                           '作者',
                           style: TextStyle(
                             color: _accent,
@@ -1674,7 +1680,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                 Text(
                   comment.content,
                   style: TextStyle(
-                    color: AppColors.textOnDark,
+                    color: DreamTheme.text,
                     fontSize: isReply ? 13 : 14,
                     height: 1.6, 
                   ),
@@ -1686,8 +1692,8 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                     if ((comment.createdAt ?? '').isNotEmpty)
                       Text(
                         _formatDate(comment.createdAt, withTime: true),
-                        style: const TextStyle(
-                          color: AppColors.textOnDarkMuted,
+                        style: TextStyle(
+                          color: DreamTheme.muted,
                           fontSize: 11,
                         ),
                       ),
@@ -1695,10 +1701,10 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                       const SizedBox(width: 20),
                       GestureDetector(
                         onTap: () => _startReply(comment),
-                        child: const Text(
+                        child: Text(
                           '回复',
                           style: TextStyle(
-                            color: AppColors.textOnDarkMuted,
+                            color: DreamTheme.muted,
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                           ),
@@ -1712,10 +1718,10 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                         onPressed: () => _showCommentActions(comment, isReply: isReply),
-                        icon: const Icon(
+                        icon: Icon(
                           Icons.more_horiz_rounded,
                           size: 16,
-                          color: AppColors.textOnDarkMuted,
+                          color: DreamTheme.muted,
                         ),
                       ),
                     ],
@@ -1734,14 +1740,14 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                               size: 14,
                               color: comment.isLiked
                                   ? const Color(0xFFE0554A)
-                                  : AppColors.textOnDarkMuted,
+                                  : DreamTheme.muted,
                             ),
                             if (comment.likes > 0) ...[
                               const SizedBox(width: 4),
                               Text(
                                 '${comment.likes}',
-                                style: const TextStyle(
-                                  color: AppColors.textOnDarkMuted,
+                                style: TextStyle(
+                                  color: DreamTheme.muted,
                                   fontSize: 12,
                                 ),
                               ),
@@ -1770,7 +1776,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                       onTap: () => _expandReplies(comment),
                       child: Text(
                         '展开更多回复 (${comment.replies.length - visibleCount})',
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: _accent,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -1783,10 +1789,10 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                     padding: const EdgeInsets.only(left: 46, top: 16),
                     child: GestureDetector(
                       onTap: () => _collapseReplies(comment),
-                      child: const Text(
+                      child: Text(
                         '收起回复',
                         style: TextStyle(
-                          color: AppColors.textOnDarkMuted,
+                          color: DreamTheme.muted,
                           fontSize: 12,
                         ),
                       ),
@@ -1816,10 +1822,10 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
           children: [
             if (_isOwner && !isReply)
               ListTile(
-                leading: const Icon(Icons.push_pin_outlined, color: AppColors.textOnDark, size: 20),
+                leading: Icon(Icons.push_pin_outlined, color: DreamTheme.text, size: 20),
                 title: Text(
                   comment.isPinned ? '取消置顶' : '置顶评论',
-                  style: const TextStyle(color: AppColors.textOnDark, fontSize: 15),
+                  style: TextStyle(color: DreamTheme.text, fontSize: 15),
                 ),
                 onTap: () {
                   Navigator.pop(sheetContext);
@@ -1839,8 +1845,8 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                 },
               ),
             ListTile(
-              title: const Center(
-                child: Text('取消', style: TextStyle(color: AppColors.textOnDarkMuted, fontSize: 15)),
+              title: Center(
+                child: Text('取消', style: TextStyle(color: DreamTheme.muted, fontSize: 15)),
               ),
               onTap: () => Navigator.pop(sheetContext),
             ),
@@ -1865,7 +1871,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
           ),
           decoration: BoxDecoration(
             color: _pageBg.withOpacity(0.92),
-            border: const Border(
+            border: Border(
               top: BorderSide(color: _hairline, width: .7),
             ),
           ),
@@ -1885,17 +1891,17 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: AppColors.textOnDarkMuted,
+                          color: DreamTheme.muted,
                           fontSize: compact ? 10.5 : 12,
                         ),
                       ),
                     ),
                     GestureDetector(
                       onTap: () => _cancelReply(clearInput: false),
-                      child: const Icon(
+                      child: Icon(
                         Icons.close_rounded,
                         size: 16,
-                        color: AppColors.textOnDarkMuted,
+                        color: DreamTheme.muted,
                       ),
                     ),
                   ],
@@ -1920,7 +1926,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                         controller: _commentController,
                         focusNode: _commentFocusNode,
                         style: TextStyle(
-                          color: AppColors.textOnDark,
+                          color: DreamTheme.text,
                           fontSize: compact ? 12.5 : 14,
                         ),
                         onTapOutside: (_) {
@@ -1934,7 +1940,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                               ? '说点什么...'
                               : '回复 @${_replyingTo!.authorName}',
                           hintStyle: TextStyle(
-                            color: AppColors.textOnDarkMuted.withOpacity(.6),
+                            color: DreamTheme.muted.withOpacity(.6),
                             fontSize: compact ? 11.5 : 13,
                           ),
                           border: InputBorder.none,
@@ -1961,18 +1967,18 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                                 borderRadius: BorderRadius.circular(3),
                               ),
                               child: _sendingComment
-                                  ? const SizedBox(
+                                  ? SizedBox(
                                       width: 14,
                                       height: 14,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
-                                        color: Colors.black,
+                                        color: DreamTheme.light ? Colors.white : Colors.black,
                                       ),
                                     )
                                   : Text(
                                       '发送',
                                       style: TextStyle(
-                                        color: Colors.black,
+                                        color: DreamTheme.light ? Colors.white : Colors.black,
                                         fontSize: compact ? 11.5 : 13,
                                         fontWeight: FontWeight.bold,
                                       ),
@@ -1991,7 +1997,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                                   child: Icon(
                                     _isCollected ? Icons.star_rounded : Icons.star_border_rounded,
                                     size: compact ? 22 : 26, 
-                                    color: _isCollected ? Colors.amber : AppColors.textOnDark,
+                                    color: _isCollected ? Colors.amber : DreamTheme.text,
                                   ),
                                 ),
                               ),
@@ -2009,13 +2015,13 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                                         size: compact ? 20 : 24,
                                         color: _isLiked
                                             ? const Color(0xFFE0554A)
-                                            : AppColors.textOnDark,
+                                            : DreamTheme.text,
                                       ),
                                       const SizedBox(width: 6),
                                       Text(
                                         '$_likeCount',
                                         style: TextStyle(
-                                          color: AppColors.textOnDark,
+                                          color: DreamTheme.text,
                                           fontSize: compact ? 12 : 15,
                                           fontWeight: FontWeight.bold,
                                         ),
@@ -2053,8 +2059,8 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.link_rounded, color: AppColors.textOnDark, size: 20),
-              title: const Text('复制链接', style: TextStyle(color: AppColors.textOnDark, fontSize: 15)),
+              leading: Icon(Icons.link_rounded, color: DreamTheme.text, size: 20),
+              title: Text('复制链接', style: TextStyle(color: DreamTheme.text, fontSize: 15)),
               onTap: () {
                 Navigator.pop(sheetContext);
                 _copyLink();
@@ -2062,8 +2068,8 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
             ),
             const SizedBox(height: 8), 
             ListTile(
-              title: const Center(
-                child: Text('取消', style: TextStyle(color: AppColors.textOnDarkMuted, fontSize: 15)),
+              title: Center(
+                child: Text('取消', style: TextStyle(color: DreamTheme.muted, fontSize: 15)),
               ),
               onTap: () => Navigator.pop(sheetContext),
             ),
@@ -2125,8 +2131,8 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                     children: [
                       Text(
                         character.name,
-                        style: const TextStyle(
-                          color: AppColors.textOnDark,
+                        style: TextStyle(
+                          color: DreamTheme.text,
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
                         ),
@@ -2143,7 +2149,7 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                           (character.identity ?? '').isNotEmpty
                               ? character.identity!
                               : '神秘角色',
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: _accent,
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -2156,8 +2162,8 @@ class _DiscoverDetailWindowState extends State<DiscoverDetailWindow> {
                             ? character.desc!
                             : '暂无背景故事',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: AppColors.textOnDarkMuted,
+                        style: TextStyle(
+                          color: DreamTheme.muted,
                           fontSize: 14,
                           height: 1.6,
                         ),

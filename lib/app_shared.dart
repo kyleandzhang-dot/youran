@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dream_theme.dart';
 
 /// 毛玻璃视觉体系。
 ///
@@ -18,12 +19,16 @@ class AppColors {
   static const Color paperMuted = Color(0xFF8C7C63);
 
   // 强调色：与设置面板 --accent 对齐
-  static const Color accent = Color.fromARGB(255, 129, 246, 112);
-  static const Color accentDeep = Color.fromARGB(255, 169, 249, 128);
+  static const Color accent = DreamTheme.green;
+  static const Color accentDeep = DreamTheme.greenInk;
 
   // 深色底上的文字
   static const Color textOnDark = Color(0xFFF5F1E6);
   static const Color textOnDarkMuted = Color(0xFF8B8796);
+
+  static const accentSoft = DreamTheme.greenSoft;
+  static const accentLine = DreamTheme.greenLine;
+  static const accentDark = DreamTheme.onGreen;
 
   static const List<BoxShadow> ticketShadow = [
     BoxShadow(color: Color(0x40000000), blurRadius: 16, offset: Offset(0, 8)),

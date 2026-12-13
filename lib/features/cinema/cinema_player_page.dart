@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../dream_theme.dart';
 import 'package:flutter/services.dart';
 
 import '../../game_shell.dart';
@@ -10,7 +11,7 @@ import 'cinema_api.dart';
 import 'cinema_playback_controller.dart';
 import 'cinema_shot_stage.dart';
 
-const _playerAccent = Color(0xFF76B900);
+const _playerAccent = DreamTheme.green;
 
 class CinemaPlayerPage extends StatefulWidget {
   const CinemaPlayerPage({
@@ -760,7 +761,7 @@ class _CinemaPlayerPageState extends State<CinemaPlayerPage>
         child: Row(
           children: [
             IconButton(
-              tooltip: '世界菜单',
+              tooltip: '梦境菜单',
               onPressed: openDrawer,
               color: Colors.white,
               icon: const Icon(Icons.menu_rounded),

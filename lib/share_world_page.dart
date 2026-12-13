@@ -5,6 +5,7 @@ import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'dream_theme.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:http/http.dart' as http;
 
@@ -15,13 +16,13 @@ import 'package:crop_your_image/crop_your_image.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 
 // --- 与 CreateWorldDialog 对齐的色彩体系 ---
-const Color _background = Color(0xFFFCFDFB);
-const Color _fieldBackground = Color(0xFFF4F6F2);
-const Color _textPrimary = Color(0xFF303730);
-const Color _textSecondary = Color(0xFF70786F);
-const Color _textMuted = Color(0xFFA3AAA2);
-const Color _themeGreen = Color.fromARGB(255, 129, 246, 112);
-const Color _errorText = Color(0xFFC86760);
+Color get _background => DreamTheme.panel;
+Color get _fieldBackground => DreamTheme.field;
+Color get _textPrimary => DreamTheme.ink;
+Color get _textSecondary => DreamTheme.muted;
+Color get _textMuted => DreamTheme.muted;
+const Color _themeGreen = DreamTheme.green;
+Color get _errorText => DreamTheme.error;
 
 class ShareWorldMediaDraft {
   const ShareWorldMediaDraft({
@@ -66,8 +67,8 @@ class ShareWorldPage extends StatefulWidget {
     return showGeneralDialog<bool>(
       context: context,
       barrierDismissible: true,
-      barrierLabel: '关闭分享世界',
-      barrierColor: Colors.black.withOpacity(0.16),
+      barrierLabel: '关闭分享梦境',
+      barrierColor: DreamTheme.scrim,
       transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (_, __, ___) => ShareWorldPage(
         games: games,
@@ -199,7 +200,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
       case 'online': return '联机';
       case 'rpg': return 'RPG';
       case 'group': return '群聊';
-      default: return mode.isEmpty ? '世界' : mode;
+      default: return mode.isEmpty ? '梦境' : mode;
     }
   }
 
@@ -211,8 +212,8 @@ class _ShareWorldPageState extends State<ShareWorldPage>
     final next = await showGeneralDialog<int>(
       context: context,
       barrierDismissible: true,
-      barrierLabel: '关闭世界选择',
-      barrierColor: Colors.black.withOpacity(0.16),
+      barrierLabel: '关闭梦境选择',
+      barrierColor: DreamTheme.scrim,
       transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (_, __, ___) {
         return _WorldPickerDialog(
@@ -451,7 +452,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
 
     if (!_canPublish) {
       if (_selectedGame == null) {
-        _triggerShake('请先选择一个世界');
+        _triggerShake('请先选择一个梦境');
       } else if (_titleController.text.trim().isEmpty) {
         _triggerShake('请填写公开标题');
       } else if (_descriptionController.text.trim().isEmpty) {
@@ -554,7 +555,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
       context: context,
       barrierDismissible: false,
       barrierLabel: '发布成功',
-      barrierColor: Colors.black.withOpacity(0.16),
+      barrierColor: DreamTheme.scrim,
       transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (_, __, ___) => Material(
         color: Colors.transparent,
@@ -586,10 +587,10 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                         color: _themeGreen.withOpacity(0.2),
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.check_rounded, color: _textPrimary, size: 28),
+                      child: Icon(Icons.check_rounded, color: _textPrimary, size: 28),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
+                    Text(
                       '发布成功',
                       style: TextStyle(
                         color: _textPrimary,
@@ -599,9 +600,9 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      _media.isEmpty ? '世界已发布到发现页。' : '世界与 ${_media.length} 张图已发布到发现页。',
+                      _media.isEmpty ? '梦境已发布到发现页。' : '梦境与 ${_media.length} 张图已发布到发现页。',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(color: _textSecondary, fontSize: 13, height: 1.4),
+                      style: TextStyle(color: _textSecondary, fontSize: 13, height: 1.4),
                     ),
                     const SizedBox(height: 24),
                     SizedBox(
@@ -610,7 +611,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                       child: ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: _themeGreen,
-                          foregroundColor: _textPrimary,
+                          foregroundColor: DreamTheme.onGreen,
                           elevation: 0,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         ),
@@ -710,7 +711,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                                   const SizedBox(height: 12),
                                   Text(
                                     _errorTextMsg!,
-                                    style: const TextStyle(color: _errorText, fontSize: 11.5, height: 1.4),
+                                    style: TextStyle(color: _errorText, fontSize: 11.5, height: 1.4),
                                   ),
                                 ],
                                 const SizedBox(height: 16), // 给底部留点缓冲空间
@@ -739,9 +740,9 @@ class _ShareWorldPageState extends State<ShareWorldPage>
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        const Text(
-          '分享世界',
-          style: TextStyle(color: _textPrimary, fontSize: 18, fontWeight: FontWeight.w700),
+        Text(
+          '分享梦境',
+          style: TextStyle(color: DreamTheme.onGreen, fontSize: 18, fontWeight: FontWeight.w700),
         ),
         TextButton(
           onPressed: (_publishing || _uploadingMedia || _uploadingCover) ? null : () => Navigator.of(context).pop(),
@@ -763,9 +764,9 @@ class _ShareWorldPageState extends State<ShareWorldPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          '要分享的世界',
-          style: TextStyle(color: _textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+        Text(
+          '要分享的梦境',
+          style: TextStyle(color: DreamTheme.onGreen, fontSize: 13, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         GestureDetector(
@@ -788,7 +789,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        game?.title ?? '请选择一个世界',
+                        game?.title ?? '请选择一个梦境',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -801,7 +802,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                         const SizedBox(height: 4),
                         Text(
                           _modeLabel(game.mode),
-                          style: const TextStyle(color: _textSecondary, fontSize: 11),
+                          style: TextStyle(color: _textSecondary, fontSize: 11),
                         ),
                       ],
                     ],
@@ -824,9 +825,9 @@ class _ShareWorldPageState extends State<ShareWorldPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           '公开信息',
-          style: TextStyle(color: _textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+          style: TextStyle(color: DreamTheme.onGreen, fontSize: 13, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         _buildTextField(
@@ -839,7 +840,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
         const SizedBox(height: 10),
         _buildTextField(
           controller: _descriptionController,
-          hintText: '世界简介',
+          hintText: '梦境简介',
           minLines: 3,
           maxLines: 5,
           maxLength: 500,
@@ -859,7 +860,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
     final hasError = _showShakeError && controller.text.trim().isEmpty;
     return Container(
       decoration: BoxDecoration(
-        color: hasError ? const Color(0xFFFFF6F5) : _fieldBackground,
+        color: hasError ? DreamTheme.error.withOpacity(.08) : _fieldBackground,
         borderRadius: BorderRadius.circular(8),
         border: hasError ? Border.all(color: const Color(0xFFE9A6A1), width: 1) : null,
       ),
@@ -871,13 +872,13 @@ class _ShareWorldPageState extends State<ShareWorldPage>
         maxLength: maxLength,
         textInputAction: isTitle ? TextInputAction.next : TextInputAction.newline,
         cursorColor: _themeGreen,
-        style: const TextStyle(color: _textPrimary, fontSize: 13.5, height: 1.5),
+        style: TextStyle(color: DreamTheme.onGreen, fontSize: 13.5, height: 1.5),
         buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
         decoration: InputDecoration(
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           hintText: hintText,
-          hintStyle: const TextStyle(color: _textMuted, fontSize: 13, height: 1.5),
+          hintStyle: TextStyle(color: _textMuted, fontSize: 13, height: 1.5),
           border: InputBorder.none,
         ),
       ),
@@ -891,11 +892,11 @@ class _ShareWorldPageState extends State<ShareWorldPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Row(
+        Row(
           children: [
             Text(
               '封面',
-              style: TextStyle(color: _textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+              style: TextStyle(color: DreamTheme.onGreen, fontSize: 13, fontWeight: FontWeight.w600),
             ),
             SizedBox(width: 4),
             Text(
@@ -935,7 +936,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                             child: Image.network(
                               _coverUrl,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const Icon(
+                              errorBuilder: (_, __, ___) => Icon(
                                 Icons.broken_image_outlined,
                                 size: 20,
                                 color: _textMuted,
@@ -959,7 +960,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                           ),
                         ],
                       )
-                    : const Center(
+                    : Center(
                         child: Icon(Icons.add_photo_alternate_outlined, size: 24, color: _textSecondary),
                       ),
           ),
@@ -976,11 +977,11 @@ class _ShareWorldPageState extends State<ShareWorldPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Row(
+        Row(
           children: [
             Text(
               '剧本类型',
-              style: TextStyle(color: _textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+              style: TextStyle(color: DreamTheme.onGreen, fontSize: 13, fontWeight: FontWeight.w600),
             ),
             SizedBox(width: 4),
             Text(
@@ -1053,7 +1054,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                 onTap: disabled
                     ? null
                     : () => setState(() => _selectedCategories.remove(tag)),
-                child: const Icon(LucideIcons.x, size: 12, color: _textMuted),
+                child: Icon(LucideIcons.x, size: 12, color: _textMuted),
               ),
             ],
           ],
@@ -1073,7 +1074,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: _textMuted.withOpacity(0.4), width: 1, style: BorderStyle.solid),
         ),
-        child: const Row(
+        child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(LucideIcons.plus, size: 12, color: _textSecondary),
@@ -1096,7 +1097,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
       context: context,
       barrierDismissible: true,
       barrierLabel: '添加自定义类型',
-      barrierColor: Colors.black.withOpacity(0.16),
+      barrierColor: DreamTheme.scrim,
       transitionDuration: const Duration(milliseconds: 160),
       pageBuilder: (dialogContext, __, ___) {
         return Material(
@@ -1123,9 +1124,9 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         '自定义剧本类型',
-                        style: TextStyle(color: _textPrimary, fontSize: 15, fontWeight: FontWeight.w700),
+                        style: TextStyle(color: DreamTheme.onGreen, fontSize: 15, fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 12),
                       Container(
@@ -1138,9 +1139,9 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                           autofocus: true,
                           maxLength: 8,
                           cursorColor: _themeGreen,
-                          style: const TextStyle(color: _textPrimary, fontSize: 13.5),
+                          style: TextStyle(color: DreamTheme.onGreen, fontSize: 13.5),
                           buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             isDense: true,
                             contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                             hintText: '如：赛博朋克、宫斗',
@@ -1277,9 +1278,9 @@ class _ShareWorldPageState extends State<ShareWorldPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           '展示图',
-          style: TextStyle(color: _textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+          style: TextStyle(color: DreamTheme.onGreen, fontSize: 13, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         SizedBox(
@@ -1339,7 +1340,7 @@ class _ShareWorldPageState extends State<ShareWorldPage>
                 : Text(
                     buttonText,
                     style: TextStyle(
-                      color: disabled ? _textPrimary.withOpacity(0.5) : _textPrimary,
+                      color: disabled ? DreamTheme.onGreen.withOpacity(0.5) : DreamTheme.onGreen,
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
                     ),
@@ -1366,11 +1367,11 @@ class _WorldCover extends StatelessWidget {
         child: url.trim().isEmpty
             ? Container(
                 color: _fieldBackground,
-                child: const Icon(Icons.image_outlined, size: 20, color: _textMuted),
+                child: Icon(Icons.image_outlined, size: 20, color: _textMuted),
               )
             : Image.network(url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(
                 color: _fieldBackground,
-                child: const Icon(Icons.broken_image_outlined, size: 20, color: _textMuted),
+                child: Icon(Icons.broken_image_outlined, size: 20, color: _textMuted),
               )),
       ),
     );
@@ -1407,7 +1408,7 @@ class _MediaThumb extends StatelessWidget {
                 child: Image.network(
                   item.url,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const Center(
+                  errorBuilder: (_, __, ___) => Center(
                     child: Icon(Icons.broken_image_outlined, size: 18, color: _textMuted),
                   ),
                 ),
@@ -1449,7 +1450,7 @@ class _AddMediaTile extends StatelessWidget {
         child: SizedBox(
           width: 64,
           height: 64,
-          child: const Center(
+          child: Center(
             child: Icon(LucideIcons.plus, size: 20, color: _textSecondary),
           ),
         ),
@@ -1527,10 +1528,10 @@ class _WorldPickerDialog extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(22, 18, 14, 12),
                     child: Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            '选择世界',
-                            style: TextStyle(color: _textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
+                            '选择梦境',
+                            style: TextStyle(color: DreamTheme.onGreen, fontSize: 16, fontWeight: FontWeight.w700),
                           ),
                         ),
                         TextButton(
@@ -1546,7 +1547,7 @@ class _WorldPickerDialog extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const Divider(height: 1, color: Color(0xFFEAECE9)),
+                  Divider(height: 1, color: DreamTheme.line),
                   Expanded(
                     child: ListView.separated(
                       padding: const EdgeInsets.all(16),
@@ -1577,12 +1578,12 @@ class _WorldPickerDialog extends StatelessWidget {
                                           game.title,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(color: _textPrimary, fontSize: 14, fontWeight: FontWeight.w600),
+                                          style: TextStyle(color: DreamTheme.onGreen, fontSize: 14, fontWeight: FontWeight.w600),
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
                                           modeLabel(game.mode),
-                                          style: const TextStyle(color: _textSecondary, fontSize: 11),
+                                          style: TextStyle(color: _textSecondary, fontSize: 11),
                                         ),
                                       ],
                                     ),
@@ -1654,14 +1655,14 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           '裁剪剧本封面',
                           style: TextStyle(
-                            color: _textPrimary,
+                            color: DreamTheme.onGreen,
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
                           ),
@@ -1679,7 +1680,7 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
                   ),
                   IconButton(
                     onPressed: _cropping ? null : () => Navigator.of(context).pop(),
-                    icon: const Icon(
+                    icon: Icon(
                       LucideIcons.x,
                       size: 20,
                       color: _textSecondary,
@@ -1738,7 +1739,7 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
                 Text(
                   _error!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: _errorText, fontSize: 12),
+                  style: TextStyle(color: _errorText, fontSize: 12),
                 ),
               ],
               const SizedBox(height: 24),
@@ -1763,17 +1764,17 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
                       onPressed: _cropping ? null : _confirmCrop,
                       style: FilledButton.styleFrom(
                         backgroundColor: _themeGreen,
-                        foregroundColor: _textPrimary,
+                        foregroundColor: DreamTheme.onGreen,
                         minimumSize: const Size.fromHeight(44),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
                       child: _cropping
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 18,
                               height: 18,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
-                                color: _textPrimary,
+                                color: DreamTheme.onGreen,
                               ),
                             )
                           : const Text(

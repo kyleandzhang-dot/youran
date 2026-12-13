@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'dream_theme.dart';
 
 import 'app_shared.dart';
 import 'app_notice.dart';
@@ -79,6 +80,7 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
   int _selectedGameIndex = -1;
   DrawerModule _selectedModule = DrawerModule.world;
   bool _userPickedModule = false;
+  bool _expandedDrawer = false;
   final DiscoverFeedController _discoverController = DiscoverFeedController();
 
   /// 只有用户点击剧情并且 setActiveScenario 成功后，才允许关闭空 Shell 的左侧抽屉。
@@ -116,11 +118,15 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    DreamTheme.day.addListener(_appearanceChanged);
     _bootstrap();
   }
 
+  void _appearanceChanged() => setState(() {});
+
   @override
   void dispose() {
+    DreamTheme.day.removeListener(_appearanceChanged);
     _creationPollEpoch++;
     _discoverController.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -503,7 +509,7 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
       );
     } catch (error) {
       debugPrint('GameShell set active scenario failed: $error');
-      if (mounted) AppNotice.error(context, '进入世界失败，请稍后重试');
+      if (mounted) AppNotice.error(context, '进入梦境失败，请稍后重试');
     } finally {
       if (mounted) _scenarioSwitchInFlight = false;
     }
@@ -534,7 +540,7 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
 
   Future<void> _replaceScenarioRoute(ScenarioLaunchInfo launch) async {
     if (!launch.isValid) {
-      AppNotice.error(context, '缺少剧本或会话参数，无法进入世界');
+      AppNotice.error(context, '缺少剧本或会话参数，无法进入梦境');
       return;
     }
 
@@ -578,7 +584,7 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
     );
 
     if (targetIndex < 0) {
-      AppNotice.error(context, '世界已重置，但暂时无法重新载入，请从世界列表重新进入');
+      AppNotice.error(context, '梦境已重置，但暂时无法重新载入，请从梦境列表重新进入');
       _scaffoldKey.currentState?.openDrawer();
       return;
     }
@@ -657,7 +663,7 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
       return;
     }
     if (_games.isEmpty) {
-      AppNotice.info(context, '还没有可以分享的世界');
+      AppNotice.info(context, '还没有可以分享的梦境');
       return;
     }
 
@@ -807,7 +813,7 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
     setState(() {
       _isCreatingWorld = true;
       if (!isSameTask) _createWorldProgress = 0;
-      _createWorldStep = recovered ? '正在恢复世界创建进度...' : '任务已提交，正在构筑世界...';
+      _createWorldStep = recovered ? '正在恢复梦境创建进度...' : '任务已提交，正在构筑梦境...';
       _createWorldError = false;
     });
 
@@ -876,10 +882,10 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
             if (synced) {
               AppNotice.success(
                 context,
-                title.isEmpty ? '世界创建完成，已加入世界列表' : '《$title》创建完成，已加入世界列表',
+                title.isEmpty ? '梦境创建完成，已加入梦境列表' : '《$title》创建完成，已加入梦境列表',
               );
             } else {
-              AppNotice.info(context, '世界已生成，列表同步稍有延迟，可下拉刷新');
+              AppNotice.info(context, '梦境已生成，列表同步稍有延迟，可下拉刷新');
             }
             await _acknowledgeCreationTask(normalizedTaskId);
             return;
@@ -929,13 +935,13 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
               return;
             }
             final backendMessage = statusData['error']?.toString().trim();
-            var fallbackMessage = '世界创建失败，请稍后重试';
+            var fallbackMessage = '梦境创建失败，请稍后重试';
             if (status == 'stale') {
               fallbackMessage = '上次创建任务已失效，请重新创建';
             } else if (status == 'superseded') {
               fallbackMessage = '上次创建任务已被新的创建请求替代';
             } else if (status == 'cancelled') {
-              fallbackMessage = '世界创建已取消';
+              fallbackMessage = '梦境创建已取消';
             }
             await _showCreationFailure(
               normalizedTaskId,
@@ -1128,7 +1134,7 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
     }
   }
 
-  Widget _buildHomeRightPane() {
+  Widget _buildHomeRightPane({bool inDrawer = false}) {
     final showDiscover = _selectedModule == DrawerModule.discover ||
         (_selectedModule == DrawerModule.mine && _games.isEmpty);
     if (showDiscover) {
@@ -1143,7 +1149,13 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
     return WorldsRightPane(
       games: _games,
       selectedGameIndex: _selectedGameIndex,
-      onGameSelected: _onGameSelected,
+      onGameSelected: (index) {
+        if (inDrawer && index == _selectedGameIndex) {
+          _scaffoldKey.currentState?.closeDrawer();
+        } else {
+          _onGameSelected(index);
+        }
+      },
       onEditWorld: _onEditWorld,
       onCreateWorld: _onCreateWorld,
       onGoDiscover: () => setState(() {
@@ -1159,6 +1171,9 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
         _mustKeepDrawerOpen && MediaQuery.sizeOf(context).width >= 600;
 
     // 同一套导航：剧情中走 Scaffold.drawer，没选世界时固定为不透明侧栏。
+    final canExpand = !_mustKeepDrawerOpen &&
+        MediaQuery.sizeOf(context).width >= 760 &&
+        _selectedModule != DrawerModule.mine;
     GameDrawer buildDrawer(GameDrawerPresentation presentation) => GameDrawer(
       presentation: presentation,
       games: _games,
@@ -1194,6 +1209,12 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
       createWorldError: _createWorldError,
       discoverController: _discoverController,
       splitDiscoverMode: useSplitHomeLayout,
+      onTogglePane: canExpand
+          ? () => setState(() => _expandedDrawer = !_expandedDrawer)
+          : null,
+      rightPane: canExpand && _expandedDrawer
+          ? _buildHomeRightPane(inDrawer: true)
+          : null,
     );
 
     final pageBody = widget.builder(
@@ -1209,7 +1230,7 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
         child: Scaffold(
           key: _scaffoldKey,
           resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
-          backgroundColor: const Color(0xFF0D100E),
+          backgroundColor: DreamTheme.light ? Colors.white : const Color(0xFF0D100E),
           body: useSplitHomeLayout
               ? Row(
                   children: <Widget>[
@@ -1290,7 +1311,10 @@ class GameShellPage extends StatelessWidget {
         return Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            const DecoratedBox(
+            if (DreamTheme.light)
+              const ColoredBox(color: Colors.white)
+            else
+              const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
@@ -1313,7 +1337,7 @@ class GameShellPage extends StatelessWidget {
                       tooltip: '菜单',
                       onPressed: openDrawer,
                       icon: const Icon(Icons.menu_rounded),
-                      color: Colors.white.withOpacity(.86),
+                      color: DreamTheme.ink.withOpacity(.86),
                     ),
                   ),
                   Center(
@@ -1325,13 +1349,13 @@ class GameShellPage extends StatelessWidget {
                           Icon(
                             Icons.explore_outlined,
                             size: 30,
-                            color: Colors.white.withOpacity(.30),
+                            color: DreamTheme.ink.withOpacity(.30),
                           ),
                           const SizedBox(height: 14),
                           Text(
-                            '从左侧选择一个世界',
+                            '从左侧选择一个梦境',
                             style: TextStyle(
-                              color: Colors.white.withOpacity(.58),
+                              color: DreamTheme.ink.withOpacity(.58),
                               fontSize: 13,
                               letterSpacing: 1.1,
                             ),

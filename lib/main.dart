@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'dream_theme.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'api/api_client.dart';
@@ -111,6 +112,7 @@ Future<void> main() async {
     },
     appRunner: () async {
       WidgetsFlutterBinding.ensureInitialized();
+      await DreamTheme.restore();
 
       AuthRedirect.register(_handleForcedLogout);
 
@@ -203,7 +205,7 @@ class _StartupGateState extends State<_StartupGate> {
   UserSession? _session;
   _StartupLaunch? _launch;
   bool _loading = true;
-  String _status = '正在恢复世界…';
+  String _status = '正在恢复梦境…';
 
   @override
   void initState() {
@@ -275,7 +277,7 @@ class _StartupGateState extends State<_StartupGate> {
 
     setState(() {
       _loading = true;
-      _status = '正在寻找上次的世界…';
+      _status = '正在寻找上次的梦境…';
     });
 
     debugPrint(

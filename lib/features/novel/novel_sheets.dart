@@ -6,13 +6,15 @@ import 'dart:ui' as ui;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_shared.dart';
+import '../../dream_theme.dart';
+import 'novel_settings_service.dart';
 import '../../services/depth_parallax_preview.dart';
 import 'novel_backend.dart';
 import 'novel_game_controller.dart';

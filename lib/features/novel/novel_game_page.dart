@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../game_shell.dart';
+import '../../dream_theme.dart';
 import '../../api/user_api.dart';
 import 'novel_ending_page.dart';
 import 'novel_backend.dart';
@@ -1651,7 +1652,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                     ),
                     SizedBox(height: 14),
                     Text(
-                      '正在载入世界…',
+                      '正在载入梦境…',
                       style: TextStyle(
                         color: NovelPalette.text,
                         letterSpacing: 2,
@@ -2712,6 +2713,14 @@ class _NovelGamePageState extends State<NovelGamePage>
     _focusCharacterInArchive(character);
   }
 
+  Widget _archiveNavigation(Widget bar) {
+    if (_primaryTab != _NovelPrimaryTab.inventory || !DreamTheme.light) return bar;
+    return ColorFiltered(
+      colorFilter: ColorFilter.mode(DreamTheme.ink, BlendMode.srcIn),
+      child: bar,
+    );
+  }
+
   Widget _buildPrimaryArchiveTab(_NovelPrimaryTab tab) {
     return switch (tab) {
       _NovelPrimaryTab.characters => NovelCharactersTab(
@@ -3401,7 +3410,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                             ),
                           ),
 
-                    if (showBottomNav)
+                    if (showBottomNav && _primaryTab != _NovelPrimaryTab.inventory)
                       Positioned(
                         right: 0,
                         bottom: 0,
@@ -3449,7 +3458,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                         bottom: 0,
                         child: SafeArea(
                           top: false,
-                          child: NovelBottomArchiveBar(
+                          child: _archiveNavigation(NovelBottomArchiveBar(
                             desktopMode: desktopMode,
                             selectedIndex: switch (_primaryTab) {
                               _NovelPrimaryTab.characters => 1,
@@ -3474,7 +3483,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                               };
                               _selectPrimaryTab(tab);
                             },
-                          ),
+                          )),
                         ),
                       ),
 
@@ -3542,7 +3551,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                               ),
                               SizedBox(height: 14),
                               Text(
-                                '正在载入世界…',
+                                '正在载入梦境…',
                                 style: TextStyle(
                                   color: NovelPalette.text,
                                   letterSpacing: 2,
@@ -3746,7 +3755,7 @@ class _FatalError extends StatelessWidget {
                 ),
                 const SizedBox(height: 18),
                 const Text(
-                  '世界暂时无法载入',
+                  '梦境暂时无法载入',
                   style: TextStyle(
                     color: NovelPalette.text,
                     fontSize: 21,

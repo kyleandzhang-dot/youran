@@ -15,7 +15,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'api/api_client.dart';
 import 'api/auth_api.dart';
-import 'app_shared.dart';
+import 'dream_theme.dart';
 
 class LoginSheet extends StatefulWidget {
   const LoginSheet({
@@ -85,7 +85,7 @@ class _LoginSheetState extends State<LoginSheet> {
   static const bool _showBackgroundImage = false;
 
   static const Color _accent =
-      Color.fromARGB(255, 129, 246, 112);
+      DreamTheme.green;
   static const Color _ink = Color(0xFF273026);
   static const Color _muted = Color(0xFF8B918A);
 
@@ -274,7 +274,7 @@ class _LoginSheetState extends State<LoginSheet> {
               child: const Text(
                 '我知道了',
                 style: TextStyle(
-                  color: Color(0xFF55B84A),
+                  color: DreamTheme.greenInk,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -560,7 +560,7 @@ AI 生成内容仅供娱乐，我们不对内容的准确性、完整性或适�
         
         // 3. 删除了原先丑陋的装饰线条。副标题优化：拉大间距，降低色彩存在感
         Text(
-          '进入你的专属世界',
+          '进入你的梦境',
           textAlign: TextAlign.center,
           style: TextStyle(
             color: _muted.withOpacity(0.8), 
@@ -685,7 +685,7 @@ AI 生成内容仅供娱乐，我们不对内容的准确性、完整性或适�
                 }
               });
             },
-            activeColor: const Color(0xFF55B84A),
+            activeColor: DreamTheme.greenInk,
             checkColor: Colors.white,
             side: BorderSide(
               color: _muted.withOpacity(.55),
@@ -712,7 +712,7 @@ AI 生成内容仅供娱乐，我们不对内容的准确性、完整性或适�
                   TextSpan(
                     text: '《用户协议》',
                     style: const TextStyle(
-                      color: Color(0xFF55B84A),
+                      color: DreamTheme.greenInk,
                       fontWeight: FontWeight.w600,
                     ),
                     recognizer: TapGestureRecognizer()
@@ -727,7 +727,7 @@ AI 生成内容仅供娱乐，我们不对内容的准确性、完整性或适�
                   TextSpan(
                     text: '《隐私政策》',
                     style: const TextStyle(
-                      color: Color(0xFF55B84A),
+                      color: DreamTheme.greenInk,
                       fontWeight: FontWeight.w600,
                     ),
                     recognizer: TapGestureRecognizer()
@@ -742,7 +742,7 @@ AI 生成内容仅供娱乐，我们不对内容的准确性、完整性或适�
                   TextSpan(
                     text: '《内容须知》',
                     style: const TextStyle(
-                      color: Color(0xFF55B84A),
+                      color: DreamTheme.greenInk,
                       fontWeight: FontWeight.w600,
                     ),
                     recognizer: TapGestureRecognizer()
@@ -786,7 +786,7 @@ AI 生成内容仅供娱乐，我们不对内容的准确性、完整性或适�
             enabled ? _handleSendCode : null,
         style: TextButton.styleFrom(
           foregroundColor:
-              const Color(0xFF55B84A),
+              DreamTheme.greenInk,
           disabledForegroundColor:
               _muted.withOpacity(.42),
           padding: const EdgeInsets.symmetric(

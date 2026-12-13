@@ -15,19 +15,21 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'api/api_client.dart';
 import 'api/scenario_editor_api.dart';
 import 'app_shared.dart';
+import 'dream_theme.dart';
+import 'world_cover.dart';
 
-const Color _editorInk = Color(0xFF151921);
-const Color _editorInkSoft = Color(0xFF1F2530);
-const Color _editorSurface = Color(0xFF1D222B);
-const Color _editorFieldBg = Color(0xFF11141A);
-const Color _editorAccent = Color(0xFF76B900);
-const Color _editorText = Color(0xFFFFFFFF);
-const Color _editorTextSoft = Color(0xFFE2E8F0);
-const Color _editorMuted = Color(0x88FFFFFF);
-const Color _editorLine = Color(0x14FFFFFF);
+Color get _editorInk => DreamTheme.page;
+Color get _editorInkSoft => DreamTheme.panel;
+Color get _editorSurface => DreamTheme.panel;
+Color get _editorFieldBg => DreamTheme.light ? const Color(0xfff6f7f6) : const Color(0xff1c1d1d);
+Color get _editorAccent => DreamTheme.accent;
+Color get _editorText => DreamTheme.ink;
+Color get _editorTextSoft => DreamTheme.text;
+Color get _editorMuted => DreamTheme.muted;
+Color get _editorLine => DreamTheme.line;
 
-const BorderRadius _editorRadius = BorderRadius.all(Radius.circular(6));
-const BorderRadius _editorRadiusLg = BorderRadius.all(Radius.circular(8));
+const BorderRadius _editorRadius = BorderRadius.all(Radius.circular(8));
+const BorderRadius _editorRadiusLg = BorderRadius.all(Radius.circular(12));
 
 enum ScenarioEditorSection {
   overview,
@@ -116,7 +118,7 @@ class ScenarioEditPage extends StatefulWidget {
 }
 
 class _ScenarioEditPageState extends State<ScenarioEditPage> {
-  static const Color _pageBg = _editorInk;
+  static Color get _pageBg => _editorInk;
   static const Color _danger = Color(0xFFE0554A);
 
   late final ScenarioEditorApi _api;
@@ -453,7 +455,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
   }
 
   Future<void> _handleBackNavigation() async {
-    if (!_dirty || _saving) {
+    if (_saving) return;
+    if (!_dirty) {
       if (mounted) Navigator.of(context).maybePop();
       return;
     }
@@ -472,7 +475,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
   Future<void> _save() async {
     if (_saving) return;
     if (_titleController.text.trim().isEmpty) {
-      _showSnack('世界标题不能为空', error: true);
+      _showSnack('梦境标题不能为空', error: true);
       return;
     }
 
@@ -593,7 +596,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
         ),
         behavior: SnackBarBehavior.floating,
         backgroundColor: _editorInkSoft,
-        shape: const RoundedRectangleBorder(
+        shape: RoundedRectangleBorder(
           borderRadius: _editorRadius,
           side: BorderSide(color: _editorLine),
         ),
@@ -861,13 +864,13 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
         return AlertDialog(
           backgroundColor: _editorInkSoft,
           surfaceTintColor: Colors.transparent,
-          shape: const RoundedRectangleBorder(
+          shape: RoundedRectangleBorder(
             borderRadius: _editorRadiusLg,
             side: BorderSide(color: _editorLine),
           ),
           title: Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w700,
               color: _editorText,
@@ -878,23 +881,23 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
             autofocus: true,
             minLines: 1,
             maxLines: 4,
-            style: const TextStyle(color: AppColors.textOnDark),
+            style: TextStyle(color: DreamTheme.text),
             decoration: _inputDecoration(hint),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text(
+              child: Text(
                 '取消',
-                style: TextStyle(color: AppColors.textOnDarkMuted),
+                style: TextStyle(color: DreamTheme.muted),
               ),
             ),
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, controller.text),
-              child: const Text(
+              child: Text(
                 '完成',
                 style: TextStyle(
-                  color: AppColors.accent,
+                  color: _editorAccent,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -1125,7 +1128,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                   height: 4,
                   margin: const EdgeInsets.only(bottom: 16),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.15),
+                    color: DreamTheme.ink.withOpacity(0.15),
                     borderRadius: BorderRadius.circular(99),
                   ),
                 ),
@@ -1145,9 +1148,9 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'WORLD ID · $displayId',
+                  '梦境 ID · $displayId',
                   style: TextStyle(
-                    color: Colors.white.withOpacity(0.28),
+                    color: DreamTheme.ink.withOpacity(0.28),
                     fontSize: 10.5,
                     fontFamily: 'Courier',
                   ),
@@ -1176,7 +1179,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.03),
+          color: DreamTheme.ink.withOpacity(0.03),
           borderRadius: _editorRadius,
           border: Border.all(
             color: danger ? _danger.withOpacity(0.22) : _editorLine,
@@ -1184,7 +1187,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
         ),
         child: Row(
           children: [
-            Icon(icon, size: 22, color: danger ? _danger : AppColors.accent),
+            Icon(icon, size: 22, color: danger ? _danger : _editorAccent),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -1193,7 +1196,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                   Text(
                     title,
                     style: TextStyle(
-                      color: danger ? _danger : AppColors.textOnDark,
+                      color: danger ? _danger : DreamTheme.text,
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                     ),
@@ -1201,17 +1204,17 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                   const SizedBox(height: 4),
                   Text(
                     subtitle,
-                    style: const TextStyle(
-                      color: AppColors.textOnDarkMuted,
+                    style: TextStyle(
+                      color: DreamTheme.muted,
                       fontSize: 11.5,
                     ),
                   ),
                 ],
               ),
             ),
-            const Icon(
+            Icon(
               Icons.chevron_right_rounded,
-              color: AppColors.textOnDarkMuted,
+              color: DreamTheme.muted,
             ),
           ],
         ),
@@ -1230,13 +1233,13 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       builder: (dialogContext) => AlertDialog(
         backgroundColor: _editorInkSoft,
         surfaceTintColor: Colors.transparent,
-        shape: const RoundedRectangleBorder(
+        shape: RoundedRectangleBorder(
           borderRadius: _editorRadiusLg,
           side: BorderSide(color: _editorLine),
         ),
         title: Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w700,
             color: _editorText,
@@ -1244,17 +1247,17 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
         ),
         content: Text(
           description,
-          style: const TextStyle(
-            color: AppColors.textOnDarkMuted,
+          style: TextStyle(
+            color: DreamTheme.muted,
             height: 1.5,
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text(
+            child: Text(
               '取消',
-              style: TextStyle(color: AppColors.textOnDarkMuted),
+              style: TextStyle(color: DreamTheme.muted),
             ),
           ),
           TextButton(
@@ -1262,7 +1265,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
             child: Text(
               confirmText,
               style: TextStyle(
-                color: danger ? _danger : AppColors.accent,
+                color: danger ? _danger : _editorAccent,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -1321,432 +1324,278 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     }
   }
 
-  Widget _buildSaveActionButton({bool compact = false}) {
-    final active = _dirty || _saving;
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: compact ? 6 : 9),
-      child: Material(
-        color: active ? _editorAccent : Colors.white.withOpacity(0.06),
-        borderRadius: _editorRadius,
-        child: InkWell(
-          onTap: (!_dirty || _saving) ? null : _save,
-          borderRadius: _editorRadius,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 11 : 14,
-              vertical: compact ? 4 : 6,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_saving)
-                  const SizedBox(
-                    width: 13,
-                    height: 13,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.8,
-                      color: Color(0xFF0C0C0C),
-                    ),
-                  )
-                else
-                  Icon(
-                    active ? Icons.check_rounded : Icons.check_rounded,
-                    size: compact ? 14 : 15,
-                    color: active
-                        ? const Color(0xFF0C0C0C)
-                        : Colors.white.withOpacity(0.38),
-                  ),
-                const SizedBox(width: 5),
-                Text(
-                  _saving
-                      ? '保存中'
-                      : _dirty
-                          ? '保存'
-                          : '已保存',
-                  style: TextStyle(
-                    color: active
-                        ? const Color(0xFF0C0C0C)
-                        : Colors.white.withOpacity(0.38),
-                    fontSize: compact ? 11.8 : 12.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final landscape = media.size.width > media.size.height;
-    final phoneLandscape =
-        landscape && media.size.height <= 560 && media.size.width <= 1100;
-    final sidebarWidth = landscape
-        ? phoneLandscape
-            ? (media.size.width * .22).clamp(156.0, 196.0).toDouble()
-            : (media.size.width * .21).clamp(228.0, 276.0).toDouble()
-        : 0.0;
-
+    final brightness = DreamTheme.light ? Brightness.light : Brightness.dark;
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: DreamTheme.green,
+          brightness: brightness,
+        ).copyWith(
+          surface: _pageBg,
+          primary: _editorAccent,
+          onSurface: _editorText,
+          outline: _editorLine,
+        );
     return PopScope(
       canPop: !_dirty && !_saving,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        _handleBackNavigation();
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && !_saving) _handleBackNavigation();
       },
       child: Theme(
-        data: Theme.of(context).copyWith(
-          brightness: Brightness.dark,
+        data: ThemeData(
+          useMaterial3: true,
+          brightness: brightness,
+          colorScheme: scheme,
           scaffoldBackgroundColor: _pageBg,
-          colorScheme: Theme.of(context).colorScheme.copyWith(
-                primary: _editorAccent,
-                surface: _pageBg,
-              ),
+          dividerColor: _editorLine,
           inputDecorationTheme: const InputDecorationTheme(
             border: InputBorder.none,
             isDense: true,
           ),
         ),
         child: Scaffold(
-          backgroundColor: _pageBg,
-          resizeToAvoidBottomInset: true,
-          body: DecoratedBox(
-            decoration: const BoxDecoration(
-              gradient: RadialGradient(
-                center: Alignment(0, -.25),
-                radius: 1.15,
-                colors: <Color>[
-                  Color(0xFF282F3C),
-                  Color(0xFF1D222C),
-                  Color(0xFF151921),
-                ],
-                stops: <double>[0, .52, 1],
-              ),
-            ),
-            child: _loading
-                ? _buildLoading()
-                : _error != null
-                    ? _buildError()
-                    : Stack(
-                        children: [
-                          if (landscape)
-                            _buildLandscapeEditor(
-                              sidebarWidth,
-                              phoneLandscape: phoneLandscape,
-                            )
-                          else
-                            CustomScrollView(
-                              physics: const BouncingScrollPhysics(),
-                              slivers: [
-                                _buildAppBar(),
-                                SliverToBoxAdapter(
-                                  child: Center(
-                                    child: ConstrainedBox(
-                                      constraints:
-                                          const BoxConstraints(maxWidth: 820),
-                                      child: _buildHero(),
+          body: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final wide = box.maxWidth >= 860;
+                final compact = box.maxHeight < 500;
+                final ready = !_loading && _error == null;
+                return Stack(
+                  children: [
+                    Column(
+                      children: [
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: wide ? 20 : 6,
+                          ),
+                          child: SizedBox(
+                            height: compact ? 48 : 62,
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  tooltip: '返回',
+                                  onPressed: _saving
+                                      ? null
+                                      : _handleBackNavigation,
+                                  icon: Icon(
+                                    LucideIcons.chevronLeft,
+                                    size: 21,
+                                    color: _editorText,
+                                  ),
+                                ),
+                                if (wide) const SizedBox(width: 6),
+                                Flexible(
+                                  flex: wide ? 0 : 1,
+                                  fit: wide ? FlexFit.loose : FlexFit.tight,
+                                  child: Text(
+                                    '编辑梦境',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: _editorText,
+                                      fontSize: 17,
                                     ),
                                   ),
                                 ),
-                                SliverToBoxAdapter(
-                                  child: Center(
-                                    child: ConstrainedBox(
-                                      constraints:
-                                          const BoxConstraints(maxWidth: 820),
-                                      child: _buildSectionTabs(),
+                                if (wide)
+                                  Expanded(
+                                    child: Center(
+                                      child: ready
+                                          ? _navigation()
+                                          : const SizedBox.shrink(),
                                     ),
                                   ),
-                                ),
-                                SliverPadding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      16, 16, 16, 42),
-                                  sliver: SliverToBoxAdapter(
-                                    child: Align(
-                                      alignment: Alignment.topCenter,
-                                      child: ConstrainedBox(
-                                        constraints:
-                                            const BoxConstraints(maxWidth: 820),
-                                        child: _buildCurrentSection(),
+                                if (ready) ...[
+                                  if (_dirty || _saving)
+                                    FilledButton(
+                                      onPressed: _saving ? null : _save,
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: DreamTheme.green,
+                                        disabledBackgroundColor: DreamTheme
+                                            .green
+                                            .withOpacity(.6),
+                                        foregroundColor: DreamTheme.onGreen,
+                                        disabledForegroundColor:
+                                            DreamTheme.onGreen,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                        ),
                                       ),
+                                      child: Text(_saving ? '保存中' : '保存'),
+                                    ),
+                                  if (!_dirty && !_saving)
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          LucideIcons.check,
+                                          size: 15,
+                                          color: _editorMuted,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          '已保存',
+                                          style: TextStyle(
+                                            color: _editorMuted,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  const SizedBox(width: 6),
+                                  IconButton(
+                                    tooltip: '更多操作',
+                                    onPressed: _saving ? null : _showMoreMenu,
+                                    icon: Icon(
+                                      LucideIcons.moreHorizontal,
+                                      color: _editorText,
+                                      size: 20,
                                     ),
                                   ),
-                                ),
+                                ],
                               ],
                             ),
-                          if (_actionLoading)
-                            Positioned.fill(
-                              child: ColoredBox(
-                                color: Colors.black.withOpacity(0.55),
-                                child: const Center(
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.2,
-                                    color: AppColors.accent,
+                          ),
+                        ),
+                        if (!wide && ready)
+                          SizedBox(height: 44, child: _navigation()),
+                        Divider(height: 1, color: _editorLine),
+                        Expanded(
+                          child: !ready
+                              ? (_loading ? _buildLoading() : _buildError())
+                              : SingleChildScrollView(
+                                  key: PageStorageKey(_section),
+                                  keyboardDismissBehavior:
+                                      ScrollViewKeyboardDismissBehavior.onDrag,
+                                  padding: EdgeInsets.fromLTRB(
+                                    wide ? 36 : 18,
+                                    compact
+                                        ? 16
+                                        : wide
+                                        ? 38
+                                        : 24,
+                                    wide ? 36 : 18,
+                                    56,
                                   ),
+                                  child: Align(
+                                    alignment: Alignment.topCenter,
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 1020,
+                                      ),
+                                      child: _buildCurrentSection(),
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      ],
+                    ),
+                    if (_actionLoading)
+                      Positioned.fill(
+                        child: ColoredBox(
+                          color: Colors.black45,
+                          child: _buildLoading(),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navigation() {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final showIcons = box.maxWidth >= 500;
+        final narrow = box.maxWidth < 370;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final item in _tabDefinitions)
+              Flexible(
+                child: Semantics(
+                  button: true,
+                  selected: item.$1 == _section,
+                  child: InkWell(
+                    onTap: () => _setSection(item.$1),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: showIcons
+                            ? 12
+                            : narrow
+                            ? 4
+                            : 9,
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border(
+                            bottom: BorderSide(
+                              width: 2,
+                              color: item.$1 == _section
+                                  ? _editorAccent
+                                  : Colors.transparent,
+                            ),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (showIcons) ...[
+                              Icon(
+                                item.$3,
+                                size: 16,
+                                color: item.$1 == _section
+                                    ? _editorAccent
+                                    : _editorMuted,
+                              ),
+                              const SizedBox(width: 7),
+                            ],
+                            Flexible(
+                              child: Text(
+                                item.$2,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: narrow ? 13 : 14,
+                                  color: item.$1 == _section
+                                      ? _editorText
+                                      : _editorMuted,
+                                  fontWeight: item.$1 == _section
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
                                 ),
                               ),
                             ),
-                        ],
-                      ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLandscapeEditor(
-    double sidebarWidth, {
-    required bool phoneLandscape,
-  }) {
-    return SafeArea(
-      bottom: false,
-      child: Column(
-        children: [
-          _buildLandscapeTopBar(compact: phoneLandscape),
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  width: sidebarWidth,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: _editorInkSoft.withOpacity(.32),
-                      border: const Border(
-                        right: BorderSide(color: _editorLine, width: 1),
+                            if (box.maxWidth >= 580 && item.$4 != null) ...[
+                              const SizedBox(width: 5),
+                              Text(
+                                item.$4!,
+                                style: TextStyle(
+                                  color: _editorMuted,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
-                    child: ListView(
-                      physics: const BouncingScrollPhysics(),
-                      padding: EdgeInsets.fromLTRB(
-                        phoneLandscape ? 10 : 14,
-                        phoneLandscape ? 8 : 12,
-                        phoneLandscape ? 10 : 14,
-                        20,
-                      ),
-                      children: [
-                        _buildLandscapeHero(compact: phoneLandscape),
-                        SizedBox(height: phoneLandscape ? 10 : 16),
-                        _buildVerticalSectionTabs(compact: phoneLandscape),
-                      ],
-                    ),
                   ),
-                ),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final horizontalPadding = phoneLandscape
-                          ? 12.0
-                          : constraints.maxWidth >= 1100
-                              ? 24.0
-                              : constraints.maxWidth >= 720
-                                  ? 18.0
-                                  : 14.0;
-                      return SingleChildScrollView(
-                        physics: const BouncingScrollPhysics(),
-                        padding: EdgeInsets.fromLTRB(
-                          horizontalPadding,
-                          phoneLandscape ? 10 : 16,
-                          horizontalPadding,
-                          28,
-                        ),
-                        child: Align(
-                          alignment: Alignment.topCenter,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 1180),
-                            child: _buildCurrentSection(),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLandscapeTopBar({required bool compact}) {
-    return SizedBox(
-      height: compact ? 44 : 52,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: _editorInkSoft.withOpacity(0.65),
-          border: const Border(bottom: BorderSide(color: _editorLine)),
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 12),
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: '返回',
-                visualDensity: VisualDensity.compact,
-                onPressed: _handleBackNavigation,
-                icon: const Icon(
-                  Icons.arrow_back_ios_new_rounded,
-                  size: 18,
-                  color: _editorTextSoft,
                 ),
               ),
-              const SizedBox(width: 4),
-              const Text(
-                '编辑世界',
-                style: TextStyle(
-                  color: _editorText,
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: .6,
-                ),
-              ),
-              if (_dirty) ...[
-                const SizedBox(width: 10),
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: const BoxDecoration(
-                    color: _editorAccent,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                const Text(
-                  '未保存修改',
-                  style: TextStyle(
-                    color: _editorAccent,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-              const Spacer(),
-              _buildSaveActionButton(compact: true),
-              const SizedBox(width: 6),
-              IconButton(
-                tooltip: '更多操作',
-                visualDensity: VisualDensity.compact,
-                onPressed: _showMoreMenu,
-                icon: const Icon(
-                  Icons.more_horiz_rounded,
-                  color: _editorTextSoft,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLandscapeHero({required bool compact}) {
-    return Container(
-      padding: EdgeInsets.all(compact ? 8 : 10),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.025),
-        borderRadius: _editorRadius,
-        border: Border.all(color: _editorLine),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          GestureDetector(
-            onTap: _editCover,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Container(
-                  width: compact ? 48 : 60,
-                  height: compact ? 48 : 60,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.04),
-                    borderRadius: _editorRadius,
-                    border: Border.all(color: _editorLine),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: _coverUrl.isEmpty
-                      ? const Icon(
-                          Icons.landscape_outlined,
-                          size: 22,
-                          color: AppColors.textOnDarkMuted,
-                        )
-                      : Image.network(
-                          CdnUtil.resize(_coverUrl, width: 180),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const Icon(
-                            Icons.broken_image_outlined,
-                            color: AppColors.textOnDarkMuted,
-                          ),
-                        ),
-                ),
-                Positioned(
-                  right: -3,
-                  bottom: -3,
-                  child: Container(
-                    width: compact ? 20 : 22,
-                    height: compact ? 20 : 22,
-                    decoration: BoxDecoration(
-                      color: _editorAccent,
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: _pageBg, width: 2),
-                    ),
-                    child: _uploadingCover
-                        ? const Padding(
-                            padding: EdgeInsets.all(4),
-                            child: CircularProgressIndicator(
-                              strokeWidth: 1.4,
-                              color: Color(0xFF0C0C0C),
-                            ),
-                          )
-                        : const Icon(
-                            LucideIcons.camera,
-                            size: 11,
-                            color: Color(0xFF0C0C0C),
-                          ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(width: compact ? 9 : 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _modeLabel(_mode),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: _editorAccent.withOpacity(0.9),
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                TextField(
-                  controller: _titleController,
-                  onChanged: (_) => _markDirty(),
-                  maxLines: 1,
-                  style: TextStyle(
-                    color: AppColors.textOnDark,
-                    fontSize: compact ? 13 : 14.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                  decoration: const InputDecoration(
-                    hintText: '输入世界名称…',
-                    hintStyle: TextStyle(color: AppColors.textOnDarkMuted),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 
@@ -1756,120 +1605,36 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     final bgmCount = _configuredBgmCount;
     final loreCount = _loreEntries.length;
     return <(ScenarioEditorSection, String, IconData, String?)>[
-      (ScenarioEditorSection.overview, '基础', Icons.tune_rounded, null),
+      (ScenarioEditorSection.overview, '基础', LucideIcons.slidersHorizontal, null),
       (
         ScenarioEditorSection.characters,
         '角色',
-        Icons.people_alt_outlined,
+        LucideIcons.users,
         charCount > 0 ? '$charCount' : null
       ),
       (
         ScenarioEditorSection.story,
         '剧情',
-        Icons.route_rounded,
+        LucideIcons.route,
         plotCount > 0 ? '$plotCount' : null
       ),
       (
         ScenarioEditorSection.bgm,
-        'BGM',
-        Icons.graphic_eq_rounded,
+        '配乐',
+        LucideIcons.music,
         bgmCount > 0 ? '$bgmCount/6' : null
       ),
       (
         ScenarioEditorSection.lorebook,
         '知识库',
-        Icons.menu_book_outlined,
+        LucideIcons.bookOpen,
         loreCount > 0 ? '$loreCount' : null
       ),
     ];
   }
 
-  Widget _buildVerticalSectionTabs({required bool compact}) {
-    final tabs = _tabDefinitions;
-
-    return Column(
-      children: [
-        for (final item in tabs) ...[
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: _editorRadius,
-              onTap: () => _setSection(item.$1),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                width: double.infinity,
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 9 : 12,
-                  vertical: compact ? 8 : 11,
-                ),
-                decoration: BoxDecoration(
-                  color: _section == item.$1
-                      ? _editorAccent.withOpacity(.13)
-                      : Colors.transparent,
-                  borderRadius: _editorRadius,
-                  border: Border.all(
-                    color: _section == item.$1
-                        ? _editorAccent.withOpacity(.3)
-                        : Colors.transparent,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      item.$3,
-                      size: compact ? 15 : 17,
-                      color:
-                          _section == item.$1 ? _editorAccent : _editorMuted,
-                    ),
-                    SizedBox(width: compact ? 8 : 10),
-                    Expanded(
-                      child: Text(
-                        item.$2,
-                        style: TextStyle(
-                          color: _section == item.$1
-                              ? _editorText
-                              : _editorMuted,
-                          fontSize: compact ? 12 : 13,
-                          fontWeight: _section == item.$1
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    if (item.$4 != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: _section == item.$1
-                              ? _editorAccent.withOpacity(0.2)
-                              : Colors.white.withOpacity(0.06),
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Text(
-                          item.$4!,
-                          style: TextStyle(
-                            color: _section == item.$1
-                                ? _editorAccent
-                                : _editorMuted,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          SizedBox(height: compact ? 3 : 5),
-        ],
-      ],
-    );
-  }
-
   Widget _buildLoading() {
-    return const Center(
+    return Center(
       child: CircularProgressIndicator(strokeWidth: 2.2, color: _editorAccent),
     );
   }
@@ -1882,17 +1647,17 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.cloud_off_rounded,
                 size: 48,
-                color: AppColors.textOnDarkMuted,
+                color: DreamTheme.muted,
               ),
               const SizedBox(height: 16),
               Text(
                 _error!,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: AppColors.textOnDarkMuted,
+                style: TextStyle(
+                  color: DreamTheme.muted,
                   height: 1.5,
                   fontSize: 14,
                 ),
@@ -1902,319 +1667,11 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 onPressed: _load,
                 icon: const Icon(Icons.refresh_rounded, size: 18),
                 label: const Text('重新加载'),
-                style: TextButton.styleFrom(foregroundColor: AppColors.accent),
+                style: TextButton.styleFrom(foregroundColor: _editorAccent),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  SliverAppBar _buildAppBar() {
-    return SliverAppBar(
-      pinned: true,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      backgroundColor: _editorInk.withOpacity(0.92),
-      surfaceTintColor: Colors.transparent,
-      leading: IconButton(
-        onPressed: _handleBackNavigation,
-        icon: const Icon(
-          Icons.arrow_back_ios_new_rounded,
-          size: 19,
-          color: _editorTextSoft,
-        ),
-      ),
-      centerTitle: false,
-      titleSpacing: 0,
-      title: Row(
-        children: [
-          const Text(
-            '编辑世界',
-            style: TextStyle(
-              color: _editorText,
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-              letterSpacing: .5,
-            ),
-          ),
-          if (_dirty) ...[
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: _editorAccent.withOpacity(0.14),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: const Text(
-                '未保存',
-                style: TextStyle(
-                  color: _editorAccent,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-      actions: [
-        _buildSaveActionButton(),
-        const SizedBox(width: 4),
-        IconButton(
-          tooltip: '更多',
-          onPressed: _showMoreMenu,
-          icon: const Icon(Icons.more_horiz_rounded, color: _editorTextSoft),
-        ),
-        const SizedBox(width: 6),
-      ],
-    );
-  }
-
-  Widget _buildHero() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: _editorSurface.withOpacity(0.65),
-          borderRadius: _editorRadiusLg,
-          border: Border.all(color: _editorLine),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            GestureDetector(
-              onTap: _editCover,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    width: 84,
-                    height: 84,
-                    decoration: BoxDecoration(
-                      color: _editorFieldBg,
-                      borderRadius: _editorRadius,
-                      border: Border.all(color: _editorLine),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: _coverUrl.isEmpty
-                        ? const Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.add_photo_alternate_outlined,
-                                size: 26,
-                                color: AppColors.textOnDarkMuted,
-                              ),
-                              SizedBox(height: 4),
-                              Text(
-                                '上传封面',
-                                style: TextStyle(
-                                  color: AppColors.textOnDarkMuted,
-                                  fontSize: 10,
-                                ),
-                              ),
-                            ],
-                          )
-                        : Image.network(
-                            CdnUtil.resize(_coverUrl, width: 300),
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(
-                              Icons.broken_image_outlined,
-                              color: AppColors.textOnDarkMuted,
-                            ),
-                          ),
-                  ),
-                  Positioned(
-                    right: -4,
-                    bottom: -4,
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: _editorAccent,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: _pageBg, width: 2.5),
-                      ),
-                      child: _uploadingCover
-                          ? const Padding(
-                              padding: EdgeInsets.all(5),
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.5,
-                                color: Color(0xFF0C0C0C),
-                              ),
-                            )
-                          : const Icon(
-                              LucideIcons.camera,
-                              size: 13,
-                              color: Color(0xFF0C0C0C),
-                            ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.06),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          _modeLabel(_mode),
-                          style: const TextStyle(
-                            color: _editorTextSoft,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '点击名称可直接修改',
-                        style: TextStyle(
-                          color: Colors.white.withOpacity(0.32),
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: _editorFieldBg,
-                      borderRadius: _editorRadius,
-                      border: Border.all(color: _editorLine),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _titleController,
-                            onChanged: (_) => _markDirty(),
-                            style: const TextStyle(
-                              color: AppColors.textOnDark,
-                              fontSize: 17,
-                              height: 1.25,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            decoration: const InputDecoration(
-                              hintText: '给世界起个响亮的名字…',
-                              hintStyle:
-                                  TextStyle(color: AppColors.textOnDarkMuted),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Icon(
-                          LucideIcons.pencil,
-                          size: 14,
-                          color: Colors.white.withOpacity(0.35),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSectionTabs() {
-    final tabs = _tabDefinitions;
-
-    return SizedBox(
-      height: 42,
-      child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        itemCount: tabs.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final item = tabs[index];
-          final selected = _section == item.$1;
-          return Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: _editorRadius,
-              onTap: () => _setSection(item.$1),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: selected
-                      ? _editorAccent.withOpacity(0.14)
-                      : _editorSurface.withOpacity(0.5),
-                  borderRadius: _editorRadius,
-                  border: Border.all(
-                    color: selected
-                        ? _editorAccent.withOpacity(0.55)
-                        : _editorLine,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      item.$3,
-                      size: 15,
-                      color: selected ? _editorAccent : _editorMuted,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      item.$2,
-                      style: TextStyle(
-                        color: selected ? _editorText : _editorMuted,
-                        fontSize: 13,
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
-                      ),
-                    ),
-                    if (item.$4 != null) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 5, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? _editorAccent.withOpacity(0.22)
-                              : Colors.white.withOpacity(0.06),
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Text(
-                          item.$4!,
-                          style: TextStyle(
-                            color: selected ? _editorAccent : _editorMuted,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
       ),
     );
   }
@@ -2235,227 +1692,247 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
   }
 
   Widget _buildOverviewSection() {
-    Widget buildTagEditor() {
-      return Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (var i = 0; i < _tags.length; i++)
-            GestureDetector(
-              onTap: () => _editTag(i),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(11, 6, 7, 6),
-                decoration: BoxDecoration(
-                  color: _editorFieldBg,
-                  borderRadius: _editorRadius,
-                  border: Border.all(color: _editorLine),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '# ${_tagLabel(_tags[i])}',
-                      style: const TextStyle(
-                        color: AppColors.textOnDark,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    GestureDetector(
-                      onTap: () => _removeTag(i),
-                      child: const Icon(
-                        Icons.close_rounded,
-                        size: 14,
-                        color: AppColors.textOnDarkMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+    final configured = [
+      _systemPromptController,
+      _responseStyleController,
+      _cotController,
+    ].any((c) => c.text.trim().isNotEmpty);
+    Widget cover(double size) => SizedBox.square(
+      dimension: size,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            WorldCover(
+              title: _titleController.text,
+              url: _coverUrl,
+              pixelWidth: 640,
             ),
-          InkWell(
-            onTap: _addTag,
-            borderRadius: _editorRadius,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: _editorAccent.withOpacity(0.1),
-                borderRadius: _editorRadius,
-                border: Border.all(color: _editorAccent.withOpacity(.24)),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.add_rounded, size: 14, color: AppColors.accent),
-                  SizedBox(width: 4),
-                  Text(
-                    '新增标签',
-                    style: TextStyle(
-                      color: AppColors.accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-
-    Widget buildWorldField({required bool wide}) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _fieldLabel('世界观与背景设定', subtitle: '交代时代背景、世界规则与主要冲突'),
-          const SizedBox(height: 8),
-          _editorTextField(
-            controller: _descriptionController,
-            hint: '输入世界观描述、时代背景、主要冲突和玩家需要知道的信息…',
-            minLines: wide ? 7 : 5,
-            maxLines: wide ? 14 : 10,
-          ),
-        ],
-      );
-    }
-
-    Widget buildOpeningField({required bool wide}) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _fieldLabel('开场白', subtitle: '玩家进入世界后看到的第一段话'),
-          const SizedBox(height: 8),
-          _editorTextField(
-            controller: _openingController,
-            hint: '用极具代入感的场景描写或角色台词开启故事…',
-            minLines: wide ? 7 : 5,
-            maxLines: wide ? 14 : 10,
-          ),
-        ],
-      );
-    }
-
-    final hasAdvancedConfig =
-        _systemPromptController.text.trim().isNotEmpty ||
-            _cotController.text.trim().isNotEmpty ||
-            _responseStyleController.text.trim().isNotEmpty;
-
-    return Column(
-      children: [
-        _sectionCard(
-          title: '基础设定',
-          subtitle: '决定玩家第一眼看到的世界面貌与开篇体验',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _fieldLabel('主题标签'),
-              const SizedBox(height: 8),
-              buildTagEditor(),
-              const SizedBox(height: 18),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final wide = constraints.maxWidth >= 600;
-                  if (!wide) {
-                    return Column(
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: _uploadingCover ? null : _editCover,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Container(
+                    height: 38,
+                    color: Colors.black45,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        buildWorldField(wide: false),
-                        const SizedBox(height: 18),
-                        buildOpeningField(wide: false),
+                        if (_uploadingCover)
+                          const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        else ...[
+                          const Icon(
+                            LucideIcons.camera,
+                            size: 15,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 6),
+                          const Text(
+                            '更换封面',
+                            style: TextStyle(color: Colors.white, fontSize: 12),
+                          ),
+                        ],
                       ],
-                    );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: buildWorldField(wide: true)),
-                      const SizedBox(width: 14),
-                      Expanded(child: buildOpeningField(wide: true)),
-                    ],
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        Container(
-          decoration: BoxDecoration(
-            color: _editorSurface.withOpacity(0.65),
-            borderRadius: _editorRadiusLg,
-            border: Border.all(color: _editorLine),
-          ),
-          child: ExpansionTile(
-            initiallyExpanded: hasAdvancedConfig,
-            tilePadding:
-                const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
-            childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-            shape: const RoundedRectangleBorder(borderRadius: _editorRadiusLg),
-            collapsedShape:
-                const RoundedRectangleBorder(borderRadius: _editorRadiusLg),
-            iconColor: _editorAccent,
-            collapsedIconColor: _editorMuted,
-            title: Row(
-              children: [
-                const Icon(
-                  LucideIcons.sparkles,
-                  size: 16,
-                  color: _editorAccent,
-                ),
-                const SizedBox(width: 8),
-                const Text(
-                  '高级 AI 设定（选填）',
-                  style: TextStyle(
-                    color: _editorText,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-                if (hasAdvancedConfig) ...[
-                  const SizedBox(width: 8),
-                  _tinyBadge('已配置'),
-                ],
-              ],
+              ),
             ),
-            subtitle: const Text(
-              '自定义底层系统指令、思维链（CoT）推理规则与回复文风要求',
-              style: TextStyle(color: _editorMuted, fontSize: 11.5),
+          ],
+        ),
+      ),
+    );
+    Widget title() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _modeLabel(_mode),
+          style: TextStyle(color: _editorMuted, fontSize: 13),
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _titleController,
+          onChanged: (_) => _markDirty(),
+          minLines: 1,
+          maxLines: 3,
+          style: TextStyle(
+            fontFamily: 'WenJinMinchoP0',
+            fontSize: MediaQuery.sizeOf(context).width >= 720 ? 29 : 22,
+            color: _editorText,
+            height: 1.45,
+          ),
+          decoration: InputDecoration(
+            hintText: '梦境名称',
+            contentPadding: const EdgeInsets.only(bottom: 8),
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: _editorLine),
             ),
-            children: [
-              const Divider(height: 16, color: _editorLine),
-              _fieldLabel('系统指令 (System Prompt)',
-                  subtitle: '约束 AI 扮演规则与全局行为准则'),
-              const SizedBox(height: 8),
-              _editorTextField(
-                controller: _systemPromptController,
-                hint: '例如：你是一个擅长冷硬派科幻叙事的 DM，严格遵守世界物理法则…',
-                minLines: 3,
-                maxLines: 8,
-              ),
-              const SizedBox(height: 14),
-              _fieldLabel('回复文风 (Response Style)',
-                  subtitle: '控制叙事口吻、描写颗粒度与台词风格'),
-              const SizedBox(height: 8),
-              _editorTextField(
-                controller: _responseStyleController,
-                hint: '例如：多用环境烘托心理，对话简练克制，避免使用现代网络流行语…',
-                minLines: 2,
-                maxLines: 6,
-              ),
-              const SizedBox(height: 14),
-              _fieldLabel('思维链指令 (CoT Instruction)',
-                  subtitle: '引导 AI 在正式输出前先进行逻辑推演'),
-              const SizedBox(height: 8),
-              _editorTextField(
-                controller: _cotController,
-                hint: '例如：每次回复前先检查角色当前好感度与所处场景是否合理…',
-                minLines: 2,
-                maxLines: 6,
-              ),
-            ],
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: _editorAccent),
+            ),
+            suffixIcon: Icon(LucideIcons.pencil, size: 15, color: _editorMuted),
+            suffixIconConstraints: const BoxConstraints(minWidth: 24),
           ),
         ),
       ],
+    );
+    Widget tags() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _fieldLabel('主题标签'),
+        const SizedBox(height: 9),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var i = 0; i < _tags.length; i++)
+              InputChip(
+                label: Text(
+                  _tagLabel(_tags[i]),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onPressed: () => _editTag(i),
+                onDeleted: () => _removeTag(i),
+                backgroundColor: _editorFieldBg,
+                side: BorderSide.none,
+                labelStyle: TextStyle(color: _editorText, fontSize: 13),
+                deleteIconColor: _editorMuted,
+                deleteIcon: const Icon(LucideIcons.x, size: 13),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ActionChip(
+              onPressed: _addTag,
+              avatar: Icon(LucideIcons.plus, size: 14, color: _editorAccent),
+              label: Text(
+                '添加标签',
+                style: TextStyle(color: _editorAccent, fontSize: 13),
+              ),
+              backgroundColor: Colors.transparent,
+              side: BorderSide(color: _editorLine),
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ],
+        ),
+      ],
+    );
+    Widget writing(
+      String label,
+      TextEditingController controller,
+      String hint,
+      int lines,
+    ) => Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: _editorText,
+                ),
+              ),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (_, v, __) => Text(
+                '${v.text.characters.length} 字',
+                style: TextStyle(color: _editorMuted, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _editorTextField(
+          controller: controller,
+          hint: hint,
+          minLines: lines,
+          maxLines: 16,
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= 700;
+        final side = (box.maxWidth * .24).clamp(184.0, 242.0);
+        final body = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (wide)
+              title()
+            else ...[
+              Row(
+                children: [
+                  cover(98),
+                  const SizedBox(width: 16),
+                  Expanded(child: title()),
+                ],
+              ),
+              const SizedBox(height: 22),
+              tags(),
+            ],
+            const SizedBox(height: 26),
+            writing('世界观与背景', _descriptionController, '故事发生在哪里？这里有哪些规则？', 4),
+            const SizedBox(height: 24),
+            writing('开场白', _openingController, '玩家进入梦境后看到的第一段话', 6),
+            const SizedBox(height: 20),
+            Divider(color: _editorLine, height: 1),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              shape: const Border(),
+              collapsedShape: const Border(),
+              iconColor: _editorAccent,
+              collapsedIconColor: _editorMuted,
+              title: Text(
+                '高级设定',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: _editorText,
+                ),
+              ),
+              subtitle: Text(
+                configured ? '已配置 · 系统指令、回复文风与推理规则' : '系统指令、回复文风与推理规则',
+                style: TextStyle(color: _editorMuted, fontSize: 12),
+              ),
+              children: [
+                const SizedBox(height: 18),
+                writing('系统指令', _systemPromptController, '设定角色扮演规则与行为边界', 3),
+                const SizedBox(height: 18),
+                writing('回复文风', _responseStyleController, '叙事视角、对话风格和描写详略', 2),
+                const SizedBox(height: 18),
+                writing('思维链指令', _cotController, '设置回复前的逻辑检查规则', 2),
+              ],
+            ),
+          ],
+        );
+        if (!wide) return body;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: side,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [cover(side), const SizedBox(height: 24), tags()],
+              ),
+            ),
+            SizedBox(width: box.maxWidth * .05),
+            Expanded(child: body),
+          ],
+        );
+      },
     );
   }
 
@@ -2463,44 +1940,38 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     final characters = _visibleCharacters;
     return _sectionCard(
       title: '登场角色',
-      subtitle: '点击卡片编辑角色立绘、人设与专属配音',
-      trailing: FilledButton.tonalIcon(
+      subtitle: '编辑人物资料、立绘与配音',
+      trailing: FilledButton.icon(
         onPressed: _addCharacter,
-        icon: const Icon(Icons.add_rounded, size: 16),
+        icon: const Icon(LucideIcons.plus, size: 16),
         label: const Text('新增角色'),
         style: FilledButton.styleFrom(
-          backgroundColor: _editorAccent.withOpacity(0.14),
-          foregroundColor: AppColors.accent,
-          shape: const RoundedRectangleBorder(borderRadius: _editorRadius),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+          backgroundColor: DreamTheme.green,
+          foregroundColor: DreamTheme.onGreen,
+          shape: RoundedRectangleBorder(borderRadius: _editorRadius),
         ),
       ),
       child: characters.isEmpty
-          ? _emptyState('还没有登场角色', '点击右上角「新增角色」创建第一个 NPC 或主角档案')
+          ? _emptyState('还没有登场角色', '添加主角或配角，开始编写人物资料')
           : LayoutBuilder(
-              builder: (context, constraints) {
-                final width = constraints.maxWidth;
-                final columns = width >= 1040
+              builder: (context, box) {
+                final gap = box.maxWidth < 600 ? 12.0 : 22.0;
+                final columns = box.maxWidth < 300
+                    ? 1
+                    : box.maxWidth < 630
+                    ? 2
+                    : box.maxWidth < 900
                     ? 3
-                    : width >= 540
-                        ? 2
-                        : 1;
-                const gap = 10.0;
-                final itemWidth = columns == 1
-                    ? width
-                    : (width - gap * (columns - 1)) / columns;
+                    : 4;
+                final width = (box.maxWidth - (columns - 1) * gap) / columns;
                 return Wrap(
                   spacing: gap,
-                  runSpacing: gap,
+                  runSpacing: 26,
                   children: [
                     for (final character in characters)
                       SizedBox(
-                        width: itemWidth,
-                        child: _characterRow(
-                          character,
-                          compact: columns > 1,
-                        ),
+                        width: width,
+                        child: _characterRow(character, width),
                       ),
                   ],
                 );
@@ -2509,148 +1980,139 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     );
   }
 
-  Widget _characterRow(
-    Map<String, dynamic> character, {
-    bool compact = false,
-  }) {
-    final realIndex = character['__realIndex'] as int;
-    final avatar = character['avatar']?.toString() ?? '';
-    final jsonData = _parseMap(character['json_data']);
-    final initialConfig = _parseMap(character['initial_config']);
-    final role = character['role']?.toString() ?? 'npc';
-    final identity = jsonData['identity']?.toString().trim() ?? '';
-    final relationship =
-        initialConfig['relationship_status']?.toString().trim() ?? '';
-    final gender = jsonData['gender']?.toString().trim() ?? '';
-    final age = jsonData['age']?.toString().trim() ?? '';
-    final voiceName = jsonData['voice_name']?.toString().trim() ?? '';
-    final rawTraits = jsonData['personality'];
-    final traits = rawTraits is List
-        ? rawTraits
-            .map((e) => e.toString().trim())
-            .where((e) => e.isNotEmpty)
-            .take(compact ? 2 : 3)
-            .toList()
-        : <String>[];
-    final meta = <String>[
-      if (relationship.isNotEmpty) relationship,
+  Widget _characterRow(Map<String, dynamic> character, double width) {
+    final index = character['__realIndex'] as int;
+    final name = character['name']?.toString().trim() ?? '';
+    final data = _parseMap(character['json_data']);
+    final initial = _parseMap(character['initial_config']);
+    final gender = data['gender']?.toString().trim() ?? '';
+    final age = data['age']?.toString().trim() ?? '';
+    final description = data['identity']?.toString().trim() ?? '';
+    final portrait = character['portrait']?.toString().trim() ?? '';
+    final avatar = character['avatar']?.toString().trim() ?? '';
+    final player = character['role'] == 'player';
+    final traits = data['personality'];
+    final meta = [
       if (gender.isNotEmpty && gender != '未知') gender,
-      if (age.isNotEmpty) '$age岁',
-      if (voiceName.isNotEmpty) '🎙 $voiceName',
-      ...traits,
-    ];
-    final avatarSize = compact ? 48.0 : 54.0;
-
+      if (age.isNotEmpty) '${age}岁',
+      initial['relationship_status']?.toString().trim() ?? '',
+      data['voice_name']?.toString().trim() ?? '',
+      if (traits is List) ...traits.take(2).map((e) => e.toString()),
+    ].where((v) => v.isNotEmpty).join(' · ');
+    Widget fallback() => Center(
+      child: Text(
+        name.isEmpty ? '？' : name.characters.first,
+        style: TextStyle(
+          fontSize: 46,
+          fontFamily: 'WenJinMinchoP0',
+          color: _editorMuted,
+        ),
+      ),
+    );
+    Widget headshot() => avatar.isEmpty
+        ? fallback()
+        : Image.network(
+            CdnUtil.resize(avatar, width: 480),
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
+            errorBuilder: (_, __, ___) => fallback(),
+          );
     return Material(
-      color: _editorFieldBg,
-      borderRadius: _editorRadius,
+      color: Colors.transparent,
       child: InkWell(
-        onTap: () => _editCharacter(realIndex),
-        borderRadius: _editorRadius,
-        child: Container(
-          padding: EdgeInsets.all(compact ? 11 : 13),
-          decoration: BoxDecoration(
-            borderRadius: _editorRadius,
-            border: Border.all(color: _editorLine),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: avatarSize,
-                height: avatarSize,
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.04),
-                  borderRadius: _editorRadius,
-                  border: Border.all(color: _editorLine),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: avatar.isEmpty
-                    ? const Icon(
-                        Icons.person_outline_rounded,
-                        color: AppColors.textOnDarkMuted,
-                      )
-                    : Image.network(
-                        CdnUtil.resize(avatar, width: 120),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const Icon(
-                          Icons.person_outline_rounded,
-                          color: AppColors.textOnDarkMuted,
-                        ),
-                      ),
+        onTap: () => _editCharacter(index),
+        borderRadius: _editorRadiusLg,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              height: (width * 1.1).clamp(166.0, 294.0),
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: _editorFieldBg,
+                borderRadius: _editorRadiusLg,
               ),
-              SizedBox(width: compact ? 11 : 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            character['name']?.toString().trim().isNotEmpty ==
-                                    true
-                                ? character['name'].toString()
-                                : '未命名角色',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: AppColors.textOnDark,
-                              fontSize: compact ? 13.5 : 14.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 7),
-                        _tinyBadge(role == 'player' ? '主角' : 'NPC'),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      identity.isNotEmpty ? identity : '点击补充角色身份与外貌背景…',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: identity.isNotEmpty
-                            ? AppColors.textOnDarkMuted
-                            : AppColors.textOnDarkMuted.withOpacity(.55),
-                        fontSize: compact ? 11.5 : 12,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (portrait.isNotEmpty)
+                    Image.network(
+                      CdnUtil.resize(portrait, width: 640),
+                      fit: BoxFit.cover,
+                      alignment: Alignment.topCenter,
+                      errorBuilder: (_, __, ___) => headshot(),
+                    )
+                  else
+                    headshot(),
+                  Positioned(
+                    top: 10,
+                    left: 10,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
                       ),
-                    ),
-                    if (meta.isNotEmpty) ...[
-                      const SizedBox(height: 5),
-                      Text(
-                        meta.join('  ·  '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      decoration: BoxDecoration(
+                        color: player ? DreamTheme.green : Colors.black54,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        player ? '主角' : '配角',
                         style: TextStyle(
-                          color: AppColors.textOnDarkMuted.withOpacity(.82),
-                          fontSize: compact ? 10.5 : 11,
+                          color: player ? DreamTheme.onGreen : Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                    ],
-                  ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    name.isEmpty ? '未命名角色' : name,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: _editorText,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '删除角色',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _confirmRemoveCharacter(index),
+                  icon: Icon(LucideIcons.trash2, size: 15, color: _editorMuted),
+                ),
+              ],
+            ),
+            if (meta.isNotEmpty)
+              Text(
+                meta,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: _editorMuted, fontSize: 12),
+              ),
+            if (description.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  description,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: _editorTextSoft,
+                    fontSize: 13,
+                    height: 1.6,
+                  ),
                 ),
               ),
-              SizedBox(width: compact ? 4 : 8),
-              IconButton(
-                tooltip: '删除角色',
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _confirmRemoveCharacter(realIndex),
-                icon: Icon(
-                  Icons.delete_outline_rounded,
-                  size: 17,
-                  color: Colors.white.withOpacity(0.35),
-                ),
-              ),
-              const Icon(
-                Icons.chevron_right_rounded,
-                color: AppColors.textOnDarkMuted,
-                size: 18,
-              ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -2683,14 +2145,14 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     Widget buildPlotPoints() {
       return _sectionCard(
         title: '关键剧情节点',
-        subtitle: 'AI 将按顺序推进 · 共 ${points.length} 个节点',
+        subtitle: '按顺序推进 · 共 ${points.length} 个节点',
         trailing: FilledButton.tonalIcon(
           onPressed: _addPlotPoint,
           icon: const Icon(Icons.add_rounded, size: 16),
           label: const Text('新增节点'),
           style: FilledButton.styleFrom(
             backgroundColor: _editorAccent.withOpacity(0.14),
-            foregroundColor: AppColors.accent,
+            foregroundColor: _editorAccent,
             shape: const RoundedRectangleBorder(borderRadius: _editorRadius),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             textStyle:
@@ -2712,7 +2174,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 640;
+        final wide = constraints.maxWidth >= 780;
         if (!wide) {
           return Column(
             children: [
@@ -2729,7 +2191,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(width: outlineWidth, child: buildMainStory(true)),
-            const SizedBox(width: 14),
+            const SizedBox(width: 32),
             Expanded(child: buildPlotPoints()),
           ],
         );
@@ -2773,7 +2235,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     return ExpansionTile(
       tilePadding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
       childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
-      collapsedShape: const RoundedRectangleBorder(
+      collapsedShape: RoundedRectangleBorder(
         borderRadius: _editorRadius,
         side: BorderSide(color: _editorLine),
       ),
@@ -2793,8 +2255,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
         ),
         child: Text(
           '${index + 1}',
-          style: const TextStyle(
-            color: AppColors.accent,
+          style: TextStyle(
+            color: _editorAccent,
             fontSize: 12.5,
             fontWeight: FontWeight.w700,
           ),
@@ -2809,8 +2271,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
               goalValue.isNotEmpty ? goalValue : '未填写节点目标',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: AppColors.textOnDark,
+              style: TextStyle(
+                color: DreamTheme.text,
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
               ),
@@ -2820,12 +2282,12 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           InkWell(
             onTap: () => _removePlotPoint(index),
             borderRadius: _editorRadius,
-            child: const Padding(
+            child: Padding(
               padding: EdgeInsets.all(5),
               child: Icon(
                 Icons.close_rounded,
                 size: 16,
-                color: AppColors.textOnDarkMuted,
+                color: DreamTheme.muted,
               ),
             ),
           ),
@@ -2841,14 +2303,14 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           maxLines: summary.isEmpty ? 1 : 2,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            color: AppColors.textOnDarkMuted.withOpacity(.88),
+            color: DreamTheme.muted.withOpacity(.88),
             fontSize: 11,
             height: 1.35,
           ),
         ),
       ),
       children: [
-        const Divider(height: 16, color: _editorLine),
+        Divider(height: 16, color: _editorLine),
         Row(
           children: [
             Expanded(
@@ -2933,15 +2395,15 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     }
 
     return _sectionCard(
-      title: '情景 BGM',
-      subtitle: '每种情绪配备慢/快两档音乐，AI 会根据剧情紧张度自动切换',
+      title: '背景音乐',
+      subtitle: '每类场景可设置两首曲目，随剧情节奏切换。',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final group in groups.entries) ...[
             Text(
               group.key,
-              style: const TextStyle(
+              style: TextStyle(
                 color: _editorTextSoft,
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
@@ -2983,15 +2445,15 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
             decoration: BoxDecoration(
               color: url.isNotEmpty
                   ? _editorAccent.withOpacity(0.12)
-                  : Colors.white.withOpacity(0.04),
+                  : DreamTheme.ink.withOpacity(0.04),
               borderRadius: _editorRadius,
             ),
             child: Icon(
               uploading ? LucideIcons.loaderCircle : LucideIcons.music2,
               size: 17,
               color: url.isNotEmpty
-                  ? AppColors.accent
-                  : AppColors.textOnDarkMuted,
+                  ? _editorAccent
+                  : DreamTheme.muted,
             ),
           ),
           const SizedBox(width: 14),
@@ -3003,8 +2465,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                   children: [
                     Text(
                       '${item['title']}',
-                      style: const TextStyle(
-                        color: AppColors.textOnDark,
+                      style: TextStyle(
+                        color: DreamTheme.text,
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
                       ),
@@ -3014,13 +2476,13 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.05),
+                        color: DreamTheme.ink.withOpacity(0.05),
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
                         '${item['pace']}',
-                        style: const TextStyle(
-                          color: AppColors.textOnDarkMuted,
+                        style: TextStyle(
+                          color: DreamTheme.muted,
                           fontSize: 10.5,
                         ),
                       ),
@@ -3040,8 +2502,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: uploading || url.isNotEmpty
-                        ? AppColors.accent
-                        : AppColors.textOnDarkMuted,
+                        ? _editorAccent
+                        : DreamTheme.muted,
                     fontSize: 11.5,
                   ),
                 ),
@@ -3056,7 +2518,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
               icon: Icon(
                 isPreviewing ? LucideIcons.pause : LucideIcons.play,
                 size: 16,
-                color: isPreviewing ? AppColors.accent : AppColors.textOnDark,
+                color: isPreviewing ? _editorAccent : DreamTheme.text,
               ),
             ),
             IconButton(
@@ -3071,10 +2533,10 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 });
                 _markDirty();
               },
-              icon: const Icon(
+              icon: Icon(
                 LucideIcons.trash2,
                 size: 15,
-                color: AppColors.textOnDarkMuted,
+                color: DreamTheme.muted,
               ),
             ),
           ],
@@ -3085,7 +2547,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 color: uploading
-                    ? Colors.white.withOpacity(0.04)
+                    ? DreamTheme.ink.withOpacity(0.04)
                     : _editorAccent.withOpacity(0.12),
                 borderRadius: _editorRadius,
                 border: Border.all(
@@ -3098,19 +2560,19 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (uploading)
-                    const SizedBox(
+                    SizedBox(
                       width: 13,
                       height: 13,
                       child: CircularProgressIndicator(
                         strokeWidth: 1.5,
-                        color: AppColors.accent,
+                        color: _editorAccent,
                       ),
                     )
                   else
                     Icon(
                       url.isEmpty ? LucideIcons.upload : LucideIcons.refreshCw,
                       size: 13,
-                      color: AppColors.accent,
+                      color: _editorAccent,
                     ),
                   const SizedBox(width: 6),
                   Text(
@@ -3119,8 +2581,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                         : url.isEmpty
                             ? '上传'
                             : '替换',
-                    style: const TextStyle(
-                      color: AppColors.accent,
+                    style: TextStyle(
+                      color: _editorAccent,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
@@ -3137,15 +2599,15 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
   Widget _buildLorebookSection() {
     final entries = _loreEntries;
     return _sectionCard(
-      title: '世界知识库 (Lorebook)',
-      subtitle: '当对话中提及触发词时，自动将对应设定注入给 AI',
+      title: '梦境知识库',
+      subtitle: '对话中出现触发词时，自动引用对应设定。',
       trailing: FilledButton.tonalIcon(
         onPressed: _addLoreEntry,
         icon: const Icon(Icons.add_rounded, size: 16),
         label: const Text('新增词条'),
         style: FilledButton.styleFrom(
           backgroundColor: _editorAccent.withOpacity(0.14),
-          foregroundColor: AppColors.accent,
+          foregroundColor: _editorAccent,
           shape: const RoundedRectangleBorder(borderRadius: _editorRadius),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
@@ -3171,7 +2633,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.025),
+        color: DreamTheme.ink.withOpacity(0.025),
         borderRadius: _editorRadius,
         border: Border.all(color: _editorLine),
       ),
@@ -3187,15 +2649,15 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                   color: _editorAccent.withOpacity(0.12),
                   borderRadius: BorderRadius.circular(4),
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.key_rounded, size: 13, color: AppColors.accent),
+                    Icon(Icons.key_rounded, size: 13, color: _editorAccent),
                     SizedBox(width: 4),
                     Text(
                       '触发词',
                       style: TextStyle(
-                        color: AppColors.accent,
+                        color: _editorAccent,
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
                       ),
@@ -3208,15 +2670,15 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 child: TextFormField(
                   initialValue: firstKey,
                   onChanged: (value) => _updateLoreEntry(index, 'key', value),
-                  style: const TextStyle(
-                    color: AppColors.textOnDark,
+                  style: TextStyle(
+                    color: DreamTheme.text,
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     hintText: '输入触发关键词，例如：圣剑 / 黑塔组织',
                     hintStyle: TextStyle(
-                      color: AppColors.textOnDarkMuted,
+                      color: DreamTheme.muted,
                       fontWeight: FontWeight.w400,
                     ),
                   ),
@@ -3226,10 +2688,10 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 tooltip: '删除词条',
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _removeLoreEntry(index),
-                icon: const Icon(
+                icon: Icon(
                   Icons.close_rounded,
                   size: 18,
-                  color: AppColors.textOnDarkMuted,
+                  color: DreamTheme.muted,
                 ),
               ),
             ],
@@ -3240,8 +2702,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
             onChanged: (value) => _updateLoreEntry(index, 'content', value),
             minLines: 3,
             maxLines: 8,
-            style: const TextStyle(
-              color: AppColors.textOnDark,
+            style: TextStyle(
+              color: DreamTheme.text,
               fontSize: 13,
               height: 1.55,
             ),
@@ -3258,63 +2720,32 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     required Widget child,
     Widget? trailing,
   }) {
-    final size = MediaQuery.sizeOf(context);
-    final dense = size.width > size.height;
-    final phoneLandscape = dense && size.height <= 560 && size.width <= 1100;
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.all(phoneLandscape ? 14 : (dense ? 16 : 18)),
-      decoration: BoxDecoration(
-        color: _editorSurface.withOpacity(0.65),
-        borderRadius: _editorRadiusLg,
-        border: Border.all(color: _editorLine),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 3.5,
-                height: 16,
-                margin: const EdgeInsets.only(right: 9),
-                decoration: BoxDecoration(
-                  color: _editorAccent,
-                  borderRadius: BorderRadius.circular(2),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(
+                  color: _editorText,
+                  fontSize: 21,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        color: _editorText,
-                        fontSize: dense ? 15 : 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      subtitle,
-                      style: TextStyle(
-                        color: _editorMuted,
-                        fontSize: dense ? 11.2 : 11.8,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (trailing != null) trailing,
-            ],
-          ),
-          SizedBox(height: phoneLandscape ? 12 : (dense ? 14 : 16)),
-          child,
-        ],
-      ),
+            ),
+            if (trailing != null) trailing,
+          ],
+        ),
+        const SizedBox(height: 5),
+        Text(
+          subtitle,
+          style: TextStyle(color: _editorMuted, fontSize: 13, height: 1.45),
+        ),
+        const SizedBox(height: 22),
+        child,
+      ],
     );
   }
 
@@ -3329,10 +2760,10 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       minLines: minLines,
       maxLines: maxLines,
       onChanged: (_) => _markDirty(),
-      style: const TextStyle(
-        color: AppColors.textOnDark,
-        fontSize: 13.5,
-        height: 1.6,
+      style: TextStyle(
+        color: DreamTheme.text,
+        fontSize: 15,
+        height: 1.75,
       ),
       decoration: _inputDecoration(hint),
     );
@@ -3359,8 +2790,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
             onChanged: onChanged,
             minLines: minLines,
             maxLines: 5,
-            style: const TextStyle(
-              color: AppColors.textOnDark,
+            style: TextStyle(
+              color: DreamTheme.text,
               fontSize: 13.5,
               height: 1.5,
             ),
@@ -3389,10 +2820,10 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           dropdownColor: _editorInkSoft,
           isExpanded: true,
           decoration: _inputDecoration(''),
-          icon: const Icon(
+          icon: Icon(
             Icons.expand_more_rounded,
             size: 18,
-            color: AppColors.textOnDarkMuted,
+            color: DreamTheme.muted,
           ),
           items: [
             for (var i = 0; i < items.length; i++)
@@ -3400,9 +2831,9 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 value: items[i],
                 child: Text(
                   labels[i],
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
-                    color: AppColors.textOnDark,
+                    color: DreamTheme.text,
                   ),
                 ),
               ),
@@ -3420,7 +2851,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       children: [
         Text(
           text,
-          style: const TextStyle(
+          style: TextStyle(
             color: _editorTextSoft,
             fontSize: 13,
             fontWeight: FontWeight.w600,
@@ -3434,7 +2865,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: Colors.white.withOpacity(0.35),
+                color: _editorMuted,
                 fontSize: 11,
               ),
             ),
@@ -3450,17 +2881,17 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     return InputDecoration(
       hintText: hint,
       hintStyle: TextStyle(
-        color: Colors.white.withOpacity(0.3),
+        color: _editorMuted,
         fontWeight: FontWeight.w400,
         fontSize: dense ? 12.3 : 13,
       ),
       filled: true,
       fillColor: _editorFieldBg,
       contentPadding: EdgeInsets.symmetric(
-        horizontal: dense ? 13 : 15,
-        vertical: dense ? 11 : 14,
+        horizontal: 16,
+        vertical: 14,
       ),
-      enabledBorder: const OutlineInputBorder(
+      enabledBorder: OutlineInputBorder(
         borderRadius: _editorRadius,
         borderSide: BorderSide(color: _editorLine),
       ),
@@ -3490,16 +2921,16 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       ),
       child: Column(
         children: [
-          const Icon(
+          Icon(
             Icons.layers_outlined,
-            color: AppColors.textOnDarkMuted,
+            color: DreamTheme.muted,
             size: 32,
           ),
           const SizedBox(height: 14),
           Text(
             title,
-            style: const TextStyle(
-              color: AppColors.textOnDark,
+            style: TextStyle(
+              color: DreamTheme.text,
               fontSize: 14,
               fontWeight: FontWeight.w600,
             ),
@@ -3508,8 +2939,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           Text(
             subtitle,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: AppColors.textOnDarkMuted,
+            style: TextStyle(
+              color: DreamTheme.muted,
               fontSize: 12,
               height: 1.5,
             ),
@@ -3519,36 +2950,17 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     );
   }
 
-  Widget _tinyBadge(String text) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: _editorAccent.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: _editorAccent.withOpacity(.22)),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(
-          color: AppColors.accent,
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-
   Widget _arcBadge(String arc) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.06),
+        color: DreamTheme.ink.withOpacity(0.06),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         _arcLabel(arc),
-        style: const TextStyle(
-          color: AppColors.textOnDarkMuted,
+        style: TextStyle(
+          color: DreamTheme.muted,
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
         ),
@@ -3625,7 +3037,7 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
       ),
       backgroundColor: _editorInkSoft,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
+      shape: RoundedRectangleBorder(
         borderRadius: _editorRadiusLg,
         side: BorderSide(color: _editorLine),
       ),
@@ -3664,10 +3076,10 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
             children: [
               _buildCropHeader(compact: true),
               const SizedBox(height: 14),
-              const Text(
+              Text(
                 '建议把人物主体和重要文字留在中间区域。横屏只是编辑布局变化，最终发现页仍按 1:1 方形封面展示。',
                 style: TextStyle(
-                  color: AppColors.textOnDarkMuted,
+                  color: DreamTheme.muted,
                   fontSize: 11.5,
                   height: 1.5,
                 ),
@@ -3703,11 +3115,11 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
           child: _buildCropSurface(),
         ),
         const SizedBox(height: 16),
-        const Text(
+        Text(
           '建议把人物主体和重要文字留在中间区域，发现页会按这个方形封面展示。',
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: AppColors.textOnDarkMuted,
+            color: DreamTheme.muted,
             fontSize: 12,
             height: 1.5,
           ),
@@ -3739,7 +3151,7 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
               Text(
                 '裁剪剧本封面',
                 style: TextStyle(
-                  color: AppColors.textOnDark,
+                  color: DreamTheme.text,
                   fontSize: compact ? 16 : 18,
                   fontWeight: FontWeight.w700,
                 ),
@@ -3749,7 +3161,7 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
                 '固定 1:1 · 双指或滚轮缩放 · 拖动调整位置',
                 maxLines: 2,
                 style: TextStyle(
-                  color: AppColors.textOnDarkMuted,
+                  color: DreamTheme.muted,
                   fontSize: compact ? 10.8 : 12,
                 ),
               ),
@@ -3763,7 +3175,7 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
           icon: Icon(
             Icons.close_rounded,
             size: compact ? 18 : 20,
-            color: AppColors.textOnDarkMuted,
+            color: DreamTheme.muted,
           ),
         ),
       ],
@@ -3789,10 +3201,10 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
           maskColor: Colors.black.withOpacity(0.56),
           radius: 4,
           filterQuality: FilterQuality.medium,
-          progressIndicator: const Center(
+          progressIndicator: Center(
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              color: AppColors.accent,
+              color: _editorAccent,
             ),
           ),
           cornerDotBuilder: (_, __) => const SizedBox.shrink(),
@@ -3822,9 +3234,9 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
           child: OutlinedButton(
             onPressed: _cropping ? null : () => Navigator.of(context).pop(),
             style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.textOnDarkMuted,
+              foregroundColor: DreamTheme.muted,
               side: BorderSide.none,
-              backgroundColor: Colors.white.withOpacity(0.05),
+              backgroundColor: DreamTheme.ink.withOpacity(0.05),
               minimumSize: Size.fromHeight(compact ? 42 : 48),
               shape: const RoundedRectangleBorder(borderRadius: _editorRadius),
             ),
@@ -3839,7 +3251,7 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
           child: FilledButton(
             onPressed: _cropping ? null : _confirmCrop,
             style: FilledButton.styleFrom(
-              backgroundColor: _editorAccent,
+              backgroundColor: DreamTheme.green,
               foregroundColor: const Color(0xFF0B0B0B),
               minimumSize: Size.fromHeight(compact ? 42 : 48),
               shape: const RoundedRectangleBorder(borderRadius: _editorRadius),
@@ -4125,18 +3537,9 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
       padding: EdgeInsets.only(bottom: bottomInset),
       child: Container(
         height: landscape ? availableHeight : availableHeight * 0.94,
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-          gradient: RadialGradient(
-            center: Alignment(0, -.18),
-            radius: 1.05,
-            colors: <Color>[
-              Color(0xFF282F3C),
-              Color(0xFF1D222C),
-              Color(0xFF151921),
-            ],
-            stops: <double>[0, .52, 1],
-          ),
+          color: _editorInk,
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
@@ -4146,8 +3549,8 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
               padding: EdgeInsets.symmetric(
                 horizontal: phoneLandscape ? 6 : (landscape ? 10 : 14),
               ),
-              decoration: const BoxDecoration(
-                color: Color(0x661F2530),
+              decoration: BoxDecoration(
+                color: _editorInkSoft,
                 border: Border(bottom: BorderSide(color: _editorLine)),
               ),
               child: Row(
@@ -4157,7 +3560,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                     child: Text(
                       '取消',
                       style: TextStyle(
-                        color: AppColors.textOnDarkMuted,
+                        color: DreamTheme.muted,
                         fontSize:
                             phoneLandscape ? 12.5 : (landscape ? 13.5 : 14.5),
                       ),
@@ -4168,7 +3571,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                       isPlayer ? '主角档案' : '角色详情',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        color: AppColors.textOnDark,
+                        color: DreamTheme.text,
                         fontSize:
                             phoneLandscape ? 13.5 : (landscape ? 14.5 : 16),
                         fontWeight: FontWeight.w800,
@@ -4194,7 +3597,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                     child: Text(
                       '完成',
                       style: TextStyle(
-                        color: AppColors.accent,
+                        color: _editorAccent,
                         fontWeight: FontWeight.w700,
                         fontSize:
                             phoneLandscape ? 12.5 : (landscape ? 13.5 : 14.5),
@@ -4265,7 +3668,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
             VerticalDivider(
               width: 1,
               thickness: 1,
-              color: Colors.white.withOpacity(.05),
+              color: DreamTheme.ink.withOpacity(.05),
             ),
             Expanded(
               child: SingleChildScrollView(
@@ -4297,20 +3700,20 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
         children: [
           Positioned.fill(
             child: portrait.isEmpty
-                ? const Center(
+                ? Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
                           Icons.image_outlined,
                           size: 40,
-                          color: AppColors.textOnDarkMuted,
+                          color: DreamTheme.muted,
                         ),
                         SizedBox(height: 10),
                         Text(
                           '角色全身立绘',
                           style: TextStyle(
-                            color: AppColors.textOnDarkMuted,
+                            color: DreamTheme.muted,
                             fontSize: 13.5,
                           ),
                         ),
@@ -4340,10 +3743,10 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                           fit: BoxFit.contain,
                           alignment: Alignment.bottomCenter,
                           filterQuality: FilterQuality.high,
-                          errorBuilder: (_, __, ___) => const Center(
+                          errorBuilder: (_, __, ___) => Center(
                             child: Icon(
                               Icons.broken_image_outlined,
-                              color: AppColors.textOnDarkMuted,
+                              color: DreamTheme.muted,
                             ),
                           ),
                         ),
@@ -4352,7 +3755,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                   ),
           ),
           if (_uploadingPortrait)
-            const Positioned.fill(
+            Positioned.fill(
               child: ColoredBox(
                 color: Colors.black54,
                 child: Center(
@@ -4361,7 +3764,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                     height: 32,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: AppColors.accent,
+                      color: _editorAccent,
                     ),
                   ),
                 ),
@@ -4422,18 +3825,18 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                           ? Icon(
                               Icons.person_outline_rounded,
                               size: compact ? 24 : 28,
-                              color: AppColors.textOnDarkMuted,
+                              color: DreamTheme.muted,
                             )
                           : Image.network(
                               CdnUtil.resize(avatar, width: 150),
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const Icon(
+                              errorBuilder: (_, __, ___) => Icon(
                                 Icons.person_outline_rounded,
-                                color: AppColors.textOnDarkMuted,
+                                color: DreamTheme.muted,
                               ),
                             ),
                       if (_uploadingAvatar)
-                        const ColoredBox(
+                        ColoredBox(
                           color: Colors.black54,
                           child: Center(
                             child: SizedBox(
@@ -4441,7 +3844,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                               height: 24,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
-                                color: AppColors.accent,
+                                color: _editorAccent,
                               ),
                             ),
                           ),
@@ -4456,7 +3859,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                     width: 22,
                     height: 22,
                     decoration: BoxDecoration(
-                      color: _editorAccent,
+                      color: DreamTheme.green,
                       borderRadius: BorderRadius.circular(5),
                       border: Border.all(color: _editorInk, width: 2),
                     ),
@@ -4506,10 +3909,10 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                     compact: compact,
                     label: '性别',
                   ),
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.expand_more_rounded,
                     size: 18,
-                    color: AppColors.textOnDarkMuted,
+                    color: DreamTheme.muted,
                   ),
                   items: const ['男', '女', '未知']
                       .map(
@@ -4518,7 +3921,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                           child: Text(
                             e,
                             style: TextStyle(
-                              color: AppColors.textOnDark,
+                              color: DreamTheme.text,
                               fontSize: compact ? 12.2 : 13,
                             ),
                           ),
@@ -4636,7 +4039,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
           Text(
             '为角色挑选专属音色，支持按性别与语种筛选并试听样本。',
             style: TextStyle(
-              color: AppColors.textOnDarkMuted,
+              color: DreamTheme.muted,
               fontSize: compact ? 11 : 12,
               height: 1.45,
             ),
@@ -4660,7 +4063,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                   ),
                   child: Icon(
                     Icons.record_voice_over_outlined,
-                    color: AppColors.accent,
+                    color: _editorAccent,
                     size: compact ? 18 : 20,
                   ),
                 ),
@@ -4674,7 +4077,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: AppColors.textOnDark,
+                          color: DreamTheme.text,
                           fontSize: compact ? 12.5 : 13.5,
                           fontWeight: FontWeight.w700,
                         ),
@@ -4687,7 +4090,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: AppColors.textOnDarkMuted,
+                          color: DreamTheme.muted,
                           fontSize: compact ? 10 : 11,
                         ),
                       ),
@@ -4702,21 +4105,21 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                       _previewingVoice
                           ? Icons.pause_circle_filled_rounded
                           : Icons.play_circle_outline_rounded,
-                      color: AppColors.accent,
+                      color: _editorAccent,
                       size: 24,
                     ),
                   ),
                 ],
                 OutlinedButton.icon(
                   onPressed: _openVoicePicker,
-                  icon: const Icon(Icons.tune_rounded, size: 15),
+                  icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
                   label: Text(
                     '选择音色',
                     style: TextStyle(fontSize: compact ? 11 : 12),
                   ),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.accent,
-                    side: BorderSide(color: AppColors.accent.withOpacity(.45)),
+                    foregroundColor: _editorAccent,
+                    side: BorderSide(color: _editorAccent.withOpacity(.45)),
                     padding: EdgeInsets.symmetric(
                       horizontal: compact ? 10 : 12,
                       vertical: compact ? 8 : 10,
@@ -4763,7 +4166,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
           child: Text(
             label,
             style: TextStyle(
-              color: AppColors.textOnDark,
+              color: DreamTheme.text,
               fontSize: compact ? 11.5 : 13,
               fontWeight: FontWeight.w600,
             ),
@@ -4775,8 +4178,8 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
             min: 0.5,
             max: 2.0,
             divisions: 30,
-            activeColor: AppColors.accent,
-            inactiveColor: Colors.white.withOpacity(.12),
+            activeColor: _editorAccent,
+            inactiveColor: DreamTheme.ink.withOpacity(.12),
             onChanged: onChanged,
           ),
         ),
@@ -4786,7 +4189,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
             '${value.toStringAsFixed(2)}$suffix',
             textAlign: TextAlign.end,
             style: TextStyle(
-              color: AppColors.textOnDarkMuted,
+              color: DreamTheme.muted,
               fontSize: compact ? 11 : 12,
               fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             ),
@@ -4893,37 +4296,37 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
       builder: (dialogContext) => AlertDialog(
         backgroundColor: _editorInkSoft,
         surfaceTintColor: Colors.transparent,
-        shape: const RoundedRectangleBorder(
+        shape: RoundedRectangleBorder(
           borderRadius: _editorRadiusLg,
           side: BorderSide(color: _editorLine),
         ),
         title: Text(
           title,
-          style: const TextStyle(
-            color: AppColors.textOnDark,
+          style: TextStyle(
+            color: DreamTheme.text,
             fontWeight: FontWeight.w600,
             fontSize: 16,
           ),
         ),
         content: TextField(
           controller: temp,
-          style: const TextStyle(color: AppColors.textOnDark),
+          style: TextStyle(color: DreamTheme.text),
           decoration: _decoration('输入图片 URL'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text(
+            child: Text(
               '取消',
-              style: TextStyle(color: AppColors.textOnDarkMuted),
+              style: TextStyle(color: DreamTheme.muted),
             ),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, temp.text),
-            child: const Text(
+            child: Text(
               '完成',
               style: TextStyle(
-                color: AppColors.accent,
+                color: _editorAccent,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -4954,25 +4357,25 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (loading)
-                const SizedBox(
+                SizedBox(
                   width: 15,
                   height: 15,
                   child: CircularProgressIndicator(
                     strokeWidth: 1.7,
-                    color: AppColors.accent,
+                    color: _editorAccent,
                   ),
                 )
               else
-                const Icon(
+                Icon(
                   Icons.photo_camera_outlined,
                   size: 15,
-                  color: AppColors.textOnDark,
+                  color: DreamTheme.text,
                 ),
               const SizedBox(width: 6),
               Text(
                 label,
                 style: TextStyle(
-                  color: loading ? AppColors.accent : AppColors.textOnDark,
+                  color: loading ? _editorAccent : DreamTheme.text,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -4988,7 +4391,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
     return Container(
       padding: EdgeInsets.all(compact ? 14 : 18),
       decoration: BoxDecoration(
-        color: _editorSurface.withOpacity(0.7),
+        color: _editorSurface,
         borderRadius: _editorRadiusLg,
         border: Border.all(color: _editorLine),
       ),
@@ -5010,7 +4413,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
       maxLines: minLines == 1 ? 1 : 8,
       keyboardType: keyboardType,
       style: TextStyle(
-        color: AppColors.textOnDark,
+        color: DreamTheme.text,
         fontSize: compact ? 12.5 : 13.5,
         height: compact ? 1.4 : 1.5,
       ),
@@ -5034,15 +4437,15 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
           ? FloatingLabelBehavior.never
           : FloatingLabelBehavior.always,
       labelStyle: TextStyle(
-        color: AppColors.textOnDarkMuted,
+        color: DreamTheme.muted,
         fontSize: compact ? 11.5 : 12,
       ),
-      floatingLabelStyle: const TextStyle(
-        color: AppColors.accent,
+      floatingLabelStyle: TextStyle(
+        color: _editorAccent,
         fontWeight: FontWeight.w600,
       ),
       hintStyle: TextStyle(
-        color: Colors.white.withOpacity(0.28),
+        color: DreamTheme.ink.withOpacity(0.28),
         fontSize: compact ? 12 : 13,
       ),
       filled: true,
@@ -5051,7 +4454,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
         horizontal: compact ? 12 : 14,
         vertical: compact ? 11 : 14,
       ),
-      enabledBorder: const OutlineInputBorder(
+      enabledBorder: OutlineInputBorder(
         borderRadius: _editorRadius,
         borderSide: BorderSide(color: _editorLine),
       ),
@@ -5101,7 +4504,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                     Text(
                       values[i],
                       style: TextStyle(
-                        color: AppColors.textOnDark,
+                        color: DreamTheme.text,
                         fontSize: compact ? 11.5 : 12,
                       ),
                     ),
@@ -5111,10 +4514,10 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                         values.removeAt(i);
                         setState(() => _jsonData[field] = values);
                       },
-                      child: const Icon(
+                      child: Icon(
                         Icons.close_rounded,
                         size: 14,
-                        color: AppColors.textOnDarkMuted,
+                        color: DreamTheme.muted,
                       ),
                     ),
                   ],
@@ -5129,14 +4532,14 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                   builder: (dialogContext) => AlertDialog(
                     backgroundColor: _editorInkSoft,
                     surfaceTintColor: Colors.transparent,
-                    shape: const RoundedRectangleBorder(
+                    shape: RoundedRectangleBorder(
                       borderRadius: _editorRadiusLg,
                       side: BorderSide(color: _editorLine),
                     ),
                     title: Text(
                       '添加$label',
-                      style: const TextStyle(
-                        color: AppColors.textOnDark,
+                      style: TextStyle(
+                        color: DreamTheme.text,
                         fontWeight: FontWeight.w600,
                         fontSize: 16,
                       ),
@@ -5145,24 +4548,24 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                       controller: controller,
                       autofocus: true,
                       onSubmitted: (v) => Navigator.pop(dialogContext, v),
-                      style: const TextStyle(color: AppColors.textOnDark),
+                      style: TextStyle(color: DreamTheme.text),
                       decoration: _decoration('输入内容后回车或点添加'),
                     ),
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.pop(dialogContext),
-                        child: const Text(
+                        child: Text(
                           '取消',
-                          style: TextStyle(color: AppColors.textOnDarkMuted),
+                          style: TextStyle(color: DreamTheme.muted),
                         ),
                       ),
                       TextButton(
                         onPressed: () =>
                             Navigator.pop(dialogContext, controller.text),
-                        child: const Text(
+                        child: Text(
                           '添加',
                           style: TextStyle(
-                            color: AppColors.accent,
+                            color: _editorAccent,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -5190,7 +4593,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                 child: Text(
                   '+ 添加',
                   style: TextStyle(
-                    color: AppColors.accent,
+                    color: _editorAccent,
                     fontSize: compact ? 11.2 : 12,
                     fontWeight: FontWeight.w600,
                   ),
@@ -5225,7 +4628,7 @@ class _SheetTitle extends StatelessWidget {
         Text(
           text,
           style: TextStyle(
-            color: AppColors.textOnDark,
+            color: DreamTheme.text,
             fontSize: compact ? 14 : 15,
             fontWeight: FontWeight.w700,
           ),
@@ -5433,14 +4836,14 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
       selected: selected,
       onSelected: (_) => onTap(),
       backgroundColor: _editorFieldBg,
-      selectedColor: AppColors.accent.withOpacity(.18),
+      selectedColor: _editorAccent.withOpacity(.18),
       labelStyle: TextStyle(
-        color: selected ? AppColors.accent : AppColors.textOnDarkMuted,
+        color: selected ? _editorAccent : DreamTheme.muted,
         fontSize: 11.5,
         fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
       ),
       side: BorderSide(
-        color: selected ? AppColors.accent.withOpacity(.45) : _editorLine,
+        color: selected ? _editorAccent.withOpacity(.45) : _editorLine,
       ),
       shape: const RoundedRectangleBorder(borderRadius: _editorRadius),
       visualDensity: VisualDensity.compact,
@@ -5457,18 +4860,9 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
 
     return Container(
       height: height,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-        gradient: RadialGradient(
-          center: Alignment(0, -.18),
-          radius: 1.05,
-          colors: <Color>[
-            Color(0xFF282F3C),
-            Color(0xFF1D222C),
-            Color(0xFF151921),
-          ],
-          stops: <double>[0, .52, 1],
-        ),
+        color: _editorInk,
         border: Border(top: BorderSide(color: _editorLine)),
       ),
       child: SafeArea(
@@ -5479,20 +4873,20 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
               padding: const EdgeInsets.fromLTRB(16, 16, 12, 12),
               child: Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.record_voice_over_outlined,
-                    color: AppColors.accent,
+                    color: _editorAccent,
                     size: 21,
                   ),
                   const SizedBox(width: 9),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           '选择角色音色',
                           style: TextStyle(
-                            color: AppColors.textOnDark,
+                            color: DreamTheme.text,
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
                           ),
@@ -5501,7 +4895,7 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                         Text(
                           '点击条目即可选用，或点右侧播放按钮先试听样本',
                           style: TextStyle(
-                            color: AppColors.textOnDarkMuted,
+                            color: DreamTheme.muted,
                             fontSize: 11.5,
                           ),
                         ),
@@ -5510,23 +4904,23 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.close_rounded,
-                      color: AppColors.textOnDarkMuted,
+                      color: DreamTheme.muted,
                     ),
                   ),
                 ],
               ),
             ),
-            const Divider(height: 1, color: _editorLine),
+            Divider(height: 1, color: _editorLine),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
               child: Row(
                 children: [
-                  const Text(
+                  Text(
                     '性别',
                     style: TextStyle(
-                      color: AppColors.textOnDarkMuted,
+                      color: DreamTheme.muted,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                     ),
@@ -5541,10 +4935,10 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                     const SizedBox(width: 6),
                   ],
                   const SizedBox(width: 10),
-                  const Text(
+                  Text(
                     '语种',
                     style: TextStyle(
-                      color: AppColors.textOnDarkMuted,
+                      color: DreamTheme.muted,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                     ),
@@ -5566,13 +4960,13 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                               : '全部',
                           isExpanded: true,
                           dropdownColor: _editorInkSoft,
-                          icon: const Icon(
+                          icon: Icon(
                             Icons.expand_more_rounded,
-                            color: AppColors.textOnDarkMuted,
+                            color: DreamTheme.muted,
                             size: 18,
                           ),
-                          style: const TextStyle(
-                            color: AppColors.textOnDark,
+                          style: TextStyle(
+                            color: DreamTheme.text,
                             fontSize: 12,
                           ),
                           items: languages.map((language) {
@@ -5593,22 +4987,22 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                 ],
               ),
             ),
-            const Divider(height: 1, color: _editorLine),
+            Divider(height: 1, color: _editorLine),
             Expanded(
               child: _loading
-                  ? const Center(
+                  ? Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           CircularProgressIndicator(
-                            color: AppColors.accent,
+                            color: _editorAccent,
                             strokeWidth: 2,
                           ),
                           SizedBox(height: 12),
                           Text(
                             '正在获取音色列表…',
                             style: TextStyle(
-                              color: AppColors.textOnDarkMuted,
+                              color: DreamTheme.muted,
                               fontSize: 12,
                             ),
                           ),
@@ -5622,17 +5016,17 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(
+                                Icon(
                                   Icons.cloud_off_outlined,
-                                  color: AppColors.textOnDarkMuted,
+                                  color: DreamTheme.muted,
                                   size: 30,
                                 ),
                                 const SizedBox(height: 10),
                                 Text(
                                   _error!,
                                   textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: AppColors.textOnDarkMuted,
+                                  style: TextStyle(
+                                    color: DreamTheme.muted,
                                     fontSize: 12,
                                   ),
                                 ),
@@ -5643,7 +5037,7 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                                       size: 16),
                                   label: const Text('重新加载'),
                                   style: OutlinedButton.styleFrom(
-                                    foregroundColor: AppColors.accent,
+                                    foregroundColor: _editorAccent,
                                   ),
                                 ),
                               ],
@@ -5651,11 +5045,11 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                           ),
                         )
                       : _filteredVoices.isEmpty
-                          ? const Center(
+                          ? Center(
                               child: Text(
                                 '没有找到符合筛选条件的音色',
                                 style: TextStyle(
-                                  color: AppColors.textOnDarkMuted,
+                                  color: DreamTheme.muted,
                                   fontSize: 12,
                                 ),
                               ),
@@ -5682,7 +5076,7 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
 
                                 return Material(
                                   color: selected
-                                      ? AppColors.accent.withOpacity(.11)
+                                      ? _editorAccent.withOpacity(.11)
                                       : _editorFieldBg,
                                   borderRadius: _editorRadius,
                                   child: InkWell(
@@ -5695,7 +5089,7 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                                         borderRadius: _editorRadius,
                                         border: Border.all(
                                           color: selected
-                                              ? AppColors.accent.withOpacity(.6)
+                                              ? _editorAccent.withOpacity(.6)
                                               : _editorLine,
                                         ),
                                       ),
@@ -5706,7 +5100,7 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                                             height: 36,
                                             decoration: BoxDecoration(
                                               color: selected
-                                                  ? AppColors.accent
+                                                  ? _editorAccent
                                                       .withOpacity(.18)
                                                   : Colors.white
                                                       .withOpacity(.04),
@@ -5715,10 +5109,10 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                                             child: Icon(
                                               selected
                                                   ? Icons.check_rounded
-                                                  : Icons.graphic_eq_rounded,
+                                                  : LucideIcons.music,
                                               color: selected
-                                                  ? AppColors.accent
-                                                  : AppColors.textOnDarkMuted,
+                                                  ? _editorAccent
+                                                  : DreamTheme.muted,
                                               size: 19,
                                             ),
                                           ),
@@ -5733,8 +5127,8 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                                                   maxLines: 1,
                                                   overflow:
                                                       TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    color: AppColors.textOnDark,
+                                                  style: TextStyle(
+                                                    color: DreamTheme.text,
                                                     fontSize: 13,
                                                     fontWeight: FontWeight.w700,
                                                   ),
@@ -5766,15 +5160,15 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                                                   : Icons
                                                       .play_circle_outline_rounded,
                                               color: trialUrl.isEmpty
-                                                  ? AppColors.textOnDarkMuted
+                                                  ? DreamTheme.muted
                                                       .withOpacity(.35)
-                                                  : AppColors.accent,
+                                                  : _editorAccent,
                                               size: 26,
                                             ),
                                           ),
-                                          const Icon(
+                                          Icon(
                                             Icons.chevron_right_rounded,
-                                            color: AppColors.textOnDarkMuted,
+                                            color: DreamTheme.muted,
                                             size: 18,
                                           ),
                                         ],
@@ -5795,13 +5189,13 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(.05),
+        color: DreamTheme.ink.withOpacity(.05),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         label,
-        style: const TextStyle(
-          color: AppColors.textOnDarkMuted,
+        style: TextStyle(
+          color: DreamTheme.muted,
           fontSize: 10,
         ),
       ),

@@ -9,8 +9,6 @@ part of '../novel_sheets.dart';
 
 const Color _novelDrawerAccent = NovelPalette.accent;
 
-/// 右侧设置抽屉是否使用「手机紧凑横屏」样式。
-/// 已经恢复动态检测：手机横屏与左侧游戏抽屉保持完全一致的触发逻辑。
 bool _settingsCompactLandscape(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
   return size.width > size.height && size.height < 520;
@@ -32,91 +30,23 @@ Future<void> showNovelSettingsSheet(
     developerPreview: developerPreview,
   );
 
-  // 始终使用同一条 Dialog Route 承载设置抽屉。
-  // 这样在“标准 / 沉浸”切换导致设备方向变化时，不需要先关闭再重新打开：
-  // MediaQuery 一变化，外层抽屉和内部设置内容会在当前 Route 内立即重建成对应样式。
+  // Reading mode can rotate the device. Keep the same route and panel state.
   await showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: '关闭偏好设置',
-    barrierColor: Colors.black.withOpacity(.56),
-    transitionDuration: const Duration(milliseconds: 200),
-    pageBuilder: (dialogContext, _, __) {
-      return _AdaptiveSettingsDrawerFrame(child: panel);
-    },
-    transitionBuilder: (dialogContext, animation, secondaryAnimation, child) {
-      final slide = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
-      );
-      return SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(1, 0),
-          end: Offset.zero,
-        ).animate(slide),
-        child: child,
-      );
-    },
+    barrierColor: DreamTheme.scrim,
+    transitionDuration: const Duration(milliseconds: 230),
+    pageBuilder: (_, __, ___) =>
+        Align(alignment: Alignment.centerRight, child: panel),
+    transitionBuilder: (_, animation, __, child) => SlideTransition(
+      position: Tween(
+        begin: const Offset(1, 0),
+        end: Offset.zero,
+      ).chain(CurveTween(curve: Curves.easeOutCubic)).animate(animation),
+      child: child,
+    ),
   );
-}
-
-/// 设置抽屉的自适应外壳。
-class _AdaptiveSettingsDrawerFrame extends StatelessWidget {
-  const _AdaptiveSettingsDrawerFrame({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final compactLandscape = _settingsCompactLandscape(context);
-
-    // 宽度规则与左侧游戏抽屉（game_drawer.dart）完全一致：
-    // 手机矮横屏取屏宽 40%（286–320），其余取屏宽 82% 且最宽 300。
-    final shortLandscape = size.width > size.height && size.height < 520;
-    final drawerWidth = shortLandscape
-        ? (size.width * .40).clamp(286.0, 320.0).toDouble()
-        : math.min(size.width * .82, 300.0);
-
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Material(
-        color: Colors.transparent,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
-          width: drawerWidth,
-          height: double.infinity,
-          decoration: BoxDecoration(
-            color: const Color(0xFF171717).withOpacity(
-              compactLandscape ? .96 : .985,
-            ),
-            border: Border(
-              left: BorderSide(
-                color: Colors.white.withOpacity(
-                  compactLandscape ? .055 : .075,
-                ),
-              ),
-            ),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: Colors.black.withOpacity(
-                  compactLandscape ? .34 : .30,
-                ),
-                blurRadius: compactLandscape ? 22 : 26,
-                offset: const Offset(-8, 0),
-              ),
-            ],
-          ),
-          child: SafeArea(
-            left: false,
-            child: child,
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _SettingsDrawerScaffold extends StatelessWidget {
@@ -125,81 +55,49 @@ class _SettingsDrawerScaffold extends StatelessWidget {
     required this.child,
     this.onBack,
   });
-
   final String title;
   final Widget child;
   final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
-    final compactLandscape = _settingsCompactLandscape(context);
-    // 放大按钮物理触控区尺寸，避免误触
-    final buttonSize = compactLandscape ? 36.0 : 40.0;
-
+    final compact = _settingsCompactLandscape(context);
+    final margin = compact ? 16.0 : 22.0;
     return Column(
-      children: <Widget>[
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            onBack == null ? (compactLandscape ? 12 : 18) : (compactLandscape ? 8 : 12),
-            compactLandscape ? 7 : 14,
-            compactLandscape ? 8 : 12,
-            compactLandscape ? 7 : 12,
-          ),
-          child: Row(
-            children: <Widget>[
-              if (onBack != null) ...<Widget>[
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: onBack,
-                    borderRadius: BorderRadius.circular(8),
-                    child: SizedBox(
-                      width: buttonSize,
-                      height: buttonSize,
-                      child: Icon(
-                        Icons.arrow_back_ios_new_rounded,
-                        size: compactLandscape ? 14 : 16,
-                        color: AppColors.textOnDarkMuted,
-                      ),
+      children: [
+        SizedBox(
+          height: compact ? 48 : 64,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: onBack == null ? margin : 6,
+              right: margin - 12,
+            ),
+            child: Row(
+              children: [
+                if (onBack != null)
+                  IconButton(
+                    tooltip: '返回',
+                    onPressed: onBack,
+                    icon: const Icon(LucideIcons.chevronLeft, size: 20),
+                  ),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: compact ? 17 : 20,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ),
-                SizedBox(width: compactLandscape ? 2 : 4),
+                IconButton(
+                  tooltip: '关闭偏好设置',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(LucideIcons.x, size: 20),
+                ),
               ],
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    color: AppColors.textOnDark,
-                    fontSize: compactLandscape ? 15.5 : 16.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: .2,
-                  ),
-                ),
-              ),
-              Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () => Navigator.of(context).pop(),
-                  borderRadius: BorderRadius.circular(8),
-                  child: SizedBox(
-                    width: buttonSize,
-                    height: buttonSize,
-                    child: Icon(
-                      Icons.close_rounded,
-                      size: compactLandscape ? 18 : 20,
-                      color: AppColors.textOnDarkMuted,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
-        Divider(
-          height: 1,
-          thickness: 1,
-          color: Colors.white.withOpacity(compactLandscape ? .08 : .12),
         ),
         Expanded(child: child),
       ],
@@ -226,20 +124,22 @@ class _SettingsPanel extends StatefulWidget {
   State<_SettingsPanel> createState() => _SettingsPanelState();
 }
 
-enum _LandscapeSettingsSection { text, engine, visual, more }
-
 class _SettingsPanelState extends State<_SettingsPanel> {
   NovelGameController get controller => widget.controller;
   bool _showDeveloperTools = false;
   late bool _immersiveMode;
-  
-  // 默认打开时显示「文字」设置面板
-  _LandscapeSettingsSection _landscapeSection = _LandscapeSettingsSection.text;
 
   @override
   void initState() {
     super.initState();
     _immersiveMode = widget.immersiveMode;
+    if (controller.settings.artStyle != 'anime') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && controller.settings.artStyle != 'anime') {
+          controller.settings.setArtStyle('anime');
+        }
+      });
+    }
   }
 
   Future<void> _setReadingMode(bool immersiveMode) async {
@@ -256,1448 +156,660 @@ class _SettingsPanelState extends State<_SettingsPanel> {
     return controller.currentNovelModel.split('/').last;
   }
 
-  Widget _buildLandscapeSettings(NovelDeveloperPreviewActions? developerPreview) {
-    return _SettingsDrawerScaffold(
-      title: '偏好设置',
-      child: Column(
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 7),
-            child: Row(
-              children: <Widget>[
-                _landscapeTab('文字', Icons.text_fields_rounded, _LandscapeSettingsSection.text),
-                const SizedBox(width: 5),
-                _landscapeTab('声音', Icons.tune_rounded, _LandscapeSettingsSection.engine),
-                const SizedBox(width: 5),
-                _landscapeTab('画面', Icons.palette_outlined, _LandscapeSettingsSection.visual),
-                const SizedBox(width: 5),
-                _landscapeTab('更多', Icons.more_horiz_rounded, _LandscapeSettingsSection.more),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: Colors.white.withOpacity(.07)),
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 170),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              child: _LandscapeSettingsViewport(
-                key: ValueKey<_LandscapeSettingsSection>(_landscapeSection),
-                child: _buildLandscapeSectionContent(developerPreview),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _landscapeTab(
-    String label,
-    IconData icon,
-    _LandscapeSettingsSection section,
-  ) {
-    final selected = _landscapeSection == section;
-    return Expanded(
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () => setState(() => _landscapeSection = section),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            height: 44, // 增加高度防误触
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? Colors.white.withOpacity(.045) : Colors.transparent,
-              border: Border.all(
-                color: selected ? Colors.white.withOpacity(.28) : Colors.transparent,
-                width: .8,
-              ),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Icon(
-                  icon,
-                  size: 16,
-                  color: selected ? Colors.white : AppColors.textOnDarkMuted,
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: selected ? Colors.white : AppColors.textOnDarkMuted,
-                    fontSize: 11, // 抬高字号底线
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLandscapeSectionContent(
-    NovelDeveloperPreviewActions? developerPreview,
-  ) {
-    switch (_landscapeSection) {
-      case _LandscapeSettingsSection.text:
-        return _buildLandscapeTextSection();
-      case _LandscapeSettingsSection.engine:
-        return _buildLandscapeEngineSection();
-      case _LandscapeSettingsSection.visual:
-        return _buildLandscapeVisualSection();
-      case _LandscapeSettingsSection.more:
-        return _buildLandscapeMoreSection(developerPreview);
-    }
-  }
-
-  Widget _buildLandscapeVisualSection() {
-    final settings = controller.settings;
-
-    Widget choice({
-      required String label,
-      required IconData icon,
-      required bool selected,
-      VoidCallback? onTap,
-    }) {
-      final enabled = onTap != null;
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(9),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            height: 48,
-            padding: const EdgeInsets.symmetric(horizontal: 9),
-            decoration: BoxDecoration(
-              color: selected
-                  ? Colors.white.withOpacity(.045)
-                  : Colors.white.withOpacity(.012),
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(
-                color: selected
-                    ? Colors.white.withOpacity(.30)
-                    : Colors.white.withOpacity(.075),
-                width: selected ? .9 : .65,
-              ),
-            ),
-            child: Row(
-              children: <Widget>[
-                Icon(
-                  icon,
-                  size: 16,
-                  color: selected
-                      ? AppColors.textOnDark
-                      : AppColors.textOnDarkMuted.withOpacity(.64),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: selected
-                          ? AppColors.textOnDark
-                          : AppColors.textOnDarkMuted.withOpacity(.76),
-                      fontSize: 11.5,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Icon(
-                  selected
-                      ? Icons.check_rounded
-                      : (enabled
-                          ? Icons.chevron_right_rounded
-                          : Icons.lock_outline_rounded),
-                  size: 14,
-                  color: selected
-                      ? Colors.white.withOpacity(.88)
-                      : AppColors.textOnDarkMuted.withOpacity(.50),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    Widget pair(Widget left, Widget right) {
-      return Row(
-        children: <Widget>[
-          Expanded(child: left),
-          const SizedBox(width: 7),
-          Expanded(child: right),
-        ],
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if(widget.controller.scenario?.title == '燃脉')
-          TextButton.icon(onPressed:()=>showRanmaiOpeningPreview(context),
-            icon:const Icon(Icons.movie_outlined),label:const Text('燃脉开场漫画 · 播放预览')),
-        const _CleanSettingsHeader(
-          icon: Icons.palette_outlined,
-          title: '画面风格',
-          subtitle: '预览当前效果并选择画风',
-        ),
-        const SizedBox(height: 9),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: AspectRatio(
-            aspectRatio: 16 / 9,
-            child: Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                Image.asset(
-                  'assets/images/bg-anime.webp',
-                  fit: BoxFit.cover,
-                  alignment: Alignment.center,
-                  filterQuality: FilterQuality.medium,
-                  errorBuilder: (_, __, ___) => ColoredBox(
-                    color: Colors.white.withOpacity(.025),
-                    child: const Center(
-                      child: Icon(
-                        Icons.image_outlined,
-                        color: AppColors.textOnDarkMuted,
-                        size: 22,
-                      ),
-                    ),
-                  ),
-                ),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: <Color>[
-                        Colors.transparent,
-                        Colors.black.withOpacity(.08),
-                        Colors.black.withOpacity(.66),
-                      ],
-                      stops: const <double>[0, .55, 1],
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 10,
-                  right: 10,
-                  bottom: 8,
-                  child: Row(
-                    children: <Widget>[
-                      const Expanded(
-                        child: Text(
-                          '动漫',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(.34),
-                          borderRadius: BorderRadius.circular(99),
-                          border: Border.all(
-                            color: Colors.white.withOpacity(.14),
-                            width: .7,
-                          ),
-                        ),
-                        child: const Text(
-                          '当前',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        pair(
-          choice(
-            label: '动漫',
-            icon: Icons.auto_awesome_outlined,
-            selected: true,
-            onTap: () => settings.setArtStyle('anime'),
-          ),
-          choice(
-            label: '3D',
-            icon: Icons.view_in_ar_outlined,
-            selected: false,
-          ),
-        ),
-        const SizedBox(height: 7),
-        pair(
-          choice(
-            label: '写实',
-            icon: Icons.camera_alt_outlined,
-            selected: false,
-          ),
-          choice(
-            label: '梦幻',
-            icon: Icons.blur_on_rounded,
-            selected: false,
-          ),
-        ),
-        
-        // ==========================================
-        // ▼ 这里是新增的横屏 3D 效果开关 ▼
-        // ==========================================
-        const SizedBox(height: 12),
-        Divider(height: 1, color: Colors.white.withOpacity(.14)),
-        _CleanSettingsRow(
-          icon: Icons.view_in_ar_outlined,
-          title: '3D 效果',
-          subtitle: settings.enable3DEffect ? '已开启深度 3D 效果' : '已关闭',
-          trailing: Switch.adaptive(
-            value: settings.enable3DEffect,
-            activeColor: _novelDrawerAccent,
-            onChanged: (value) async {
-              await settings.setEnable3DEffect(value);
-              if (mounted) setState(() {});
-            },
-          ),
-        ),
-        // ==========================================
-      ],
-    );
-  }
-
-  Widget _buildLandscapeTextSection() {
-    final settings = controller.settings;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        const _CleanSettingsHeader(
-          icon: Icons.text_fields_rounded,
-          title: '文字',
-          subtitle: '字号、字体与显示速度',
-        ),
-        const SizedBox(height: 8),
-        _CleanSettingsCard(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Row(
-                  children: <Widget>[
-                    const Text(
-                      '字体大小',
-                      style: TextStyle(
-                        color: AppColors.textOnDark,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      '${settings.fontSize.clamp(8.0, 20.0).round()}',
-                      style: TextStyle(
-                        color: AppColors.textOnDark.withOpacity(.88),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Row(
-                children: <Widget>[
-                  const Text('A', style: TextStyle(color: AppColors.textOnDarkMuted, fontSize: 11)),
-                  Expanded(
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        activeTrackColor: _novelDrawerAccent,
-                        inactiveTrackColor: Colors.white.withOpacity(.08),
-                        thumbColor: _novelDrawerAccent,
-                        overlayColor: _novelDrawerAccent.withOpacity(.08),
-                        trackHeight: 2,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4.5),
-                      ),
-                      child: Slider(
-                        value: settings.fontSize.clamp(8.0, 20.0).toDouble(),
-                        min: 8,
-                        max: 20,
-                        divisions: 12,
-                        onChanged: settings.setFontSize,
-                      ),
-                    ),
-                  ),
-                  const Text('A', style: TextStyle(color: AppColors.textOnDark, fontSize: 16)),
-                ],
-              ),
-              Divider(height: 12, color: Colors.white.withOpacity(.14)),
-              Row(
-                children: <Widget>[
-                  Expanded(child: _CleanSettingChoice(label: '黑体', selected: settings.fontKey == 'font-hei', onTap: () => settings.setFont('font-hei'))),
-                  const SizedBox(width: 4),
-                  Expanded(child: _CleanSettingChoice(label: 'MiSans', fontFamily: 'NovelMiSans', selected: settings.fontKey == 'font-misans', onTap: () => settings.setFont('font-misans'))),
-                  const SizedBox(width: 4),
-                  Expanded(child: _CleanSettingChoice(label: '宋体', fontFamily: 'WenJinMinchoP0', selected: settings.fontKey == 'font-song', onTap: () => settings.setFont('font-song'))),
-                  const SizedBox(width: 4),
-                  Expanded(child: _CleanSettingChoice(label: '文楷', fontFamily: 'LXGWWenKaiGBScreen', selected: settings.fontKey == 'font-wenkai', onTap: () => settings.setFont('font-wenkai'))),
-                ],
-              ),
-              Divider(height: 12, color: Colors.white.withOpacity(.14)),
-              Row(
-                children: <Widget>[
-                  const Text(
-                    '文字速度',
-                    style: TextStyle(
-                      color: AppColors.textOnDark,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    settings.textSpeedLabel,
-                    style: TextStyle(
-                      color: AppColors.textOnDark.withOpacity(.88),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 3),
-              Row(
-                children: <Widget>[
-                  for (final option in const <(String, String)>[
-                    ('instant', '即时'),
-                    ('fast', '快速'),
-                    ('standard', '标准'),
-                    ('slow', '慢速'),
-                  ]) ...<Widget>[
-                    Expanded(
-                      child: _CleanSettingChoice(
-                        label: option.$2,
-                        selected: settings.textSpeedKey == option.$1,
-                        onTap: () => settings.setTextSpeed(option.$1),
-                      ),
-                    ),
-                    if (option.$1 != 'slow') const SizedBox(width: 4),
-                  ],
-                ],
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildLandscapeEngineSection() {
-    final settings = controller.settings;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        const _CleanSettingsHeader(
-          icon: Icons.tune_rounded,
-          title: '声音与特效',
-          subtitle: '背景音乐、打字音与环境天气',
-        ),
-        const SizedBox(height: 8),
-        _CleanSettingsCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: <Widget>[
-              _CleanSettingsRow(
-                icon: Icons.music_note_rounded,
-                title: '背景音乐',
-                subtitle: controller.bgm.enabled ? '音乐播放中' : '音乐已暂停',
-                trailing: Switch.adaptive(
-                  value: controller.bgm.enabled,
-                  activeColor: _novelDrawerAccent,
-                  onChanged: (value) async {
-                    await controller.bgm.setEnabled(value);
-                    if (mounted) setState(() {});
-                  },
-                ),
-              ),
-              Divider(height: 1, color: Colors.white.withOpacity(.14)),
-              _CleanSettingsRow(
-                icon: Icons.keyboard_alt_outlined,
-                title: '打字音效',
-                subtitle: settings.typingSoundEnabled ? '逐字播放轻微打字声' : '逐字显示保持静音',
-                trailing: Switch.adaptive(
-                  value: settings.typingSoundEnabled,
-                  activeColor: _novelDrawerAccent,
-                  onChanged: (value) async {
-                    await settings.setTypingSoundEnabled(value);
-                    if (!value) await controller.bgm.stopTypingSound();
-                    if (mounted) setState(() {});
-                  },
-                ),
-              ),
-              Divider(height: 1, color: Colors.white.withOpacity(.14)),
-              _CleanSettingsRow(
-                icon: Icons.cloud_outlined,
-                title: '天气特效',
-                subtitle: settings.weatherEffectsEnabled ? '天气与环境音已开启' : '天气与环境音已关闭',
-                trailing: Switch.adaptive(
-                  value: settings.weatherEffectsEnabled,
-                  activeColor: _novelDrawerAccent,
-                  onChanged: (value) async {
-                    await settings.setWeatherEffectsEnabled(value);
-                    if (mounted) setState(() {});
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildLandscapeMoreSection(
-    NovelDeveloperPreviewActions? developerPreview,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        _CleanSettingsCard(
-          padding: EdgeInsets.zero,
-          child: PopupMenuButton<String>(
-            tooltip: '选择模型',
-            color: const Color(0xFF191B1B),
-            onSelected: controller.isChangingModel ? null : (value) => controller.setNovelModel(value),
-            itemBuilder: (context) => controller.availableModels
-                .map((model) => PopupMenuItem<String>(
-                      value: model.id,
-                      child: Text(
-                        model.name,
-                        style: const TextStyle(
-                          color: AppColors.textOnDark,
-                          fontSize: 12.5,
-                        ),
-                      ),
-                    ))
-                .toList(),
-            child: _CleanSettingsRow(
-              icon: Icons.hub_outlined,
-              title: '生成模型',
-              subtitle: _modelLabel(),
-              trailing: const Icon(
-                Icons.chevron_right_rounded,
-                color: AppColors.textOnDarkMuted,
-                size: 16,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _ReadingModeChoice(
-          label: '标准',
-          caption: '竖屏 · 专注阅读',
-          immersive: false,
-          selected: !_immersiveMode,
-          compact: true,
-          onTap: () => unawaited(_setReadingMode(false)),
-        ),
-        const SizedBox(height: 7),
-        _ReadingModeChoice(
-          label: '沉浸',
-          caption: '横屏 · 展开场景',
-          immersive: true,
-          selected: _immersiveMode,
-          compact: true,
-          onTap: () => unawaited(_setReadingMode(true)),
-        ),
-        if (widget.isAdmin && developerPreview != null) ...<Widget>[
-          const SizedBox(height: 14),
-          Divider(height: 1, color: Colors.white.withOpacity(.10)),
-          const SizedBox(height: 7),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: () => setState(() => _showDeveloperTools = true),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(vertical: 7),
-                child: Row(
-                  children: <Widget>[
-                    Icon(Icons.science_outlined, size: 16, color: AppColors.textOnDarkMuted),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '开发者测试',
-                        style: TextStyle(
-                          color: AppColors.textOnDark,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.textOnDarkMuted),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
+  bool _showEffects = false;
+  bool _stylesOpen = false;
+  int _replay = 0;
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: Listenable.merge(<Listenable>[controller, controller.settings]),
-      builder: (context, _) {
-        final settings = controller.settings;
-        final developerPreview = widget.developerPreview;
-        final compactLandscape = _settingsCompactLandscape(context);
-        if (_showDeveloperTools &&
-            widget.isAdmin &&
-            developerPreview != null) {
-          return _DeveloperToolsPanel(
-            actions: developerPreview,
-            onBack: () => setState(() => _showDeveloperTools = false),
+    final size = MediaQuery.sizeOf(context);
+    final compact = _settingsCompactLandscape(context);
+    final width = compact
+        ? (size.width * .48).clamp(320.0, 390.0)
+        : math.min(
+            394.0,
+            size.width < 440 ? size.width * .94 : size.width * .88,
           );
-        }
-        if (settings.artStyle != 'anime') {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (controller.settings.artStyle != 'anime') {
-              controller.settings.setArtStyle('anime');
-            }
-          });
-        }
-        // 横屏模式已启用：使用重构优化版 LandscapeUI
-        if (compactLandscape) {
-          return _buildLandscapeSettings(developerPreview);
-        }
-        
-        // 竖屏/大尺寸保持标准自适应逻辑，同步抬高基础字号
-        return _SettingsDrawerScaffold(
-          title: '偏好设置',
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-              compactLandscape ? 14 : 18,
-              compactLandscape ? 2 : 6,
-              compactLandscape ? 14 : 18,
-              compactLandscape ? 14 : 28,
-            ),
-            children: <Widget>[
-              const _CleanSettingsHeader(
-                icon: Icons.palette_outlined,
-                title: '画面风格',
-                subtitle: '当前暂时锁定为动漫风格，其他画风稍后开放',
-              ),
-              SizedBox(height: compactLandscape ? 6 : 12),
-              SizedBox(
-                height: compactLandscape ? 62 : 88,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  children: <Widget>[
-                    _ArtStyleCard(
-                      label: '动漫',
-                      asset: 'assets/images/bg-anime.webp',
-                      selected: true,
-                      onTap: () => settings.setArtStyle('anime'),
-                    ),
-                    SizedBox(width: compactLandscape ? 6 : 10),
-                    _ArtStyleCard(
-                      label: '3D',
-                      asset: 'assets/images/bg-3d.webp',
-                      selected: false,
-                      onTap: null,
-                      lockedLabel: '暂未开放',
-                    ),
-                    SizedBox(width: compactLandscape ? 6 : 10),
-                    _ArtStyleCard(
-                      label: '写实',
-                      asset: 'assets/images/bg-realistic.webp',
-                      selected: false,
-                      onTap: null,
-                      lockedLabel: '暂未开放',
-                    ),
-                    SizedBox(width: compactLandscape ? 6 : 10),
-                    _ArtStyleCard(
-                      label: '梦幻',
-                      asset: 'assets/images/bg-painterly.webp',
-                      selected: false,
-                      onTap: null,
-                      lockedLabel: '暂未开放',
-                    ),
-                  ],
-                ),
-              ),
-              
-              // ==========================================
-              // ▼ 这里是新增的竖屏 3D 效果开关 ▼
-              // ==========================================
-              SizedBox(height: compactLandscape ? 8 : 14),
-              _CleanSettingsCard(
-                padding: EdgeInsets.zero,
-                child: _CleanSettingsRow(
-                  icon: Icons.view_in_ar_outlined,
-                  title: '3D 效果',
-                  subtitle: settings.enable3DEffect ? '已开启深度 3D 效果' : '已关闭',
-                  trailing: Switch.adaptive(
-                    value: settings.enable3DEffect,
-                    activeColor: _novelDrawerAccent,
-                    onChanged: (value) async {
-                      await settings.setEnable3DEffect(value);
-                      if (mounted) setState(() {});
-                    },
-                  ),
-                ),
-              ),
-              // ==========================================
-
-              SizedBox(height: compactLandscape ? 12 : 24),
-              const _CleanSettingsHeader(
-                icon: Icons.text_fields_rounded,
-                title: '文字',
-                subtitle: '只调整阅读本身，不再混入背景主题设置',
-              ),
-              SizedBox(height: compactLandscape ? 6 : 10),
-              _CleanSettingsCard(
-                padding: EdgeInsets.symmetric(vertical: compactLandscape ? 8 : 13),
-                child: Column(
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Text(
-                          '字体大小',
-                          style: TextStyle(
-                            color: AppColors.textOnDark,
-                            fontSize: compactLandscape ? 12 : 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          '${settings.fontSize.clamp(8.0, 20.0).round()}',
-                          style: TextStyle(
-                            color: AppColors.textOnDark.withOpacity(.88),
-                            fontSize: compactLandscape ? 11 : 11.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Row(
-                      children: <Widget>[
-                        Text('A', style: TextStyle(color: AppColors.textOnDarkMuted, fontSize: compactLandscape ? 11 : 11)),
-                        Expanded(
-                          child: SliderTheme(
-                            data: SliderTheme.of(context).copyWith(
-                              activeTrackColor: _novelDrawerAccent,
-                              inactiveTrackColor: Colors.white.withOpacity(.08),
-                              thumbColor: _novelDrawerAccent,
-                              overlayColor: _novelDrawerAccent.withOpacity(.08),
-                              trackHeight: 2,
-                              thumbShape: RoundSliderThumbShape(
-                                enabledThumbRadius: compactLandscape ? 4.5 : 5.5,
-                              ),
-                            ),
-                            child: Slider(
-                              value: settings.fontSize.clamp(8.0, 20.0).toDouble(),
-                              min: 8,
-                              max: 20,
-                              divisions: 12,
-                              onChanged: settings.setFontSize,
-                            ),
-                          ),
-                        ),
-                        Text('A', style: TextStyle(color: AppColors.textOnDark, fontSize: compactLandscape ? 16 : 18)),
-                      ],
-                    ),
-                    Divider(height: compactLandscape ? 12 : 18, color: Colors.white.withOpacity(.14)),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: _CleanSettingChoice(
-                            label: '黑体',
-                            selected: settings.fontKey == 'font-hei',
-                            onTap: () => settings.setFont('font-hei'),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: _CleanSettingChoice(
-                            label: 'MiSans',
-                            fontFamily: 'NovelMiSans',
-                            selected: settings.fontKey == 'font-misans',
-                            onTap: () => settings.setFont('font-misans'),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: _CleanSettingChoice(
-                            label: '宋体',
-                            fontFamily: 'WenJinMinchoP0',
-                            selected: settings.fontKey == 'font-song',
-                            onTap: () => settings.setFont('font-song'),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: _CleanSettingChoice(
-                            label: '文楷',
-                            fontFamily: 'LXGWWenKaiGBScreen',
-                            selected: settings.fontKey == 'font-wenkai',
-                            onTap: () => settings.setFont('font-wenkai'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Divider(height: compactLandscape ? 12 : 18, color: Colors.white.withOpacity(.14)),
-                    Row(
-                      children: <Widget>[
-                        Text(
-                          '文字速度',
-                          style: TextStyle(
-                            color: AppColors.textOnDark,
-                            fontSize: compactLandscape ? 12 : 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          settings.textSpeedLabel,
-                          style: TextStyle(
-                            color: AppColors.textOnDark.withOpacity(.88),
-                            fontSize: compactLandscape ? 11 : 11.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: compactLandscape ? 3 : 6),
-                    Row(
-                      children: <Widget>[
-                        for (final option in const <(String, String)>[
-                          ('instant', '即时'),
-                          ('fast', '快速'),
-                          ('standard', '标准'),
-                          ('slow', '慢速'),
-                        ]) ...<Widget>[
-                          Expanded(
-                            child: _CleanSettingChoice(
-                              label: option.$2,
-                              selected: settings.textSpeedKey == option.$1,
-                              onTap: () => settings.setTextSpeed(option.$1),
-                            ),
-                          ),
-                          if (option.$1 != 'slow') const SizedBox(width: 4),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(height: compactLandscape ? 12 : 24),
-              const _CleanSettingsHeader(
-                icon: Icons.tune_rounded,
-                title: '声音与特效',
-                subtitle: '背景音乐、打字音与环境天气',
-              ),
-              SizedBox(height: compactLandscape ? 6 : 10),
-              _CleanSettingsCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: <Widget>[
-                    _CleanSettingsRow(
-                      icon: Icons.music_note_rounded,
-                      title: '背景音乐',
-                      subtitle: controller.bgm.enabled ? '音乐播放中' : '音乐已暂停',
-                      trailing: Switch.adaptive(
-                        value: controller.bgm.enabled,
-                        activeColor: _novelDrawerAccent,
-                        onChanged: (value) async {
-                          await controller.bgm.setEnabled(value);
-                          if (mounted) setState(() {});
-                        },
-                      ),
-                    ),
-                    Divider(height: 1, color: Colors.white.withOpacity(.14)),
-                    _CleanSettingsRow(
-                      icon: Icons.keyboard_alt_outlined,
-                      title: '打字音效',
-                      subtitle: settings.typingSoundEnabled
-                          ? '逐字显示时播放轻微打字声'
-                          : '逐字显示保持静音',
-                      trailing: Switch.adaptive(
-                        value: settings.typingSoundEnabled,
-                        activeColor: _novelDrawerAccent,
-                        onChanged: (value) async {
-                          await settings.setTypingSoundEnabled(value);
-                          if (!value) {
-                            await controller.bgm.stopTypingSound();
-                          }
-                          if (mounted) setState(() {});
-                        },
-                      ),
-                    ),
-                    Divider(height: 1, color: Colors.white.withOpacity(.14)),
-                    _CleanSettingsRow(
-                      icon: Icons.cloud_outlined,
-                      title: '天气特效',
-                      subtitle: settings.weatherEffectsEnabled
-                          ? '天气画面与环境音已开启'
-                          : '雨、雪、雷雨特效与环境音均已关闭',
-                      trailing: Switch.adaptive(
-                        value: settings.weatherEffectsEnabled,
-                        activeColor: _novelDrawerAccent,
-                        onChanged: (value) async {
-                          await settings.setWeatherEffectsEnabled(value);
-                          if (mounted) setState(() {});
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(height: compactLandscape ? 12 : 24),
-              const _CleanSettingsHeader(
-                icon: Icons.auto_stories_outlined,
-                title: '阅读模式',
-                subtitle: '标准专注阅读，沉浸展开场景',
-              ),
-              SizedBox(height: compactLandscape ? 6 : 10),
-              _CleanSettingsCard(
-                padding: EdgeInsets.zero,
-                child: PopupMenuButton<String>(
-                  tooltip: '选择模型',
-                  color: const Color(0xFF191B1B),
-                  onSelected: controller.isChangingModel ? null : (value) => controller.setNovelModel(value),
-                  itemBuilder: (context) => controller.availableModels
-                      .map((model) => PopupMenuItem<String>(
-                            value: model.id,
-                            child: Text(
-                              model.name,
-                              style: TextStyle(
-                                color: AppColors.textOnDark,
-                                fontSize: compactLandscape ? 12.5 : 12.5,
-                              ),
-                            ),
-                          ))
-                      .toList(),
-                  child: _CleanSettingsRow(
-                    icon: Icons.hub_outlined,
-                    title: '生成模型',
-                    subtitle: _modelLabel(),
-                    trailing: Icon(
-                      Icons.chevron_right_rounded,
-                      color: AppColors.textOnDarkMuted,
-                      size: compactLandscape ? 16 : 18,
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(height: compactLandscape ? 12 : 24),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final stackChoices = constraints.maxWidth < 300;
-                  final standard = _ReadingModeChoice(
-                    label: '标准',
-                    caption: '竖屏 · 专注阅读',
-                    immersive: false,
-                    selected: !_immersiveMode,
-                    compact: compactLandscape,
-                    onTap: () => unawaited(_setReadingMode(false)),
-                  );
-                  final immersive = _ReadingModeChoice(
-                    label: '沉浸',
-                    caption: '横屏 · 展开场景',
-                    immersive: true,
-                    selected: _immersiveMode,
-                    compact: compactLandscape,
-                    onTap: () => unawaited(_setReadingMode(true)),
-                  );
-
-                  if (stackChoices) {
-                    return Column(
-                      children: <Widget>[
-                        standard,
-                        SizedBox(height: compactLandscape ? 5 : 7),
-                        immersive,
-                      ],
-                    );
-                  }
-
-                  return Row(
-                    children: <Widget>[
-                      Expanded(child: standard),
-                      SizedBox(width: compactLandscape ? 6 : 8),
-                      Expanded(child: immersive),
-                    ],
-                  );
-                },
-              ),
-              if (widget.isAdmin && developerPreview != null) ...<Widget>[
-                SizedBox(height: compactLandscape ? 12 : 26),
-                Divider(height: 1, color: Colors.white.withOpacity(.10)),
-                SizedBox(height: compactLandscape ? 6 : 12),
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: () => setState(() => _showDeveloperTools = true),
-                    borderRadius: BorderRadius.circular(8),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 2,
-                        vertical: compactLandscape ? 6 : 10,
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          Icon(
-                            Icons.science_outlined,
-                            size: compactLandscape ? 15 : 17,
-                            color: AppColors.textOnDarkMuted,
-                          ),
-                          SizedBox(width: compactLandscape ? 7 : 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  '开发者测试',
-                                  style: TextStyle(
-                                    color: AppColors.textOnDark,
-                                    fontSize: compactLandscape ? 12.5 : 12.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                SizedBox(height: compactLandscape ? 2 : 3),
-                                Text(
-                                  '天气、时间与关键页面美术预览',
-                                  style: TextStyle(
-                                    color: AppColors.textOnDarkMuted,
-                                    fontSize: compactLandscape ? 10.5 : 10,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            color: AppColors.textOnDarkMuted,
-                            size: compactLandscape ? 16 : 18,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
+    final developer = widget.developerPreview;
+    final tools = _showDeveloperTools && widget.isAdmin && developer != null;
+    // The developer console draws its own dark-only previews and labels.
+    final dark = tools || !DreamTheme.light;
+    final surface = tools ? const Color(0xff171717) : DreamTheme.panel;
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: DreamTheme.green,
+          brightness: dark ? Brightness.dark : Brightness.light,
+        ).copyWith(
+          primary: dark ? DreamTheme.green : DreamTheme.greenInk,
+          surface: surface,
+          onSurface: dark ? Colors.white : DreamTheme.ink,
         );
-      },
+    return SizedBox(
+      width: width,
+      height: double.infinity,
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: scheme,
+          brightness: scheme.brightness,
+          iconTheme: IconThemeData(
+            color: dark ? const Color(0xffb5b8b6) : DreamTheme.muted,
+          ),
+        ),
+        child: Material(
+          color: surface,
+          elevation: 10,
+          shadowColor: Colors.black26,
+          child: SafeArea(
+            left: false,
+            child: tools
+                ? _DeveloperToolsPanel(
+                    actions: developer,
+                    onBack: () => setState(() => _showDeveloperTools = false),
+                  )
+                : _SettingsDrawerScaffold(
+                    title: '偏好设置',
+                    child: Column(
+                      children: [
+                        if (compact)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                            child: _choices(
+                              const {'read': '阅读', 'effects': '画面与声音'},
+                              _showEffects ? 'effects' : 'read',
+                              (key) => setState(
+                                () => _showEffects = key == 'effects',
+                              ),
+                            ),
+                          ),
+                        Expanded(
+                          child: ListenableBuilder(
+                            listenable: Listenable.merge([
+                              controller,
+                              controller.settings,
+                            ]),
+                            builder: (context, _) => _content(compact),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ),
+      ),
     );
   }
-}
 
-class _LandscapeSettingsViewport extends StatelessWidget {
-  const _LandscapeSettingsViewport({
-    super.key,
-    required this.child,
-  });
+  Widget _content(bool compact) {
+    final settings = controller.settings;
+    final margin = compact ? 16.0 : 22.0;
+    return ListView(
+      key: PageStorageKey(
+        compact ? (_showEffects ? 'effects' : 'read') : 'preferences',
+      ),
+      padding: EdgeInsets.fromLTRB(margin, 0, margin, 20),
+      children: [
+        if (!compact || !_showEffects) ...[
+          _sample(compact),
+          const SizedBox(height: 10),
+          _optionRow(
+            '阅读模式',
+            _choices(
+              const {'standard': '标准', 'immersive': '沉浸'},
+              _immersiveMode ? 'immersive' : 'standard',
+              (key) => _setReadingMode(key == 'immersive'),
+              icons: const {
+                'standard': LucideIcons.smartphone,
+                'immersive': LucideIcons.monitor,
+              },
+            ),
+          ),
+          _fontSize(),
+          _optionRow(
+            '字体',
+            _choices(
+              NovelSettingsService.fontLabels,
+              settings.fontKey,
+              settings.setFont,
+              fonts: const {
+                'font-misans': 'NovelMiSans',
+                'font-song': 'WenJinMinchoP0',
+                'font-wenkai': 'LXGWWenKaiGBScreen',
+              },
+            ),
+          ),
+          _optionRow(
+            '文字速度',
+            _choices(
+              NovelSettingsService.textSpeedLabels,
+              settings.textSpeedKey,
+              settings.setTextSpeed,
+            ),
+          ),
+        ],
+        if (!compact) _divider(),
+        if (!compact || _showEffects) ...[
+          _stylePicker(),
+          _toggle(
+            LucideIcons.box,
+            '3D 效果',
+            settings.enable3DEffect,
+            settings.setEnable3DEffect,
+          ),
+          _toggle(
+            LucideIcons.cloudRain,
+            '天气特效',
+            settings.weatherEffectsEnabled,
+            settings.setWeatherEffectsEnabled,
+          ),
+          _toggle(LucideIcons.music, '背景音乐', controller.bgm.enabled, (enabled) {
+            unawaited(controller.bgm.setEnabled(enabled));
+            setState(() {});
+          }),
+          _toggle(LucideIcons.keyboard, '打字音效', settings.typingSoundEnabled, (
+            enabled,
+          ) async {
+            await settings.setTypingSoundEnabled(enabled);
+            if (!enabled) await controller.bgm.stopTypingSound();
+          }),
+          _divider(),
+          _modelPicker(),
+          if (controller.scenario?.title == '燃脉')
+            _link(
+              LucideIcons.film,
+              '燃脉开场漫画 · 播放预览',
+              () => showRanmaiOpeningPreview(context),
+            ),
+          if (widget.isAdmin && widget.developerPreview != null)
+            _link(
+              LucideIcons.flaskConical,
+              '开发者测试',
+              () => setState(() => _showDeveloperTools = true),
+            ),
+        ],
+      ],
+    );
+  }
 
-  final Widget child;
+  Widget _sample(bool compact) {
+    final settings = controller.settings;
+    const line = '微风掠过山谷，树影轻轻摇晃。';
+    final speed = settings.textSpeedCps;
+    final duration = speed == 0 || MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : Duration(milliseconds: (line.length * 1000 / speed).round());
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox(
+        height: compact ? 88 : 116,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.asset(
+              'assets/images/bg-anime.webp',
+              fit: BoxFit.cover,
+              alignment: const Alignment(0, -.12),
+              excludeFromSemantics: true,
+            ),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.transparent,
+                    Color(0x14000000),
+                    Color(0xc2000000),
+                  ],
+                  stops: [0, .25, 1],
+                ),
+              ),
+            ),
+            Positioned(
+              left: 16,
+              right: 4,
+              bottom: 5,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      label: '文字预览，$line',
+                      excludeSemantics: true,
+                      child: TweenAnimationBuilder<double>(
+                        key: ValueKey((speed, _replay)),
+                        tween: Tween(begin: 0.0, end: 1.0),
+                        duration: duration,
+                        builder: (context, progress, _) => Text(
+                          line.substring(0, (line.length * progress).round()),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: settings.fontSize,
+                            fontFamily: settings.fontFamily,
+                            height: 1.45,
+                            color: Colors.white,
+                            shadows: const [
+                              Shadow(color: Colors.black54, blurRadius: 4),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '重播文字预览',
+                    onPressed: () => setState(() => _replay++),
+                    icon: const Icon(
+                      LucideIcons.rotateCcw,
+                      color: Colors.white,
+                      size: 16,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    return CustomScrollView(
-      physics: const BouncingScrollPhysics(),
-      slivers: <Widget>[
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
-          sliver: SliverFillRemaining(
-            hasScrollBody: false,
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 252),
-                child: child,
+  TextStyle get _label => TextStyle(
+    color: DreamTheme.ink,
+    fontSize: 14,
+    fontWeight: FontWeight.w500,
+  );
+
+  Widget _divider() =>
+      Divider(height: 24, thickness: 1, color: DreamTheme.line);
+
+  Widget _optionRow(String title, Widget control) => LayoutBuilder(
+    builder: (context, box) {
+      final stacked =
+          box.maxWidth < 287 || MediaQuery.textScalerOf(context).scale(14) > 16;
+      final label = Text(title, style: _label);
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: stacked
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [label, const SizedBox(height: 8), control],
+              )
+            : Row(
+                children: [
+                  SizedBox(width: 78, child: label),
+                  Expanded(child: control),
+                ],
+              ),
+      );
+    },
+  );
+
+  Widget _choices(
+    Map<String, String> items,
+    String selected,
+    ValueChanged<String> onSelect, {
+    Map<String, String> fonts = const {},
+    Map<String, IconData> icons = const {},
+  }) {
+    return Material(
+      color: DreamTheme.field,
+      borderRadius: BorderRadius.circular(9),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Row(
+          children: [
+            for (final e in items.entries)
+              Expanded(
+                child: Semantics(
+                  selected: e.key == selected,
+                  button: true,
+                  child: Material(
+                    borderRadius: BorderRadius.circular(7),
+                    color: e.key == selected
+                        ? (DreamTheme.light
+                              ? Colors.white
+                              : const Color(0xff393b39))
+                        : Colors.transparent,
+                    elevation: e.key == selected ? 1 : 0,
+                    shadowColor: Colors.black26,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(7),
+                      onTap: () => onSelect(e.key),
+                      child: Container(
+                        alignment: Alignment.center,
+                        height: 34,
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (icons[e.key] != null) ...[
+                                Icon(
+                                  icons[e.key],
+                                  size: 15,
+                                  color: e.key == selected
+                                      ? DreamTheme.accent
+                                      : DreamTheme.muted,
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Text(
+                                e.value,
+                                style: TextStyle(
+                                  fontFamily: fonts[e.key],
+                                  fontSize: 13,
+                                  color: e.key == selected
+                                      ? DreamTheme.accent
+                                      : DreamTheme.muted,
+                                  fontWeight: e.key == selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fontSize() {
+    final settings = controller.settings;
+    final size = settings.fontSize.round().clamp(8, 20);
+    return _optionRow(
+      '字号',
+      Row(
+        children: [
+          IconButton(
+            tooltip: '减小字号',
+            onPressed: size > 8 ? () => settings.setFontSize(size - 1.0) : null,
+            icon: const Icon(LucideIcons.minus, size: 16),
+          ),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                activeTrackColor: DreamTheme.green,
+                inactiveTrackColor: DreamTheme.line,
+                thumbColor: DreamTheme.green,
+                trackHeight: 4,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                tickMarkShape: SliderTickMarkShape.noTickMark,
+              ),
+              child: Slider(
+                value: size.toDouble(),
+                min: 8,
+                max: 20,
+                divisions: 12,
+                onChanged: settings.setFontSize,
+                semanticFormatterCallback: (n) => '字号 ${n.round()}',
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: '增大字号',
+            onPressed: size < 20
+                ? () => settings.setFontSize(size + 1.0)
+                : null,
+            icon: const Icon(LucideIcons.plus, size: 16),
+          ),
+          SizedBox(
+            width: 27,
+            child: Text(
+              '$size',
+              textAlign: TextAlign.end,
+              style: _label.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(IconData icon, String title, Widget trailing) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 48),
+    child: Row(
+      children: [
+        Icon(icon, color: DreamTheme.muted, size: 18),
+        const SizedBox(width: 12),
+        Expanded(child: Text(title, style: _label)),
+        trailing,
+      ],
+    ),
+  );
+
+  Widget _toggle(
+    IconData icon,
+    String title,
+    bool value,
+    ValueChanged<bool> change,
+  ) {
+    return MergeSemantics(
+      child: InkWell(
+        onTap: () => change(!value),
+        child: _row(
+          icon,
+          title,
+          Transform.scale(
+            scale: .84,
+            alignment: Alignment.centerRight,
+            child: Switch(
+              value: value,
+              onChanged: change,
+              activeTrackColor: DreamTheme.green,
+              activeThumbColor: Colors.white,
+              inactiveTrackColor: DreamTheme.light
+                  ? const Color(0xffd6dad7)
+                  : const Color(0xff484a49),
+              inactiveThumbColor: Colors.white,
+              trackOutlineColor: const WidgetStatePropertyAll(
+                Colors.transparent,
+              ),
+              thumbIcon: const WidgetStatePropertyAll(
+                Icon(Icons.circle, color: Colors.white, size: 10),
               ),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
-}
 
-class _ArtStyleCard extends StatelessWidget {
-  const _ArtStyleCard({
-    required this.label,
-    required this.asset,
-    required this.selected,
-    required this.onTap,
-    this.lockedLabel,
-    this.fullWidth = false,
-  });
+  Widget _link(IconData icon, String title, VoidCallback onTap) => InkWell(
+    onTap: onTap,
+    child: _row(
+      icon,
+      title,
+      Icon(LucideIcons.chevronRight, color: DreamTheme.muted, size: 16),
+    ),
+  );
 
-  final String label;
-  final String asset;
-  final bool selected;
-  final VoidCallback? onTap;
-  final String? lockedLabel;
-  final bool fullWidth;
-
-  @override
-  Widget build(BuildContext context) {
-    final compactLandscape = _settingsCompactLandscape(context);
-    final disabled = onTap == null && !selected;
-    final cardWidth = fullWidth ? double.infinity : (compactLandscape ? 82.0 : 108.0);
-    final aspectRatio = fullWidth
-        ? 16 / 9
-        : (compactLandscape ? 82 / 58 : 108 / 82);
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(fullWidth ? 9 : 0),
-        child: Align(
-          alignment: Alignment.center,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            width: cardWidth,
-            decoration: BoxDecoration(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(fullWidth ? 9 : 0),
-              border: Border.all(
-                color: selected
-                    ? Colors.white.withOpacity(.35)
-                    : Colors.transparent,
-                width: 1,
-              ),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: AspectRatio(
-              aspectRatio: aspectRatio,
-              child: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  NovelArtwork(
-                    assetCandidates: <String>[asset],
-                    fit: BoxFit.contain,
-                    fallbackIcon: Icons.image_outlined,
-                    fallbackText: label,
-                  ),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[
-                          Colors.transparent,
-                          Colors.black.withOpacity(.10),
-                          Colors.black.withOpacity(.72),
-                        ],
-                        stops: const <double>[0, .50, 1],
-                      ),
+  Widget _stylePicker() {
+    const styles = [
+      ('动漫', 'anime'),
+      ('3D', '3d'),
+      ('写实', 'realistic'),
+      ('梦幻', 'painterly'),
+    ];
+    return Column(
+      children: [
+        Semantics(
+          expanded: _stylesOpen,
+          button: true,
+          child: InkWell(
+            onTap: () => setState(() => _stylesOpen = !_stylesOpen),
+            child: _row(
+              LucideIcons.image,
+              '画面风格',
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '动漫',
+                    style: _label.copyWith(
+                      color: DreamTheme.muted,
+                      fontSize: 13,
                     ),
                   ),
-                  Positioned(
-                    left: compactLandscape ? 6 : 8,
-                    bottom: compactLandscape ? 4 : 7,
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        color: disabled
-                            ? Colors.white.withOpacity(.72)
-                            : Colors.white,
-                        fontSize: compactLandscape ? 11 : 12,
-                        fontWeight: FontWeight.w700,
-                        shadows: const <Shadow>[
-                          Shadow(color: Colors.black, blurRadius: 4),
-                        ],
-                      ),
-                    ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    _stylesOpen
+                        ? LucideIcons.chevronUp
+                        : LucideIcons.chevronDown,
+                    color: DreamTheme.muted,
+                    size: 16,
                   ),
-                  if (disabled)
-                    Positioned.fill(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(.32),
-                        ),
-                        child: Align(
-                          alignment: Alignment.topRight,
-                          child: Container(
-                            margin: EdgeInsets.only(
-                              top: compactLandscape ? 4 : 7,
-                              right: compactLandscape ? 4 : 7,
-                            ),
-                            padding: EdgeInsets.symmetric(
-                              horizontal: compactLandscape ? 5 : 6,
-                              vertical: compactLandscape ? 2 : 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withOpacity(.42),
-                              borderRadius: BorderRadius.circular(99),
-                              border: Border.all(
-                                color: Colors.white.withOpacity(.10),
-                              ),
-                            ),
-                            child: Text(
-                              lockedLabel ?? '已锁定',
-                              style: TextStyle(
-                                color: Colors.white.withOpacity(.80),
-                                fontSize: compactLandscape ? 9.5 : 10,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (selected)
-                    Positioned(
-                      right: compactLandscape ? 4 : 7,
-                      top: compactLandscape ? 4 : 7,
-                      child: Icon(
-                        Icons.check_rounded,
-                        size: compactLandscape ? 12 : 13,
-                        color: Colors.white.withOpacity(.92),
-                      ),
-                    ),
                 ],
               ),
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ReadingModeChoice extends StatelessWidget {
-  const _ReadingModeChoice({
-    required this.label,
-    required this.caption,
-    required this.immersive,
-    required this.selected,
-    required this.compact,
-    required this.onTap,
-  });
-
-  final String label;
-  final String caption;
-  final bool immersive;
-  final bool selected;
-  final bool compact;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final selectedBorder = Colors.white.withOpacity(.30);
-    final idleBorder = Colors.white.withOpacity(.08);
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        splashColor: Colors.white.withOpacity(.045),
-        highlightColor: Colors.white.withOpacity(.02),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          height: compact ? 52 : 58, // 放大横屏时的点击高度
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 10 : 12,
-            vertical: compact ? 7 : 8,
-          ),
-          decoration: BoxDecoration(
-            color: selected
-                ? Colors.white.withOpacity(.050)
-                : Colors.white.withOpacity(.012),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: selected ? selectedBorder : idleBorder,
-              width: selected ? .9 : .65,
-            ),
-          ),
-          child: Row(
-            children: <Widget>[
-              _ReadingModeGlyph(
-                immersive: immersive,
-                selected: selected,
-                compact: compact,
-              ),
-              SizedBox(width: compact ? 9 : 11),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.fade,
-                      softWrap: false,
-                      style: TextStyle(
-                        color: selected
-                            ? AppColors.textOnDark
-                            : AppColors.textOnDark.withOpacity(.72),
-                        fontSize: compact ? 12.5 : 13.5, // 字号放大至清晰可读
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                        letterSpacing: .2,
-                      ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 170),
+          alignment: Alignment.topCenter,
+          child: !_stylesOpen
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: 10, top: 4),
+                  child: LayoutBuilder(
+                    builder: (context, box) => Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        for (final (name, asset) in styles)
+                          SizedBox(
+                            width: (box.maxWidth - 10) / 2,
+                            height: 80,
+                            child: Semantics(
+                              label: asset == 'anime'
+                                  ? '当前画风，动漫'
+                                  : '$name，暂未开放',
+                              excludeSemantics: true,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    Image.asset(
+                                      'assets/images/bg-$asset.webp',
+                                      fit: BoxFit.cover,
+                                    ),
+                                    DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            asset == 'anime'
+                                                ? Colors.transparent
+                                                : Colors.black38,
+                                            Colors.black87,
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      left: 10,
+                                      bottom: 8,
+                                      right: 10,
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              name,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 13,
+                                              ),
+                                            ),
+                                          ),
+                                          if (asset == 'anime')
+                                            const Icon(
+                                              LucideIcons.check,
+                                              size: 17,
+                                              color: DreamTheme.green,
+                                            )
+                                          else
+                                            const Tooltip(
+                                              message: '暂未开放',
+                                              child: Icon(
+                                                LucideIcons.lock,
+                                                size: 13,
+                                                color: Colors.white70,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                    SizedBox(height: compact ? 1 : 2),
-                    Text(
-                      caption,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: AppColors.textOnDarkMuted.withOpacity(
-                          selected ? .78 : .52,
-                        ),
-                        fontSize: compact ? 10.5 : 11.5,
-                        height: 1.1,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              if (selected) ...<Widget>[
-                SizedBox(width: compact ? 5 : 7),
-                Icon(
-                  Icons.check_rounded,
-                  size: compact ? 14 : 14,
-                  color: Colors.white.withOpacity(.82),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ReadingModeGlyph extends StatelessWidget {
-  const _ReadingModeGlyph({
-    required this.immersive,
-    required this.selected,
-    required this.compact,
-  });
-
-  final bool immersive;
-  final bool selected;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final width = immersive ? (compact ? 25.0 : 28.0) : (compact ? 17.0 : 19.0);
-    final height = immersive ? (compact ? 15.0 : 17.0) : (compact ? 24.0 : 27.0);
-    final stroke = selected
-        ? Colors.white.withOpacity(.86)
-        : Colors.white.withOpacity(.34);
-
-    return SizedBox(
-      width: compact ? 28 : 32,
-      height: compact ? 30 : 34,
-      child: Center(
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          width: width,
-          height: height,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(immersive ? 4 : 5),
-            border: Border.all(color: stroke, width: 1),
-          ),
-          child: Center(
-            child: Container(
-              width: immersive ? 6 : 3,
-              height: 1,
-              decoration: BoxDecoration(
-                color: selected
-                    ? Colors.white.withOpacity(.64)
-                    : Colors.white.withOpacity(.22),
-                borderRadius: BorderRadius.circular(99),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CleanSettingsHeader extends StatelessWidget {
-  const _CleanSettingsHeader({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final compactLandscape = _settingsCompactLandscape(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Padding(
-          padding: EdgeInsets.only(top: compactLandscape ? 0 : 1),
-          child: Icon(
-            icon,
-            size: compactLandscape ? 15 : 17,
-            color: AppColors.textOnDarkMuted.withOpacity(.88),
-          ),
-        ),
-        SizedBox(width: compactLandscape ? 7 : 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                title,
-                style: TextStyle(
-                  color: AppColors.textOnDark,
-                  fontSize: compactLandscape ? 12.5 : 14,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              SizedBox(height: compactLandscape ? 2 : 3),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  color: AppColors.textOnDarkMuted.withOpacity(.86),
-                  fontSize: compactLandscape ? 10.5 : 11.5,
-                  height: compactLandscape ? 1.25 : 1.35,
-                ),
-              ),
-            ],
-          ),
         ),
       ],
+    );
+  }
+
+  Widget _modelPicker() {
+    final enabled =
+        controller.availableModels.isNotEmpty && !controller.isChangingModel;
+    return PopupMenuButton<String>(
+      tooltip: '选择模型',
+      enabled: enabled,
+      color: DreamTheme.panel,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      onSelected: controller.setNovelModel,
+      itemBuilder: (_) => [
+        for (final model in controller.availableModels)
+          PopupMenuItem(
+            value: model.id,
+            child: Row(
+              children: [
+                Expanded(child: Text(model.name, style: _label)),
+                if (model.id == controller.currentNovelModel)
+                  Icon(LucideIcons.check, size: 16, color: DreamTheme.accent),
+              ],
+            ),
+          ),
+      ],
+      child: _row(
+        LucideIcons.cpu,
+        '生成模型',
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 138),
+              child: Text(
+                _modelLabel(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _label.copyWith(color: DreamTheme.muted, fontSize: 13),
+              ),
+            ),
+            if (enabled) ...[
+              const SizedBox(width: 6),
+              Icon(LucideIcons.chevronDown, size: 16, color: DreamTheme.muted),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1718,141 +830,11 @@ class _CleanSettingsCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.transparent,
         border: Border(
-          top: BorderSide(
-            color: Colors.white.withOpacity(.12),
-            width: 1,
-          ),
-          bottom: BorderSide(
-            color: Colors.white.withOpacity(.12),
-            width: 1,
-          ),
+          top: BorderSide(color: Colors.white.withValues(alpha: .12), width: 1),
+          bottom: BorderSide(color: Colors.white.withValues(alpha: .12), width: 1),
         ),
       ),
       child: child,
-    );
-  }
-}
-
-class _CleanSettingChoice extends StatelessWidget {
-  const _CleanSettingChoice({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.fontFamily,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final String? fontFamily;
-
-  @override
-  Widget build(BuildContext context) {
-    final compactLandscape = _settingsCompactLandscape(context);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          height: compactLandscape ? 36 : 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: selected
-                  ? Colors.white.withOpacity(.35)
-                  : Colors.transparent,
-              width: 1,
-            ),
-          ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: selected
-                  ? AppColors.textOnDark
-                  : AppColors.textOnDarkMuted,
-              fontFamily: fontFamily,
-              fontSize: compactLandscape ? 11 : 12, // 确保文字可清晰点按
-              fontWeight:
-                  selected ? FontWeight.w700 : FontWeight.w600,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CleanSettingsRow extends StatelessWidget {
-  const _CleanSettingsRow({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.trailing,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final Widget trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    final compactLandscape = _settingsCompactLandscape(context);
-    return SizedBox(
-      height: compactLandscape ? 52 : 60, // 放大点击行高
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          compactLandscape ? 9 : 13,
-          0,
-          compactLandscape ? 7 : 10,
-          0,
-        ),
-        child: Row(
-          children: <Widget>[
-            Icon(
-              icon,
-              size: compactLandscape ? 16 : 18,
-              color: AppColors.textOnDarkMuted.withOpacity(.82),
-            ),
-            SizedBox(width: compactLandscape ? 8 : 13),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: AppColors.textOnDark,
-                      fontSize: compactLandscape ? 12 : 13.5, // 统一抬高大标题
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  SizedBox(height: compactLandscape ? 2 : 3),
-                  Text(
-                    subtitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppColors.textOnDarkMuted,
-                      fontSize: compactLandscape ? 10.5 : 11.5,
-                      height: 1.2,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(width: compactLandscape ? 5 : 8),
-            trailing,
-          ],
-        ),
-      ),
     );
   }
 }

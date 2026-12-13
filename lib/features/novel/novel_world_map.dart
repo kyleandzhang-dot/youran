@@ -3,11 +3,12 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import '../../dream_theme.dart';
 
 import 'novel_game_controller.dart';
 
 const Color _mapPaper = Color(0xFFF4F5F2);
-const Color _mapAccent = Color(0xFF6FD35F);
+const Color _mapAccent = DreamTheme.green;
 const Color _mapInk = Color(0xFF0F172A);
 
 /// 打开原生大世界地图。

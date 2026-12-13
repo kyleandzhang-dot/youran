@@ -3,10 +3,10 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'dream_theme.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import 'app_shared.dart';
 import 'api/api_client.dart';
 import 'api/mine_api.dart';
 import 'api/model_config_api.dart';
@@ -22,7 +22,7 @@ class MineDialogs {
     var saving = false;
     String? error;
 
-    final result = await _showLight<String>(
+    final result = await _showForm<String>(
       context,
       title: '修改昵称',
       builder: (dialogContext, setState) {
@@ -57,17 +57,17 @@ class MineDialogs {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _lightInput(
+            _formInput(
               controller: controller,
               hint: '输入新的昵称',
               autofocus: true,
             ),
             if (error != null) ...[
               const SizedBox(height: 10),
-              _lightError(error!),
+              _formError(error!),
             ],
             const SizedBox(height: 20),
-            _lightPrimaryButton(
+            _formButton(
               label: saving ? '保存中...' : '保存',
               enabled: !saving,
               onTap: submit,
@@ -88,7 +88,7 @@ class MineDialogs {
     bool uploading = false;
     String? error;
 
-    return _showLight<String>(
+    return _showForm<String>(
       context,
       title: '更换头像',
       builder: (dialogContext, setState) {
@@ -171,7 +171,7 @@ class MineDialogs {
         }
 
         final hasImage = selectedBytes != null;
-        const textMuted = Color(0xFFA3AAA2);
+        final textMuted = DreamTheme.muted;
 
         return PopScope(
           canPop: !uploading,
@@ -187,11 +187,11 @@ class MineDialogs {
                     height: 112,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: const Color(0xFFF4F6F2),
+                      color: DreamTheme.field,
                       border: Border.all(
                         color: hasImage
                             ? const Color(0xFF9BD991)
-                            : const Color(0xFFE1E6DE),
+                            : DreamTheme.line,
                       ),
                     ),
                     clipBehavior: Clip.antiAlias,
@@ -202,10 +202,10 @@ class MineDialogs {
                             height: 112,
                             fit: BoxFit.cover,
                           )
-                        : const Icon(
+                        : Icon(
                             LucideIcons.imagePlus,
                             size: 30,
-                            color: Color(0xFF7B8579),
+                            color: DreamTheme.muted,
                           ),
                   ),
                 ),
@@ -214,7 +214,7 @@ class MineDialogs {
               Text(
                 hasImage ? '点击头像可以重新选择图片' : '选择一张图片作为新的头像',
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   color: textMuted,
                   fontSize: 12,
                 ),
@@ -222,10 +222,10 @@ class MineDialogs {
               const SizedBox(height: 18),
               if (error != null) ...[
                 const SizedBox(height: 10),
-                _lightError(error!),
+                _formError(error!),
               ],
               const SizedBox(height: 14),
-              _lightPrimaryButton(
+              _formButton(
                 label: uploading
                     ? '正在保存...'
                     : hasImage
@@ -272,19 +272,19 @@ class MineDialogs {
     bool loadStarted = false;
     String? error;
 
-    const background = Color(0xFFFCFDFB);
-    const fieldBackground = Color(0xFFF4F6F2);
-    const border = Color(0xFFDCE2DA);
-    const textPrimary = Color(0xFF303730);
-    const textSecondary = Color(0xFF70786F);
-    const textMuted = Color(0xFFA3AAA2);
-    const themeGreen = Color.fromARGB(255, 129, 246, 112);
+    final background = DreamTheme.panel;
+    final fieldBackground = DreamTheme.field;
+    final border = DreamTheme.line;
+    final textPrimary = DreamTheme.ink;
+    final textSecondary = DreamTheme.muted;
+    final textMuted = DreamTheme.muted;
+    const themeGreen = DreamTheme.green;
 
     return showGeneralDialog<MineCheckinResult>(
       context: context,
       barrierDismissible: !submitting,
       barrierLabel: '关闭签到',
-      barrierColor: Colors.black.withOpacity(0.28),
+      barrierColor: DreamTheme.scrim,
       transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (dialogContext, _, __) {
         return Material(
@@ -418,7 +418,7 @@ class MineDialogs {
                         ],
                       ),
                       child: loading
-                          ? const SizedBox(
+                          ? SizedBox(
                               height: 190,
                               child: Center(
                                 child: SizedBox(
@@ -426,7 +426,7 @@ class MineDialogs {
                                   height: 22,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    color: Color(0xFF55A84A),
+                                    color: DreamTheme.accent,
                                   ),
                                 ),
                               ),
@@ -437,7 +437,7 @@ class MineDialogs {
                               children: [
                                 Row(
                                   children: [
-                                    const Expanded(
+                                    Expanded(
                                       child: Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
@@ -508,14 +508,14 @@ class MineDialogs {
                                                     borderRadius:
                                                         BorderRadius.circular(6),
                                                   ),
-                                                  child: const Icon(
+                                                  child: Icon(
                                                     LucideIcons.check,
                                                     size: 16,
-                                                    color: Color(0xFF3E8F37),
+                                                    color: DreamTheme.accent,
                                                   ),
                                                 ),
                                                 const SizedBox(width: 10),
-                                                const Text(
+                                                Text(
                                                   '签到成功',
                                                   style: TextStyle(
                                                     color: textPrimary,
@@ -528,7 +528,7 @@ class MineDialogs {
                                             const SizedBox(height: 14),
                                             Row(
                                               children: [
-                                                const Expanded(
+                                                Expanded(
                                                   child: Text(
                                                     '本次获得',
                                                     style: TextStyle(
@@ -539,7 +539,7 @@ class MineDialogs {
                                                 ),
                                                 Text(
                                                   '+${result.reward} 积分',
-                                                  style: const TextStyle(
+                                                  style: TextStyle(
                                                     color: textPrimary,
                                                     fontSize: 15,
                                                     fontWeight: FontWeight.w700,
@@ -551,7 +551,7 @@ class MineDialogs {
                                               const SizedBox(height: 8),
                                               Row(
                                                 children: [
-                                                  const Expanded(
+                                                  Expanded(
                                                     child: Text(
                                                       '当前余额',
                                                       style: TextStyle(
@@ -562,7 +562,7 @@ class MineDialogs {
                                                   ),
                                                   Text(
                                                     '${result.balance}',
-                                                    style: const TextStyle(
+                                                    style: TextStyle(
                                                       color: textPrimary,
                                                       fontSize: 13,
                                                       fontWeight: FontWeight.w600,
@@ -584,7 +584,7 @@ class MineDialogs {
                                                     checked
                                                         ? '今天已经签到'
                                                         : '今天还没有签到',
-                                                    style: const TextStyle(
+                                                    style: TextStyle(
                                                       color: textPrimary,
                                                       fontSize: 14,
                                                       fontWeight:
@@ -594,7 +594,7 @@ class MineDialogs {
                                                   const SizedBox(height: 5),
                                                   Text(
                                                     '本月已签到 ${currentStatus?.days.length ?? 0} 天',
-                                                    style: const TextStyle(
+                                                    style: TextStyle(
                                                       color: textSecondary,
                                                       fontSize: 11.5,
                                                     ),
@@ -607,7 +607,7 @@ class MineDialogs {
                                                 crossAxisAlignment:
                                                     CrossAxisAlignment.end,
                                                 children: [
-                                                  const Text(
+                                                  Text(
                                                     '当前余额',
                                                     style: TextStyle(
                                                       color: textMuted,
@@ -617,7 +617,7 @@ class MineDialogs {
                                                   const SizedBox(height: 3),
                                                   Text(
                                                     '${successResult!.balance}',
-                                                    style: const TextStyle(
+                                                    style: TextStyle(
                                                       color: textPrimary,
                                                       fontSize: 14,
                                                       fontWeight:
@@ -637,7 +637,7 @@ class MineDialogs {
                                       vertical: 9,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFFFF3F1),
+                                      color: DreamTheme.error.withOpacity(.1),
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Text(
@@ -653,9 +653,9 @@ class MineDialogs {
                                 const SizedBox(height: 14),
                                 Material(
                                   color: result != null
-                                      ? const Color(0xFFEAF6E7)
+                                      ? DreamTheme.accent.withOpacity(.14)
                                       : checked
-                                          ? const Color(0xFFE8ECE7)
+                                          ? DreamTheme.field
                                           : submitting
                                               ? themeGreen.withOpacity(0.5)
                                               : themeGreen,
@@ -681,10 +681,10 @@ class MineDialogs {
                                                       : '立即签到',
                                           style: TextStyle(
                                             color: result != null
-                                                ? const Color(0xFF3D6E39)
+                                                ? DreamTheme.accent
                                                 : checked
                                                     ? textMuted
-                                                    : textPrimary,
+                                                    : DreamTheme.onGreen,
                                             fontSize: 14,
                                             fontWeight: FontWeight.w700,
                                           ),
@@ -724,7 +724,7 @@ class MineDialogs {
       context: context,
       barrierDismissible: false,
       barrierLabel: '关闭',
-      barrierColor: Colors.black.withOpacity(0.16),
+      barrierColor: DreamTheme.scrim,
       transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (dialogContext, _, __) {
         return const _RedeemDialog();
@@ -751,255 +751,210 @@ class MineDialogs {
     return result == true;
   }
 
-  static Future<void> announcements(BuildContext context) async {
-    // 公告只改交互与排版：默认全部收起，点击单条展开/收起。
-    // 接口与数据结构保持不变。
-    int expandedIndex = -1;
-    final announcementsFuture = MineApi.getAnnouncements();
-
-    const background = Color(0xFFFDFEFC);
-    const textPrimary = Color(0xFF303730);
-    const textSecondary = Color(0xFF70786F);
-    const textMuted = Color(0xFFA3AAA2);
-    const softBackground = Color(0xFFF6F8F4);
-
-    await showGeneralDialog<void>(
+  static Future<void> announcements(
+    BuildContext context, {
+    Future<List<MineAnnouncement>> Function() load = MineApi.getAnnouncements,
+  }) async {
+    var request = load();
+    int open = 0;
+    await showDialog<void>(
       context: context,
-      barrierDismissible: true,
-      barrierLabel: '关闭',
-      barrierColor: Colors.black.withOpacity(0.14),
-      transitionDuration: const Duration(milliseconds: 180),
-      pageBuilder: (dialogContext, _, __) {
-        return Material(
-          color: Colors.transparent,
-          child: SafeArea(
-            child: Center(
-              child: StatefulBuilder(
-                builder: (context, setState) {
-                  final media = MediaQuery.of(context);
-                  final maxHeight = media.size.height * 0.76;
-
-                  return ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: 520,
-                      maxHeight: maxHeight,
-                    ),
-                    child: Container(
-                      width: media.size.width * 0.90,
-                      margin: const EdgeInsets.symmetric(horizontal: 16),
-                      padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
-                      decoration: BoxDecoration(
-                        color: background,
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.08),
-                            blurRadius: 26,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              const Expanded(
-                                child: Text(
-                                  '系统公告',
-                                  style: TextStyle(
-                                    color: textPrimary,
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w700,
-                                 ),
-                                ),
-                              ),
-                              InkWell(
-                                onTap: () => Navigator.of(dialogContext).pop(),
-                                borderRadius: BorderRadius.circular(18),
-                                child: const Padding(
-                                  padding: EdgeInsets.all(6),
-                                  child: Icon(
-                                    LucideIcons.x,
-                                    size: 18,
-                                    color: textMuted,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          Flexible(
-                            child: FutureBuilder<List<MineAnnouncement>>(
-                              future: announcementsFuture,
-                              builder: (context, snapshot) {
-                                if (snapshot.connectionState != ConnectionState.done) {
-                                  return const Center(
-                                    child: Padding(
-                                      padding: EdgeInsets.symmetric(vertical: 36),
-                                      child: SizedBox(
-                                        width: 22,
-                                        height: 22,
-                                        child: CircularProgressIndicator(strokeWidth: 2),
-                                      ),
-                                    ),
-                                  );
-                                }
-
-                                if (snapshot.hasError) {
-                                  return const Center(
-                                    child: Padding(
-                                      padding: EdgeInsets.symmetric(vertical: 28),
-                                      child: Text(
-                                        '公告加载失败，请稍后重试',
-                                        style: TextStyle(
-                                          color: textSecondary,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                }
-
-                                final items = snapshot.data ?? const <MineAnnouncement>[];
-                                if (items.isEmpty) {
-                                  return const Center(
-                                    child: Padding(
-                                      padding: EdgeInsets.symmetric(vertical: 28),
-                                      child: Text(
-                                        '暂无系统公告',
-                                        style: TextStyle(
-                                          color: textMuted,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                }
-
-                                return ListView.builder(
-                                  shrinkWrap: true,
-                                  padding: EdgeInsets.zero,
-                                  itemCount: items.length,
-                                  itemBuilder: (_, index) {
-                                    final item = items[index];
-                                    final expanded = expandedIndex == index;
-                                    final dateStr = item.createdAt.contains('T')
-                                        ? item.createdAt.split('T').first
-                                        : item.createdAt;
-
-                                    return Padding(
-                                      padding: EdgeInsets.only(
-                                        bottom: index == items.length - 1 ? 0 : 8,
-                                      ),
-                                      child: Material(
-                                        color: expanded ? softBackground : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(12),
-                                        clipBehavior: Clip.antiAlias,
-                                        child: InkWell(
-                                          onTap: () {
-                                            setState(() {
-                                              expandedIndex = expanded ? -1 : index;
-                                            });
-                                          },
-                                          child: Padding(
-                                            padding: const EdgeInsets.fromLTRB(14, 13, 12, 13),
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                                              children: [
-                                                Row(
-                                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                                  children: [
-                                                    Expanded(
-                                                      child: Column(
-                                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                                        children: [
-                                                          Text(
-                                                            item.title,
-                                                            maxLines: expanded ? null : 1,
-                                                            overflow: expanded
-                                                                ? TextOverflow.visible
-                                                                : TextOverflow.ellipsis,
-                                                            style: const TextStyle(
-                                                              color: textPrimary,
-                                                              fontSize: 14,
-                                                              fontWeight: FontWeight.w600,
-                                                              height: 1.35,
-                                                            ),
-                                                          ),
-                                                          if (dateStr.isNotEmpty) ...[
-                                                            const SizedBox(height: 5),
-                                                            Text(
-                                                              dateStr,
-                                                              style: const TextStyle(
-                                                                color: textMuted,
-                                                                fontSize: 11,
-                                                              ),
-                                                            ),
-                                                          ],
-                                                        ],
-                                                      ),
-                                                    ),
-                                                    const SizedBox(width: 10),
-                                                    AnimatedRotation(
-                                                      turns: expanded ? 0.5 : 0,
-                                                      duration: const Duration(milliseconds: 160),
-                                                      child: const Icon(
-                                                        LucideIcons.chevronDown,
-                                                        size: 16,
-                                                        color: textMuted,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                                AnimatedSize(
-                                                  duration: const Duration(milliseconds: 180),
-                                                  curve: Curves.easeOutCubic,
-                                                  alignment: Alignment.topCenter,
-                                                  child: expanded
-                                                      ? Padding(
-                                                          padding: const EdgeInsets.only(top: 12),
-                                                          child: Text(
-                                                            item.content.isEmpty
-                                                                ? '暂无详细内容'
-                                                                : item.content,
-                                                            style: const TextStyle(
-                                                              color: textSecondary,
-                                                              fontSize: 13,
-                                                              height: 1.7,
-                                                            ),
-                                                          ),
-                                                        )
-                                                      : const SizedBox.shrink(),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                );
-                              },
+      barrierColor: DreamTheme.scrim,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: DreamTheme.panel,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 520,
+            maxHeight: MediaQuery.sizeOf(dialogContext).height * .8,
+          ),
+          child: StatefulBuilder(
+            builder: (context, update) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 16, 12, 14),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '系统公告',
+                            style: TextStyle(
+                              fontFamily: 'WenJinMinchoP0',
+                              fontSize: 24,
+                              color: DreamTheme.text,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        IconButton(
+                          tooltip: '关闭',
+                          onPressed: () => Navigator.pop(dialogContext),
+                          icon: Icon(
+                            LucideIcons.x,
+                            color: DreamTheme.muted,
+                            size: 18,
+                          ),
+                        ),
+                      ],
                     ),
-                  );
-                },
-              ),
-            ),
+                  ),
+                  Divider(height: 1, color: DreamTheme.line),
+                  Flexible(
+                    child: FutureBuilder<List<MineAnnouncement>>(
+                      future: request,
+                      builder: (context, snapshot) {
+                        Widget status(Widget child) => SingleChildScrollView(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 48),
+                            child: Center(child: child),
+                          ),
+                        );
+                        if (snapshot.connectionState != ConnectionState.done) {
+                          return status(
+                            SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: DreamTheme.accent,
+                              ),
+                            ),
+                          );
+                        }
+                        if (snapshot.hasError) {
+                          return status(
+                            TextButton.icon(
+                              onPressed: () => update(() {
+                                request = load();
+                                open = 0;
+                              }),
+                              style: TextButton.styleFrom(
+                                foregroundColor: DreamTheme.accent,
+                              ),
+                              icon: const Icon(LucideIcons.refreshCw, size: 15),
+                              label: const Text('加载失败，点击重试'),
+                            ),
+                          );
+                        }
+                        final items =
+                            snapshot.data ?? const <MineAnnouncement>[];
+                        if (items.isEmpty)
+                          return status(
+                            Text(
+                              '暂无公告',
+                              style: TextStyle(color: DreamTheme.muted),
+                            ),
+                          );
+                        return ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
+                          shrinkWrap: true,
+                          itemCount: items.length,
+                          separatorBuilder: (_, __) =>
+                              Divider(height: 1, color: DreamTheme.line),
+                          itemBuilder: (_, index) {
+                            final item = items[index];
+                            final expanded = open == index;
+                            final date = item.createdAt
+                                .split(RegExp(r'[T ]'))
+                                .first;
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                InkWell(
+                                  onTap: () => update(
+                                    () => open = expanded ? -1 : index,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 16,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              if (date.isNotEmpty)
+                                                Text(
+                                                  date,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    letterSpacing: .5,
+                                                    color: DreamTheme.muted,
+                                                  ),
+                                                ),
+                                              const SizedBox(height: 5),
+                                              Text(
+                                                item.title,
+                                                maxLines: expanded ? null : 2,
+                                                overflow: expanded
+                                                    ? null
+                                                    : TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: DreamTheme.ink,
+                                                  fontSize: 16,
+                                                  height: 1.4,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        AnimatedRotation(
+                                          turns: expanded ? .5 : 0,
+                                          duration: const Duration(
+                                            milliseconds: 180,
+                                          ),
+                                          child: Icon(
+                                            LucideIcons.chevronDown,
+                                            size: 17,
+                                            color: DreamTheme.muted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                AnimatedSize(
+                                  duration: const Duration(milliseconds: 180),
+                                  alignment: Alignment.topLeft,
+                                  child: expanded
+                                      ? Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 20,
+                                          ),
+                                          child: SelectableText(
+                                            item.content.isEmpty
+                                                ? '暂无详细内容'
+                                                : item.content,
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              height: 1.85,
+                                              color: DreamTheme.text
+                                                  .withOpacity(.85),
+                                            ),
+                                          ),
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                              ],
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
-        );
-      },
-      transitionBuilder: (_, animation, __, child) {
-        return FadeTransition(
-          opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-          child: child,
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -1010,7 +965,7 @@ class MineDialogs {
     var successMode = false;
     String? error;
 
-    final result = await _showLight<bool>(
+    final result = await _showForm<bool>(
       context,
       title: '问题反馈',
       builder: (dialogContext, setState) {
@@ -1060,13 +1015,13 @@ class MineDialogs {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _lightInput(
+            _formInput(
               controller: titleController,
               hint: '请概括您遇到的问题',
               enabled: !successMode,
             ),
             const SizedBox(height: 12),
-            _lightInput(
+            _formInput(
               controller: contentController,
               hint: '请提供更多细节描述...',
               maxLines: 5,
@@ -1074,10 +1029,10 @@ class MineDialogs {
             ),
             if (error != null) ...[
               const SizedBox(height: 12),
-              _lightError(error!),
+              _formError(error!),
             ],
             const SizedBox(height: 20),
-            _lightPrimaryButton(
+            _formButton(
               label: successMode ? '提交成功' : (loading ? '提交中...' : '确认提交'),
               enabled: !loading && !successMode,
               onTap: submit,
@@ -1094,18 +1049,18 @@ class MineDialogs {
 
   /// 手机端退出登录确认：使用统一的浅色主题弹窗。
   static Future<bool> confirmLogout(BuildContext context) async {
-    return await _showLight<bool>(
+    return await _showForm<bool>(
           context,
           title: '退出登录',
           builder: (dialogContext, setState) {
             // 改用更深的文字颜色，代替原本太淡的 textSecondary
-            const textPrimary = Color(0xFF303730);
+            final textPrimary = DreamTheme.ink;
 
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
+                Text(
                   '确定要退出当前账号吗？',
                   textAlign: TextAlign.center,
                   style: TextStyle(
@@ -1116,7 +1071,7 @@ class MineDialogs {
                   ),
                 ),
                 const SizedBox(height: 24), // 间距稍微拉开一点
-                _lightPrimaryButton(
+                _formButton(
                   label: '确认退出',
                   enabled: true,
                   danger: true,
@@ -1173,7 +1128,7 @@ class MineDialogs {
 
     var obscureApiKey = true;
 
-    await _showDarkModal<void>(
+    await _showSettings<void>(
       context,
       title: 'API 设置',
       subtitle: '默认模型节点与自定义密钥',
@@ -1443,12 +1398,12 @@ class MineDialogs {
           }
         }
 
-        const accentGreen = Color(0xFF6FD35F);
-        const cardSurface = Color(0xFF161618);
-        const textPrimary = Color(0xFFFFFFFF);
-        const textSecondary = Color(0xFF8E8E93);
-        const textMuted = Color(0xFF5C5C62);
-        final dividerColor = Colors.white.withOpacity(0.06);
+        final accentGreen = DreamTheme.accent;
+        final cardSurface = DreamTheme.field;
+        final textPrimary = DreamTheme.ink;
+        final textSecondary = DreamTheme.muted;
+        final textMuted = DreamTheme.muted;
+        final dividerColor = DreamTheme.ink.withOpacity(0.06);
 
         Widget buildRowSelector({
           required String title,
@@ -1463,7 +1418,7 @@ class MineDialogs {
                 children: [
                   Text(
                     title,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: textSecondary,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w500,
@@ -1476,7 +1431,7 @@ class MineDialogs {
                       textAlign: TextAlign.right,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: textPrimary,
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
@@ -1484,7 +1439,7 @@ class MineDialogs {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  const Icon(
+                  Icon(
                     LucideIcons.chevronRight,
                     size: 15,
                     color: textMuted,
@@ -1496,7 +1451,7 @@ class MineDialogs {
         }
 
         if (loading) {
-          return const SizedBox(
+          return SizedBox(
             height: 180,
             child: Center(
               child: CircularProgressIndicator(
@@ -1513,7 +1468,7 @@ class MineDialogs {
             child: Center(
               child: Text(
                 errorText!,
-                style: const TextStyle(
+                style: TextStyle(
                   color: textSecondary,
                   fontSize: 13,
                 ),
@@ -1568,7 +1523,7 @@ class MineDialogs {
                                         Container(
                                           width: 6,
                                           height: 6,
-                                          decoration: const BoxDecoration(
+                                          decoration: BoxDecoration(
                                             color: accentGreen,
                                             shape: BoxShape.circle,
                                           ),
@@ -1599,7 +1554,7 @@ class MineDialogs {
                               ),
                             ),
                             if (!enableOwnKey)
-                              const Icon(
+                              Icon(
                                 LucideIcons.chevronRight,
                                 size: 16,
                                 color: textMuted,
@@ -1614,7 +1569,7 @@ class MineDialogs {
                     padding: const EdgeInsets.fromLTRB(15, 11, 13, 11),
                     child: Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
@@ -1644,7 +1599,7 @@ class MineDialogs {
                             value: enableOwnKey,
                             onChanged: toggling ? null : toggleOwnKey,
                             activeTrackColor: accentGreen,
-                            inactiveTrackColor: Colors.white.withOpacity(0.14),
+                            inactiveTrackColor: DreamTheme.ink.withOpacity(0.14),
                           ),
                         ),
                       ],
@@ -1711,7 +1666,7 @@ class MineDialogs {
                                     ),
                                     child: Row(
                                       children: [
-                                        const Text(
+                                        Text(
                                           '密钥',
                                           style: TextStyle(
                                             color: textSecondary,
@@ -1726,7 +1681,7 @@ class MineDialogs {
                                             enabled: !saving && !successMode,
                                             obscureText: obscureApiKey,
                                             textAlign: TextAlign.right,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               color: textPrimary,
                                               fontSize: 13.5,
                                             ),
@@ -1744,7 +1699,7 @@ class MineDialogs {
                                                       .isEmpty
                                                   ? '输入 API Key'
                                                   : currentPreset()!.keyHint,
-                                              hintStyle: const TextStyle(
+                                              hintStyle: TextStyle(
                                                 color: textMuted,
                                                 fontSize: 13,
                                               ),
@@ -1785,10 +1740,10 @@ class MineDialogs {
                                   ? null
                                   : saveCustomApi,
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: accentGreen,
+                                backgroundColor: DreamTheme.green,
                                 disabledBackgroundColor: successMode
-                                    ? accentGreen.withOpacity(0.88)
-                                    : accentGreen.withOpacity(0.35),
+                                    ? DreamTheme.green.withOpacity(0.88)
+                                    : DreamTheme.green.withOpacity(0.35),
                                 foregroundColor: const Color(0xFF070A07),
                                 disabledForegroundColor: const Color(0xFF070A07),
                                 elevation: 0,
@@ -1855,8 +1810,8 @@ class MineDialogs {
                     Expanded(
                       child: Text(
                         errorText!,
-                        style: const TextStyle(
-                          color: Color(0xFFFF9B95),
+                        style: TextStyle(
+                          color: DreamTheme.error,
                           fontSize: 12.5,
                         ),
                       ),
@@ -1880,18 +1835,18 @@ class MineDialogs {
     required List<ModelOption> models,
     required String currentId,
   }) {
-    return _showDarkModal<ModelOption>(
+    return _showSettings<ModelOption>(
       context,
       title: title,
       maxWidth: 400,
       builder: (dialogContext, setState) {
-        const accentGreen = Color(0xFF6FD35F);
-        const cardSurface = Color(0xFF161618);
-        const textPrimary = Color(0xFFFFFFFF);
-        const textSecondary = Color(0xFF8E8E93);
+        final accentGreen = DreamTheme.accent;
+        final cardSurface = DreamTheme.field;
+        final textPrimary = DreamTheme.ink;
+        final textSecondary = DreamTheme.muted;
 
         if (models.isEmpty) {
-          return const SizedBox(
+          return SizedBox(
             height: 110,
             child: Center(
               child: Text(
@@ -1920,7 +1875,7 @@ class MineDialogs {
               separatorBuilder: (_, __) => Divider(
                 height: 0.5,
                 thickness: 0.5,
-                color: Colors.white.withOpacity(0.06),
+                color: DreamTheme.ink.withOpacity(0.06),
               ),
               itemBuilder: (_, index) {
                 final item = models[index];
@@ -1952,7 +1907,7 @@ class MineDialogs {
                             ),
                           ),
                           if (selected)
-                            const Icon(
+                            Icon(
                               LucideIcons.check,
                               size: 16,
                               color: accentGreen,
@@ -1970,7 +1925,7 @@ class MineDialogs {
     );
   }
 
-  static Future<T?> _showDarkModal<T>(
+  static Future<T?> _showSettings<T>(
     BuildContext context, {
     required String title,
     String? subtitle,
@@ -1980,15 +1935,15 @@ class MineDialogs {
     ) builder,
     double maxWidth = 420,
   }) {
-    const background = Color(0xFF0C0C0E);
-    const textPrimary = Color(0xFFFFFFFF);
-    const textSecondary = Color(0xFF8E8E93);
+    final background = DreamTheme.panel;
+    final textPrimary = DreamTheme.ink;
+    final textSecondary = DreamTheme.muted;
 
     return showGeneralDialog<T>(
       context: context,
       barrierDismissible: true,
       barrierLabel: '关闭',
-      barrierColor: Colors.black.withOpacity(0.68),
+      barrierColor: DreamTheme.scrim,
       transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (dialogContext, _, __) {
         return Material(
@@ -2033,7 +1988,7 @@ class MineDialogs {
                             color: background,
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(
-                              color: Colors.white.withOpacity(0.08),
+                              color: DreamTheme.ink.withOpacity(0.08),
                             ),
                             boxShadow: [
                               BoxShadow(
@@ -2061,7 +2016,7 @@ class MineDialogs {
                                         children: [
                                           Text(
                                             title,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               color: textPrimary,
                                               fontSize: 17,
                                               fontWeight: FontWeight.w700,
@@ -2072,7 +2027,7 @@ class MineDialogs {
                                             const SizedBox(height: 2),
                                             Text(
                                               subtitle,
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 color: textSecondary,
                                                 fontSize: 12,
                                               ),
@@ -2082,14 +2037,14 @@ class MineDialogs {
                                       ),
                                     ),
                                     Material(
-                                      color: const Color(0xFF202024),
+                                      color: DreamTheme.field,
                                       shape: const CircleBorder(),
                                       child: InkWell(
                                         onTap: () => Navigator.of(
                                           dialogContext,
                                         ).pop(),
                                         customBorder: const CircleBorder(),
-                                        child: const Padding(
+                                        child: Padding(
                                           padding: EdgeInsets.all(7),
                                           child: Icon(
                                             LucideIcons.x,
@@ -2130,7 +2085,7 @@ class MineDialogs {
     );
   }
 
-  static Future<T?> _showLight<T>(
+  static Future<T?> _showForm<T>(
     BuildContext context, {
     required String title,
     required Widget Function(
@@ -2139,15 +2094,15 @@ class MineDialogs {
     ) builder,
     double maxWidth = 380,
   }) {
-    const background = Color(0xFFFCFDFB);
-    const textPrimary = Color(0xFF303730);
-    const textSecondary = Color(0xFF70786F);
+    final background = DreamTheme.panel;
+    final textPrimary = DreamTheme.ink;
+    final textSecondary = DreamTheme.muted;
 
     return showGeneralDialog<T>(
       context: context,
       barrierDismissible: true,
       barrierLabel: '关闭',
-      barrierColor: Colors.black.withOpacity(0.16),
+      barrierColor: DreamTheme.scrim,
       transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (dialogContext, _, __) {
         return Material(
@@ -2213,7 +2168,7 @@ class MineDialogs {
                                     Expanded(
                                       child: Text(
                                         title,
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           color: textPrimary,
                                           fontSize: 17,
                                           fontWeight: FontWeight.w700,
@@ -2269,7 +2224,7 @@ class MineDialogs {
     );
   }
 
-  static Widget _lightInput({
+  static Widget _formInput({
     required TextEditingController controller,
     required String hint,
     bool autofocus = false,
@@ -2277,13 +2232,13 @@ class MineDialogs {
     bool obscureText = false,
     int maxLines = 1,
   }) {
-    const textPrimary = Color(0xFF303730);
-    const textMuted = Color(0xFFA3AAA2);
+    final textPrimary = DreamTheme.ink;
+    final textMuted = DreamTheme.muted;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
       decoration: BoxDecoration(
-        color: const Color(0xFFF4F6F2),
+        color: DreamTheme.field,
         borderRadius: BorderRadius.circular(8),
       ),
       child: TextField(
@@ -2295,13 +2250,13 @@ class MineDialogs {
         minLines: maxLines > 1 ? 4 : 1,
         textAlignVertical:
             maxLines == 1 ? TextAlignVertical.center : TextAlignVertical.top,
-        cursorColor: const Color(0xFF55A84A),
-        style: const TextStyle(
+        cursorColor: DreamTheme.accent,
+        style: TextStyle(
           color: textPrimary,
           fontSize: 13.5,
           height: 1.5,
         ),
-        decoration: const InputDecoration(
+        decoration: InputDecoration(
           isDense: true,
           contentPadding: EdgeInsets.zero,
           hintStyle: TextStyle(
@@ -2314,7 +2269,7 @@ class MineDialogs {
     );
   }
 
-  static Widget _lightPrimaryButton({
+  static Widget _formButton({
     required String label,
     required bool enabled,
     required VoidCallback onTap,
@@ -2322,15 +2277,15 @@ class MineDialogs {
   }) {
     // 提升背景和文字的对比度
     final background = danger
-        ? const Color(0xFFFEE2E2) // 干净明亮的浅红背景
+        ? DreamTheme.error.withOpacity(.1) // 干净明亮的浅红背景
         : enabled
-            ? AppColors.accent
-            : const Color(0xFFE8EBE5);
+            ? DreamTheme.green
+            : DreamTheme.field;
     final foreground = danger
-        ? const Color(0xFFDC2626) // 高对比度的深红色，非常清晰
+        ? DreamTheme.error // 高对比度的深红色，非常清晰
         : enabled
             ? const Color(0xFF263026)
-            : const Color(0xFFA3AAA2);
+            : DreamTheme.muted;
 
     return Material(
       color: background,
@@ -2354,17 +2309,17 @@ class MineDialogs {
     );
   }
 
-  static Widget _lightError(String message) {
+  static Widget _formError(String message) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF3F1),
+        color: DreamTheme.error.withOpacity(.1),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
         message,
-        style: const TextStyle(
-          color: Color(0xFFAA5A54),
+        style: TextStyle(
+          color: DreamTheme.error,
           fontSize: 12,
           height: 1.4,
         ),
@@ -2388,12 +2343,12 @@ class _RedeemDialogState extends State<_RedeemDialog> {
   bool _successMode = false;
   String? _error;
 
-  static const Color _background = Color(0xFFFCFDFB);
-  static const Color _fieldBackground = Color(0xFFF4F6F2);
-  static const Color _textPrimary = Color(0xFF303730);
-  static const Color _textSecondary = Color(0xFF70786F);
-  static const Color _textMuted = Color(0xFFA3AAA2);
-  static const Color _themeGreen = Color.fromARGB(255, 129, 246, 112);
+  static Color get _background => DreamTheme.panel;
+  static Color get _fieldBackground => DreamTheme.field;
+  static Color get _textPrimary => DreamTheme.ink;
+  static Color get _textSecondary => DreamTheme.muted;
+  static Color get _textMuted => DreamTheme.muted;
+  static const Color _themeGreen = DreamTheme.green;
 
   @override
   void dispose() {
@@ -2504,13 +2459,13 @@ class _RedeemDialogState extends State<_RedeemDialog> {
                       children: [
                         Row(
                           children: [
-                            const Expanded(
+                            Expanded(
                               child: Text(
                                 '激活码',
                                 style: TextStyle(
                                   color: _textPrimary,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w700,
+                                  fontFamily: 'WenJinMinchoP0',
+                                  fontSize: 23,
                                 ),
                               ),
                             ),
@@ -2546,16 +2501,16 @@ class _RedeemDialogState extends State<_RedeemDialog> {
                             controller: _controller,
                             autofocus: true,
                             enabled: !_loading && !_successMode,
-                            cursorColor: const Color(0xFF55A84A),
+                            cursorColor: DreamTheme.accent,
                             textInputAction: TextInputAction.done,
                             onSubmitted: (_) => _submit(),
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: _textPrimary,
                               fontSize: 14,
                               fontWeight: FontWeight.w500,
                               letterSpacing: 0.3,
                             ),
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
                               border: InputBorder.none,
                               hintText: '请输入激活码',
@@ -2576,13 +2531,13 @@ class _RedeemDialogState extends State<_RedeemDialog> {
                               vertical: 9,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFFFF3F1),
+                              color: DreamTheme.error.withOpacity(.1),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
                               _error!,
-                              style: const TextStyle(
-                                color: Color(0xFFAA5A54),
+                              style: TextStyle(
+                                color: DreamTheme.error,
                                 fontSize: 11.5,
                                 height: 1.4,
                               ),
@@ -2592,7 +2547,7 @@ class _RedeemDialogState extends State<_RedeemDialog> {
                         const SizedBox(height: 14),
                         Material(
                           color: _successMode
-                              ? const Color(0xFFEAF6E7)
+                              ? DreamTheme.accent.withOpacity(.14)
                               : _loading
                                   ? _themeGreen.withOpacity(0.50)
                                   : _themeGreen,
@@ -2610,8 +2565,8 @@ class _RedeemDialogState extends State<_RedeemDialog> {
                                       : _loading
                                           ? '正在激活...'
                                           : '激活',
-                                  style: const TextStyle(
-                                    color: _textPrimary,
+                                  style: TextStyle(
+                                    color: _successMode ? DreamTheme.accent : DreamTheme.onGreen,
                                     fontSize: 14,
                                     fontWeight: FontWeight.w700,
                                   ),

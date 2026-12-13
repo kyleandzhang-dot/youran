@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'dream_theme.dart';
 
-// import 'app_shared.dart'; // 请按需保留你的全局引入
 
 enum AppNoticeTone {
   success,
@@ -145,8 +145,8 @@ class _NoticeOverlayWidgetState extends State<_NoticeOverlayWidget>
     switch (widget.tone) {
       case AppNoticeTone.success:
         icon = Icons.check_rounded;
-        iconColor = const Color(0xFF76B900); // 英伟达绿
-        iconBackground = const Color(0xFF76B900).withOpacity(0.15);
+        iconColor = DreamTheme.green;
+        iconBackground = DreamTheme.green.withOpacity(0.15);
         break;
       case AppNoticeTone.error:
         icon = Icons.close_rounded;

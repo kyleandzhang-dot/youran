@@ -56,11 +56,11 @@ class NovelPalette {
   // Novel 模式统一主绿色。交互选中 / 主按钮 / 成功提示直接引用 accent。
   // 深色文字和浅色承载层使用派生色，避免在白底上直接用高亮绿导致看不清。
   // 平衡型主绿色：比荧光绿柔和，但仍保留足够的游戏感和识别度。
-  static const Color accent = Color(0xFF6FD35F);
-  static const Color accentDeep = Color(0xFF4B9142);
-  static const Color accentSoft = Color(0xFFF1F8EF);
-  static const Color accentLine = Color(0xFFD7E8D2);
-  static const Color accentDark = Color(0xFF1C3219);
+  static const Color accent = AppColors.accent;
+  static const Color accentDeep = AppColors.accentDeep;
+  static const Color accentSoft = AppColors.accentSoft;
+  static const Color accentLine = AppColors.accentLine;
+  static const Color accentDark = AppColors.accentDark;
   static const Color warning = Color(0xFFE2C27A);
   static const Color danger = Color(0xFFE7685E);
 }

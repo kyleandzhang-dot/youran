@@ -29,8 +29,8 @@ void main() {
       // No scenarios -> defaults to Discover with left filter/search and right Discover plaza
       expect(find.text('搜索剧本'), findsOneWidget);
       expect(find.text('分类筛选'), findsOneWidget);
-      expect(find.text('发现世界'), findsOneWidget);
-      expect(find.text('从左侧选择一个世界'), findsNothing);
+      expect(find.text('发现梦境'), findsOneWidget);
+      expect(find.text('从左侧选择一个梦境'), findsNothing);
     },
   );
 
@@ -85,7 +85,7 @@ void main() {
       await tester.pump();
 
       expect(controller.genderFilter, DiscoverGenderFilter.all);
-      expect(find.text('发现世界'), findsOneWidget);
+      expect(find.text('发现梦境'), findsOneWidget);
 
       await tester.tap(find.text('男主').first);
       await tester.pump();
@@ -131,9 +131,9 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('我的世界'), findsOneWidget);
+      expect(find.text('我的梦境'), findsOneWidget);
       expect(find.text('星海纪元'), findsOneWidget);
-      expect(find.text('进入世界'), findsOneWidget);
+      expect(find.text('进入梦境'), findsOneWidget);
 
       await tester.tap(find.text('星海纪元'));
       await tester.pump();
@@ -208,18 +208,18 @@ void main() {
             body: Builder(
               builder: (context) => ElevatedButton(
                 onPressed: () => CreateWorldDialog.show(context),
-                child: const Text('打开创建世界'),
+                child: const Text('打开创建梦境'),
               ),
             ),
           ),
         ),
       );
 
-      await tester.tap(find.text('打开创建世界'));
+      await tester.tap(find.text('打开创建梦境'));
       await tester.pumpAndSettle();
 
-      expect(find.text('创建世界'), findsNWidgets(2));
-      expect(find.text('互动世界'), findsOneWidget);
+      expect(find.text('创建梦境'), findsNWidgets(2));
+      expect(find.text('互动梦境'), findsOneWidget);
       expect(find.text('电影模式'), findsOneWidget);
     },
   );

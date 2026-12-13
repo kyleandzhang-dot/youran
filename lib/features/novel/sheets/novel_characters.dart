@@ -6,7 +6,7 @@ part of '../novel_sheets.dart';
 
 const Color _charInk = Color(0xFF171B22); // 深空黑
 const Color _charInkSoft = Color(0xFF242A33); // 辅助暗灰
-const Color _charAccent = Color(0xFF76B900); // 核心高亮绿 (NVIDIA Green)
+const Color _charAccent = NovelPalette.accent;
 const Color _charText = Color(0xFFFFFFFF); // 纯白
 const Color _charTextSoft = Color(0xFFE0E0E0); // 柔和白
 const Color _charMuted = Color(0x80FFFFFF); // 半透白
