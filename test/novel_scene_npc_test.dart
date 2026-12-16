@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:youran_ai/features/novel/novel_tile_ground.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_scene_npc.dart';
@@ -15,6 +16,12 @@ class _UnusedBackend implements NovelBackend {
 }
 
 class _SceneController extends ChangeNotifier implements NovelGameController {
+  @override
+  JsonMap npcVitals = {};
+  @override
+  JsonMap sceneMapPayload = {};
+  @override
+  Map<String, String> actorActivities = {};
   @override
   int get protagonistHp => 100;
   @override
@@ -84,6 +91,13 @@ class _RainSceneController extends _SceneController {
 }
 
 void main() {
+  setUp(() {
+    // These tap fixtures use a fixed camera, independent of user defaults.
+    tileControls.zoom=48/38;
+    tileControls.depth=.41;
+    tileControls.speed=1;
+    tileControls.relief=1;
+  });
   testWidgets('WASD and arrows move without canvas focus; text input and releasing keys stop movement', (tester) async {
     final controller = _SceneController();
     final focus = FocusNode();
@@ -310,23 +324,23 @@ void main() {
     await tester.pump(const Duration(milliseconds: 900));
     expect(painter().nightMix, greaterThan(0));
     expect(painter().nightMix, lessThan(1));
-    await tester.pump(const Duration(milliseconds: 1000));
+    await tester.pump(const Duration(milliseconds: 2100));
     expect(painter().nightMix, 1);
     expect(painter().player, position);
     await tester.pumpWidget(page(NovelTimePeriod.noon));
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 3));
     expect(painter().nightMix, 0);
     expect(painter().player, position);
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });
 
-  testWidgets('Embedded scene reports loaded state and delegates weather to its parent', (tester) async {
+  testWidgets('Weather preview reaches native scene even with Flutter weather disabled', (tester) async {
     final controller = _RainSceneController();
     final loadedStates = <bool>[];
-    Widget page(bool showWeather) => MaterialApp(home: Scaffold(body: NovelExplorationPage(
+    Widget page(bool showWeather,{NovelWeatherEffect? override,bool enabled=true}) => MaterialApp(home: Scaffold(body: NovelExplorationPage(
       backend: _UnusedBackend(), controller: controller, asLayer: true,
-      showWeather: showWeather, onSceneLoadedChanged: loadedStates.add,
+      showWeather: showWeather, weatherOverride:override,nativeWeatherEnabled:enabled, onSceneLoadedChanged: loadedStates.add,
     )));
     await tester.pumpWidget(page(false));
     for (var i = 0; i < 20 && !loadedStates.contains(true); i++) {
@@ -335,6 +349,16 @@ void main() {
     }
     expect(loadedStates, contains(true));
     expect(find.byType(NovelWeatherOverlay), findsNothing);
+    final native=find.byWidgetPredicate((w)=>w.runtimeType.toString()=='_SceneAssetCanvas');
+    dynamic scene()=>tester.widget(native);
+    expect(scene().environmentWeather,'rain');
+    await tester.pumpWidget(page(false,override:NovelWeatherEffect.snow));
+    await tester.pump();
+    expect(scene().environmentWeather,'snow');
+    expect(find.byType(NovelWeatherOverlay),findsNothing);
+    await tester.pumpWidget(page(false,override:NovelWeatherEffect.snow,enabled:false));
+    await tester.pump();
+    expect(scene().environmentWeather,'none');
     await tester.pumpWidget(page(true));
     await tester.pump();
     expect(find.byType(NovelWeatherOverlay), findsOneWidget);

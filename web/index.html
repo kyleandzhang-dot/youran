@@ -30,6 +30,29 @@
   <link rel="icon" type="image/png" href="favicon.png"/>
 
   <title>youran_ai</title>
+  <style>
+    /* Keep pointer drags on the game surface out of browser selection. */
+    flutter-view, flutter-view canvas, flutter-view iframe {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    flutter-view :is(input, textarea, [contenteditable="true"]) {
+      -webkit-user-select: text;
+      user-select: text;
+    }
+  </style>
+  <script>
+    for (const type of ['selectstart', 'dragstart']) {
+      document.addEventListener(type, event => {
+        const path = event.composedPath();
+        if (path.some(el => el.localName === 'flutter-view') &&
+            !path.some(el => el.isContentEditable || ['input', 'textarea'].includes(el.localName))) {
+          event.preventDefault();
+        }
+      }, true);
+    }
+  </script>
   <link rel="manifest" href="manifest.json">
 
   <!-- ONNX Runtime Web: used only by Flutter Web depth preview -->

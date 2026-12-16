@@ -11,6 +11,13 @@ class NovelInputBar extends StatefulWidget {
     this.isExploring = false,
     required this.socketService,
     this.gameController,
+    this.moneyReference = '',
+    this.onRemoveMoney,
+    this.currencyName = '',
+    this.currencyBalance = 0,
+    this.onReferenceCurrency,
+    this.onReferenceQuantity,
+    this.onSendItem,
     required this.enabled,
     required this.luckyCardActive,
     required this.luckyCardCount,
@@ -30,11 +37,18 @@ class NovelInputBar extends StatefulWidget {
   final bool isExploring;
   final NovelSocketService socketService;
   final NovelGameController? gameController;
+  final String moneyReference;
+  final VoidCallback? onRemoveMoney;
+  final String currencyName;
+  final int currencyBalance;
+  final VoidCallback? onReferenceCurrency;
+  final Future<int?> Function(NovelInventoryItem)? onReferenceQuantity;
   final bool enabled;
   final bool luckyCardActive;
   final int luckyCardCount;
   final VoidCallback onToggleLuckyCard;
   final ValueChanged<String> onSend;
+  final void Function(String, String, int)? onSendItem;
   final String targetActorName;
   final String targetActorAvatarUrl;
   final String targetActorPortraitUrl;
@@ -70,7 +84,9 @@ class _NovelInputBarState extends State<NovelInputBar> {
   final LayerLink _inventoryLink = LayerLink();
   OverlayEntry? _inventoryOverlay;
   bool _inventoryRefreshing = false;
-  final Set<String> _referencedItemNames = <String>{};
+  String _referenceKey(NovelInventoryItem item) =>
+      (widget.onSendItem != null || widget.isExploring) ? item.id : item.name.trim();
+  final Set<String> _referenceKeys = <String>{};
   final GlobalKey _layoutMeasureKey = GlobalKey();
   final GlobalKey _textFieldKey = GlobalKey();
   double _lastReportedLayoutHeight = -1;
@@ -84,9 +100,9 @@ class _NovelInputBarState extends State<NovelInputBar> {
   void _syncExternalReference() {
     final item = widget.gameController?.interactionItem;
     if (item != null) {
-      _referencedItemNames..clear()..add(item.name.trim());
+      _referenceKeys..clear()..add(_referenceKey(item));
     } else if (_externalReferenceId != null) {
-      _referencedItemNames.clear();
+      _referenceKeys.clear();
     }
     _externalReferenceId = item?.id;
   }
@@ -234,8 +250,8 @@ class _NovelInputBarState extends State<NovelInputBar> {
   bool _isReferenceRestrictedItem(NovelInventoryItem item) => !item.canReference;
 
   bool _isItemReferenced(NovelInventoryItem item) {
-    final name = item.name.trim();
-    return name.isNotEmpty && _referencedItemNames.contains(name);
+    final name = _referenceKey(item);
+    return name.isNotEmpty && _referenceKeys.contains(name);
   }
 
   List<NovelInventoryItem> _activeReferencedItems() {
@@ -243,30 +259,52 @@ class _NovelInputBarState extends State<NovelInputBar> {
   }
 
   void _removeInventoryReference(NovelInventoryItem item) {
-    final name = item.name.trim();
-    if (name.isEmpty || !_referencedItemNames.contains(name)) return;
+    final name = _referenceKey(item);
+    if (name.isEmpty || !_referenceKeys.contains(name)) return;
 
     unawaited(HapticFeedback.selectionClick());
-    setState(() => _referencedItemNames.remove(name));
+    setState(() => _referenceKeys.remove(name));
     if (widget.gameController?.interactionItem?.id == item.id) {
       widget.gameController?.referenceInteractionItem(null);
     }
     _inventoryOverlay?.markNeedsBuild();
   }
 
+  final _quantities = <String,int>{};
+
+  String _referenceName(NovelInventoryItem item) {
+    final count = (_quantities[item.id] ?? 1).clamp(1,item.quantity);
+    return count == 1 ? item.name.trim() : '${item.name.trim()} × $count';
+  }
+
+  Future<void> _pickReference(NovelInventoryItem item) async {
+    final choose = widget.onReferenceQuantity;
+    if (choose != null && !_isItemReferenced(item) && item.quantity > 1) {
+      _closeInventoryPicker();
+      final count = await choose(item);
+      if (!mounted || count == null || !_interactionEnabled) return;
+      _quantities[item.id] = count;
+    } else {
+      _quantities.remove(item.id);
+    }
+    _insertInventoryReference(item);
+    if (choose != null) _closeInventoryPicker(focusInput:true);
+  }
+
   void _insertInventoryReference(NovelInventoryItem item) {
-    final name = item.name.trim();
+    final name = _referenceKey(item);
     if (name.isEmpty) return;
 
     unawaited(HapticFeedback.selectionClick());
     setState(() {
-      if (_referencedItemNames.contains(name)) {
-        _referencedItemNames.remove(name);
+      if (_referenceKeys.contains(name)) {
+        _referenceKeys.remove(name);
       } else {
-        _referencedItemNames.add(name);
+        if (widget.onSendItem != null || widget.isExploring) _referenceKeys.clear();
+        _referenceKeys.add(name);
       }
     });
-    if (_referencedItemNames.contains(name)) {
+    if (_referenceKeys.contains(name)) {
       widget.gameController?.referenceInteractionItem(item);
     } else if (widget.gameController?.interactionItem?.id == item.id) {
       widget.gameController?.referenceInteractionItem(null);
@@ -314,7 +352,11 @@ class _NovelInputBarState extends State<NovelInputBar> {
         final screenWidth = MediaQuery.sizeOf(overlayContext).width;
         final panelWidth = math.min(318.0, math.max(244.0, screenWidth - 24));
         final items = _referenceableInventoryItems();
-        final visibleItems = items;
+        final visibleItems = [
+          if(widget.currencyBalance>0 && widget.onReferenceCurrency!=null)
+            NovelInventoryItem(id:'wallet',name:widget.currencyName,itemType:'currency',quantity:widget.currencyBalance),
+          ...items,
+        ];
         final selectedCount = items.where(_isItemReferenced).length;
 
         return Stack(
@@ -368,7 +410,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
                                   const Text(
-                                    '引用任务道具',
+                                    '引用物品',
                                     style: TextStyle(
                                       color: Color(0xFF1C2227),
                                       fontSize: 14.5,
@@ -379,8 +421,8 @@ class _NovelInputBarState extends State<NovelInputBar> {
                                   ),
                                   const SizedBox(height: 5),
                                   Text(
-                                    items.isEmpty
-                                        ? '当前没有可引用的任务道具'
+                                    widget.onReferenceCurrency!=null ? '选择金额或物品加入对话' : items.isEmpty
+                                        ? '当前没有可引用的物品'
                                         : selectedCount > 0
                                             ? '已选择 $selectedCount 件 · 再次点击取消'
                                             : '只显示可在本次行动中使用的普通物品',
@@ -428,11 +470,11 @@ class _NovelInputBarState extends State<NovelInputBar> {
                           ],
                         ),
                       ),
-                      if (items.isEmpty && !_inventoryRefreshing)
+                      if (visibleItems.isEmpty && !_inventoryRefreshing)
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 28),
                           child: Text(
-                            '背包里暂无可引用的任务道具',
+                            '背包里暂无可引用的物品',
                             style: TextStyle(
                               color: Color(0xFF8B949B),
                               fontSize: 11,
@@ -451,10 +493,13 @@ class _NovelInputBarState extends State<NovelInputBar> {
                               final item = visibleItems[index];
                               return _InventoryReferenceTile(
                                 name: item.name,
-                                typeLabel: _referenceItemTypeLabel(item),
+                                typeLabel: widget.onReferenceQuantity==null ? _referenceItemTypeLabel(item) : '持有 ${item.quantity}',
                                 description: item.description,
                                 referenced: _isItemReferenced(item),
-                                onTap: () => _insertInventoryReference(item),
+                                onTap: item.itemType=='currency' ? (){
+                                  _closeInventoryPicker();
+                                  widget.onReferenceCurrency?.call();
+                                } : () => _pickReference(item),
                               );
                             },
                           ),
@@ -496,17 +541,18 @@ class _NovelInputBarState extends State<NovelInputBar> {
         _micHeld ||
         _speechStarting ||
         _speechFinishing ||
-        (visibleText.isEmpty && referencedItems.isEmpty)) {
+        (visibleText.isEmpty && referencedItems.isEmpty && widget.moneyReference.isEmpty)) {
       return;
     }
 
-    final references = referencedItems
-        .map((item) => '〔${item.name.trim()}〕')
-        .join();
+    final references = [
+      for (final item in referencedItems) '〔${_referenceName(item)}〕',
+      if (widget.moneyReference.isNotEmpty) '〔${widget.moneyReference}〕',
+    ].join();
     final structuredUse = widget.gameController?.interactionItem != null &&
         widget.targetActorMode == 'interaction' && widget.targetActorName.trim().isNotEmpty;
     final sendText = structuredUse ? visibleText : visibleText.isEmpty
-        ? '使用$references'
+        ? (widget.moneyReference.isEmpty ? (widget.isExploring ? '给你$references' : '使用$references') : '引用$references')
         : references.isEmpty
             ? visibleText
             : '$visibleText $references';
@@ -515,15 +561,22 @@ class _NovelInputBarState extends State<NovelInputBar> {
     // exploration; only a new tap should open the composer again.
     _restoreFocusWhenEnabled = false;
     try {
-      widget.onSend(sendText);
+      if (widget.onSendItem != null && referencedItems.isNotEmpty) {
+        final item = referencedItems.single;
+        final count = (_quantities[item.id] ?? 1).clamp(1, item.quantity).toInt();
+        widget.onSendItem!(visibleText.isEmpty ? '给你看看$references' : sendText, item.id, count);
+      } else {
+        widget.onSend(sendText);
+      }
     } catch (error) {
       _showSendNotice('$error');
       return;
     }
     widget.focusNode.unfocus();
     widget.controller.clear();
-    if (_referencedItemNames.isNotEmpty) {
-      setState(_referencedItemNames.clear);
+    if (_referenceKeys.isNotEmpty) {
+      _quantities.clear();
+      setState(_referenceKeys.clear);
     }
   }
 
@@ -827,7 +880,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
 
   Widget _buildReferencedItemChip(NovelInventoryItem item) {
     return _ReferencedInventoryChip(
-      name: item.name,
+      name: _referenceName(item),
       description: item.description,
       onRemove: () => _removeInventoryReference(item),
     );
@@ -893,7 +946,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
       onReferenced: (item) {
         final owned = _referenceableInventoryItems().where((i) => i.id == item.id).firstOrNull;
         if (owned == null) return;
-        setState(() => _referencedItemNames.add(owned.name.trim()));
+        setState(() => _referenceKeys.add(_referenceKey(owned)));
         widget.gameController?.referenceInteractionItem(owned);
         _requestInputFocusAfterFrame();
       },
@@ -908,7 +961,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
     final speechBusy = speaking || _speechFinishing;
     final referencedItems = _activeReferencedItems();
     final canSend = interactionEnabled &&
-        (_hasText || referencedItems.isNotEmpty) &&
+        (_hasText || referencedItems.isNotEmpty || widget.moneyReference.isNotEmpty) &&
         !speaking &&
         !_speechFinishing;
     final focused = _typingEnabled && widget.focusNode.hasFocus;
@@ -924,6 +977,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
     final shortWide = viewport.shortWide;
     final targetActorName = widget.targetActorName.trim();
     final targetActorActive = targetActorName.isNotEmpty;
+    final gameController = widget.gameController;
     final contextChips = <Widget>[
       if (targetActorActive)
         _TargetActorContextChip(
@@ -933,7 +987,26 @@ class _NovelInputBarState extends State<NovelInputBar> {
           portraitUrl: widget.targetActorPortraitUrl.trim(),
           onClear: widget.onClearTargetActor,
         ),
-      for (final item in referencedItems) _buildReferencedItemChip(item),
+      if (widget.moneyReference.isNotEmpty)
+        _ReferencedInventoryChip(name: widget.moneyReference, description: '仅引用金额，不会扣款', onRemove: () => widget.onRemoveMoney?.call()),
+      for (final item in referencedItems) ...[
+        _buildReferencedItemChip(item),
+        if (widget.isExploring && widget.onSendItem == null && gameController != null &&
+            !targetActorActive && item.selfUseLabel.isNotEmpty)
+          TextButton.icon(
+            style: TextButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xff283b38)),
+            icon: Icon(item.selfUseLabel == '饮用' ? Icons.water_drop_rounded : Icons.restaurant_rounded, size: 16),
+            label: Text(item.selfUseLabel),
+            onPressed: !interactionEnabled ? null : () async {
+              widget.focusNode.unfocus();
+              try {
+                await gameController.useOwnSupply(item);
+              } catch (error) {
+                if (mounted) _showSendNotice('$error');
+              }
+            },
+          ),
+      ],
     ];
     _reportLayoutHeight();
 
@@ -988,7 +1061,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
               child: CompositedTransformTarget(
                 link: _inventoryLink,
                 child: Tooltip(
-                  message: '引用任务道具',
+                  message: '引用物品',
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 140),
                     width: compactExploration ? 26 : (shortViewport ? 29 : 32),

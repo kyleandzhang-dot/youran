@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import 'dream_theme.dart';
+import 'dream_guide.dart';
 import 'world_cover.dart';
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -22,10 +24,14 @@ class CreateWorldDialog extends StatefulWidget {
     super.key,
     this.generatePath = defaultGeneratePath,
     this.onTaskSubmitted,
+    this.post,
   });
 
   static const String defaultGeneratePath = '/chat/ai/generate-scenario/submit';
 
+  static const cinemaEnabled = bool.fromEnvironment('ENABLE_CINEMA_CREATION');
+
+  final DreamPost? post;
   final String generatePath;
   final ValueChanged<String>? onTaskSubmitted;
 
@@ -77,6 +83,18 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
   bool _handoffActive = false;
   String? _requestError;
   late String _clientRequestId;
+  String? _lastSubmission;
+
+  Future<Map<String, dynamic>> _post(
+    String path, {
+    required Map<String, dynamic> body,
+  }) {
+    if (ApiClient.instance.accessToken?.trim().isNotEmpty != true) {
+      throw const ApiException('请先登录');
+    }
+    return widget.post?.call(path, body: body) ??
+        ApiClient.instance.post(path, body: body);
+  }
 
   late final AnimationController _shakeController;
   late final AnimationController _handoffController;
@@ -103,7 +121,9 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
     super.dispose();
   }
 
-  Future<void> _handleCreate() async {
+  Future<void> _handleCreate([
+    Map<String, String> preferences = const {},
+  ]) async {
     final idea = _controller.text.trim();
     if (idea.isEmpty) {
       setState(() {
@@ -131,7 +151,7 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
     });
 
     try {
-      if (_selectedMode == 'cinema') {
+      if (CreateWorldDialog.cinemaEnabled && _selectedMode == 'cinema') {
         final title = idea.split('\n').first.trim();
         final response = await ApiClient.instance.post(
           '/cinema/works',
@@ -142,8 +162,9 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
         );
         final raw = response['data'] is Map ? response['data'] : response;
         final workId = raw is Map ? raw['id']?.toString() : null;
-        if (workId == null || workId.isEmpty)
-          throw ApiException('电影作品创建成功，但没有返回作品ID');
+        if (workId == null || workId.isEmpty) {
+          throw const ApiException('电影作品创建成功，但没有返回作品ID');
+        }
         if (mounted) Navigator.of(context).pop('cinema:$workId');
         return;
       }
@@ -152,11 +173,17 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
         throw ApiException('当前登录状态缺少用户ID，请重新登录');
       }
 
-      final submitResponse = await ApiClient.instance.post(
+      final signature = jsonEncode([idea, _selectedMode, preferences]);
+      if (_lastSubmission != null && _lastSubmission != signature) {
+        _clientRequestId = _newWorldClientRequestId();
+      }
+      _lastSubmission = signature;
+      final submitResponse = await _post(
         widget.generatePath,
         body: <String, dynamic>{
           'idea': idea,
-          'mode': _selectedMode,
+          'mode': 'novel',
+          if (preferences.isNotEmpty) 'preferences': preferences,
           'quality_mode': _qualityMode,
           'enable_refinement': false,
           'client_request_id': _clientRequestId,
@@ -165,9 +192,7 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
 
       if (!mounted) return;
 
-      final data = submitResponse is Map
-          ? submitResponse['data'] ?? submitResponse
-          : {};
+      final data = submitResponse['data'] ?? submitResponse;
       final taskId = data['task_id']?.toString().trim();
 
       if (taskId == null || taskId.isEmpty) {
@@ -276,8 +301,8 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
                           border: Border.all(color: DreamTheme.line),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withOpacity(
-                                DreamTheme.light ? .13 : .55,
+                              color: Colors.black.withValues(
+                                alpha: DreamTheme.light ? .13 : .55,
                               ),
                               blurRadius: 36,
                               offset: const Offset(0, 16),
@@ -337,7 +362,7 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
 
   Widget _buildInputView() {
     final busy = _isLoading || _handoffActive;
-    final cinema = _selectedMode == 'cinema';
+    final cinema = CreateWorldDialog.cinemaEnabled && _selectedMode == 'cinema';
     return Column(
       key: const ValueKey<String>('input'),
       mainAxisSize: MainAxisSize.min,
@@ -392,134 +417,149 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  _mode('novel', '互动梦境', LucideIcons.bookOpen),
-                  const SizedBox(width: 10),
-                  _mode('cinema', '电影模式', LucideIcons.clapperboard),
-                ],
-              ),
-              const SizedBox(height: 18),
-              Text(
-                cinema ? '镜头从哪里开始？' : '梦里发生了什么？',
-                style: TextStyle(
-                  color: DreamTheme.text,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
+              if (CreateWorldDialog.cinemaEnabled) ...[
+                Row(
+                  children: [
+                    _mode('novel', '互动梦境', LucideIcons.bookOpen),
+                    const SizedBox(width: 10),
+                    _mode('cinema', '电影模式', LucideIcons.clapperboard),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-                decoration: BoxDecoration(
-                  color: DreamTheme.field,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: _showError ? DreamTheme.error : DreamTheme.line,
+                const SizedBox(height: 18),
+              ],
+              if (!cinema)
+                DreamGuide(
+                  idea: _controller,
+                  busy: busy,
+                  post: _post,
+                  onSubmit: _handleCreate,
+                  error: _requestError,
+                  onEdited: () {
+                    if (_requestError != null) {
+                      setState(() => _requestError = null);
+                    }
+                  },
+                )
+              else ...[
+                Text(
+                  '镜头从哪里开始？',
+                  style: TextStyle(
+                    color: DreamTheme.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _controller,
-                      readOnly: busy,
-                      minLines: 3,
-                      maxLines: 7,
-                      cursorColor: DreamTheme.accent,
-                      textInputAction: TextInputAction.newline,
-                      style: TextStyle(
-                        color: DreamTheme.ink,
-                        fontSize: 14,
-                        height: 1.65,
-                      ),
-                      onChanged: (text) {
-                        if (!busy)
-                          _clientRequestId = _newWorldClientRequestId();
-                        if (_showError || _requestError != null) {
-                          setState(() {
-                            _showError = text.trim().isEmpty;
-                            _requestError = null;
-                          });
-                        }
-                      },
-                      decoration: InputDecoration(
-                        isDense: true,
-                        contentPadding: EdgeInsets.zero,
-                        border: InputBorder.none,
-                        hintText: cinema
-                            ? '夜班列车驶过海边。玻璃上，乘客的倒影先一步站了起来。'
-                            : '我在海边捡到一封信，落款是十年后的自己。信上只有一句话，今晚别回家。',
-                        hintStyle: TextStyle(
-                          color: DreamTheme.muted,
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                  decoration: BoxDecoration(
+                    color: DreamTheme.field,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _showError ? DreamTheme.error : DreamTheme.line,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: _controller,
+                        readOnly: busy,
+                        minLines: 3,
+                        maxLines: 7,
+                        cursorColor: DreamTheme.accent,
+                        textInputAction: TextInputAction.newline,
+                        style: TextStyle(
+                          color: DreamTheme.ink,
                           fontSize: 14,
                           height: 1.65,
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: _controller,
-                      builder: (_, value, __) => Text(
-                        _showError
-                            ? '请先写下梦境设定'
-                            : '${value.text.characters.length} 字',
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: _showError
-                              ? DreamTheme.error
-                              : DreamTheme.muted,
+                        onChanged: (text) {
+                          if (_showError || _requestError != null) {
+                            setState(() {
+                              _showError = text.trim().isEmpty;
+                              _requestError = null;
+                            });
+                          }
+                        },
+                        decoration: InputDecoration(
+                          isDense: true,
+                          contentPadding: EdgeInsets.zero,
+                          border: InputBorder.none,
+                          hintText: '夜班列车驶过海边。玻璃上，乘客的倒影先一步站了起来。',
+                          hintStyle: TextStyle(
+                            color: DreamTheme.muted,
+                            fontSize: 14,
+                            height: 1.65,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              if (_requestError != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Text(
-                    _requestError!,
-                    style: TextStyle(color: DreamTheme.error, fontSize: 13),
+                      const SizedBox(height: 8),
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _controller,
+                        builder: (_, value, __) => Text(
+                          _showError
+                              ? '请先写下梦境设定'
+                              : '${value.text.characters.length} 字',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _showError
+                                ? DreamTheme.error
+                                : DreamTheme.muted,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              const SizedBox(height: 18),
-              FilledButton(
-                onPressed: busy
-                    ? null
-                    : () {
-                        if (_controller.text.trim().isEmpty) {
-                          _triggerShake();
-                          return;
-                        }
-                        _handleCreate();
-                      },
-                style: FilledButton.styleFrom(
-                  backgroundColor: DreamTheme.green,
-                  foregroundColor: DreamTheme.onGreen,
-                  disabledBackgroundColor: DreamTheme.green.withOpacity(.65),
-                  minimumSize: const Size.fromHeight(46),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(9),
+                if (_requestError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      _requestError!,
+                      style: TextStyle(color: DreamTheme.error, fontSize: 13),
+                    ),
                   ),
+                const SizedBox(height: 18),
+                FilledButton(
+                  onPressed: busy
+                      ? null
+                      : () {
+                          if (_controller.text.trim().isEmpty) {
+                            _triggerShake();
+                            return;
+                          }
+                          _handleCreate();
+                        },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: DreamTheme.green,
+                    foregroundColor: DreamTheme.onGreen,
+                    disabledBackgroundColor: DreamTheme.green.withValues(
+                      alpha: .65,
+                    ),
+                    minimumSize: const Size.fromHeight(46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                  ),
+                  child: busy
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: DreamTheme.onGreen,
+                          ),
+                        )
+                      : const Text(
+                          '创建电影',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                 ),
-                child: busy
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: DreamTheme.onGreen,
-                        ),
-                      )
-                    : const Text(
-                        '创建梦境',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-              ),
+              ],
             ],
           ),
         ),
@@ -535,11 +575,13 @@ class _CreateWorldDialogState extends State<CreateWorldDialog>
         selected: selected,
         button: true,
         child: Material(
-          color: selected ? color.withOpacity(.10) : DreamTheme.field,
+          color: selected ? color.withValues(alpha: .10) : DreamTheme.field,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(8),
             side: BorderSide(
-              color: selected ? color.withOpacity(.44) : Colors.transparent,
+              color: selected
+                  ? color.withValues(alpha: .44)
+                  : Colors.transparent,
             ),
           ),
           clipBehavior: Clip.antiAlias,

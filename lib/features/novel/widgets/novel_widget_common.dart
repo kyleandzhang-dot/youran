@@ -205,9 +205,19 @@ const List<_NovelNarrationMarkerDef> _novelNarrationMarkers = <_NovelNarrationMa
 /// （纯粹判断“剥完符号后是否还有可见内容”用）共用的唯一一套解析逻辑——
 /// 两边分别再造一遍容易在后续改动里悄悄跑偏，所以只在这里写一次。
 class _NovelNarrationSegment {
-  const _NovelNarrationSegment(this.text, this.kind);
+  const _NovelNarrationSegment(
+    this.text,
+    this.kind, {
+    this.strippedMarker,
+    this.sourceStart = 0,
+    this.sourceEnd = 0,
+  });
+
   final String text;
   final _NovelNarrationMarkerKind? kind;
+  final _NovelNarrationMarkerDef? strippedMarker;
+  final int sourceStart;
+  final int sourceEnd;
 }
 
 List<_NovelNarrationSegment> _novelNarrationSegments(String value) {
@@ -248,7 +258,13 @@ List<_NovelNarrationSegment> _novelNarrationSegments(String value) {
       // strip 类标记连起始符号也一起丢掉；引号类保留起始符号本身。
       final tailStart = strip ? nearestIndex + 1 : nearestIndex;
       segments.add(
-        _NovelNarrationSegment(value.substring(tailStart), nearestMarker.kind),
+        _NovelNarrationSegment(
+          value.substring(tailStart),
+          nearestMarker.kind,
+          strippedMarker: strip ? nearestMarker : null,
+          sourceStart: nearestIndex,
+          sourceEnd: value.length,
+        ),
       );
       break;
     }
@@ -256,11 +272,30 @@ List<_NovelNarrationSegment> _novelNarrationSegments(String value) {
     final matchedText = strip
         ? value.substring(nearestIndex + 1, close)
         : value.substring(nearestIndex, close + 1);
-    segments.add(_NovelNarrationSegment(matchedText, nearestMarker.kind));
+    segments.add(_NovelNarrationSegment(
+      matchedText,
+      nearestMarker.kind,
+      strippedMarker: strip ? nearestMarker : null,
+      sourceStart: nearestIndex,
+      sourceEnd: close + 1,
+    ));
     cursor = close + 1;
   }
 
   return segments;
+}
+
+// Reopen an invisible marker after a page break so its style continues.
+String _novelNarrationContinuation(String text, int offset) {
+  for (final segment in _novelNarrationSegments(text)) {
+    final marker = segment.strippedMarker;
+    if (marker != null &&
+        offset > segment.sourceStart &&
+        offset < segment.sourceEnd) {
+      return marker.open;
+    }
+  }
+  return '';
 }
 
 /// 剥符号之后真正会显示给读者的纯文字（不带样式）。
@@ -365,7 +400,7 @@ class _NovelNarrationParagraphText extends StatelessWidget {
     // 暂时出现一个空片段，过滤它可避免打字过程中提前撑出空白高度。
     final paragraphs = value
         .split('\n')
-        .where((paragraph) => paragraph.isNotEmpty)
+        .where((paragraph) => _novelVisibleNarrationText(paragraph).trim().isNotEmpty)
         .toList(growable: false);
 
     if (paragraphs.isEmpty) return const SizedBox.shrink();
@@ -614,3 +649,157 @@ class _StagePortraitArtwork extends StatelessWidget {
   }
 }
 
+
+class NovelEntryAction extends StatelessWidget {
+  const NovelEntryAction({
+    super.key, required this.icon, required this.label, required this.onTap,
+    this.selected = false, this.compact = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool selected, compact;
+
+  @override
+  Widget build(BuildContext context) {
+    const shadows = [
+      Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(0, 1)),
+      Shadow(color: Colors.black54, blurRadius: 2),
+    ];
+    return Semantics(
+      selected: selected, button: true, enabled: onTap != null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          height: compact ? 40 : 48,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: compact ? 22 : 26, color: NovelPalette.accent, shadows: shadows),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(color: Colors.white, fontSize: compact ? 13 : 14,
+                fontWeight: FontWeight.w600, shadows: shadows)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class NovelDoorEntry extends StatelessWidget {
+  const NovelDoorEntry({super.key, required this.onTap, this.label = '进入', this.icon});
+
+  final String label;
+  final IconData? icon;
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (icon == null) {
+      return Semantics(
+        button: true, enabled: onTap != null, label: label,
+        child: Material(
+          color: Colors.white,
+          elevation: 2,
+          shadowColor: const Color(0x33000000),
+          borderRadius: BorderRadius.circular(13),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(13),
+            splashColor: NovelPalette.accent.withValues(alpha: .14),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(color: NovelPalette.accent.withValues(alpha: .55), width: .8),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const CustomPaint(size: Size.square(23), painter: _OpenDoorPainter()),
+                const SizedBox(width: 7),
+                Text(label, style: const TextStyle(color: NovelPalette.accentDeep,
+                    fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: .7)),
+                const SizedBox(width: 4),
+                const Icon(Icons.chevron_right_rounded, size: 16, color: NovelPalette.accentDeep),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white,
+                border: Border.fromBorderSide(BorderSide(color: NovelPalette.accent, width: 1.5)),
+                boxShadow: [
+                  BoxShadow(color: Color(0x44000000), blurRadius: 8, offset: Offset(0, 2)),
+                  BoxShadow(color: Color(0x26000000), blurRadius: 2),
+                ],
+              ),
+              child: Padding(
+                padding: EdgeInsets.all(10),
+                child: icon == null
+                    ? const CustomPaint(size: Size.square(28), painter: _OpenDoorPainter())
+                    : Icon(icon, size: 28, color: NovelPalette.accent),
+              ),
+            ),
+            SizedBox(width: 8),
+            Text(label, style: const TextStyle(
+              color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700,
+              shadows: [
+                Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(0, 1)),
+                Shadow(color: Colors.black87, blurRadius: 2),
+              ],
+            )),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OpenDoorPainter extends CustomPainter {
+  const _OpenDoorPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 28, size.height / 28);
+    final ink = Paint()
+      ..color = NovelPalette.accent
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawPath(Path()
+      ..moveTo(6, 23)
+      ..lineTo(6, 4)
+      ..lineTo(21, 4)
+      ..lineTo(21, 23)
+      ..lineTo(18, 23), ink);
+    ink.style = PaintingStyle.fill;
+    canvas.drawPath(Path()
+      ..moveTo(5, 4)
+      ..lineTo(16, 7)
+      ..lineTo(16, 24.5)
+      ..quadraticBezierTo(16, 26, 14.5, 25.6)
+      ..lineTo(5, 23.5)
+      ..close(), ink);
+    canvas.drawCircle(const Offset(13, 16), 1.25, ink..color = Colors.white);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_OpenDoorPainter oldDelegate) => false;
+}

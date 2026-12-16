@@ -4,7 +4,7 @@ part of '../novel_widgets.dart';
 // 对外入口：NovelDialogPanel
 // 内部实现：旁白、对白、混合正文、逐字显示、说话者信息、推进提示。
 
-class NovelDialogPanel extends StatefulWidget {
+class NovelDialogPanel extends StatelessWidget {
   const NovelDialogPanel({
     super.key,
     required this.controller,
@@ -64,13 +64,30 @@ class NovelDialogPanel extends StatefulWidget {
   final bool isExploring;
 
   @override
-  State<NovelDialogPanel> createState() => _NovelDialogPanelState();
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => _NovelDialogPanelBody(
+        panel: this,
+        width: constraints.maxWidth,
+      ),
+    );
+  }
+}
+
+class _NovelDialogPanelBody extends StatefulWidget {
+  const _NovelDialogPanelBody({required this.panel, required this.width});
+
+  final NovelDialogPanel panel;
+  final double width;
+
+  @override
+  State<_NovelDialogPanelBody> createState() => _NovelDialogPanelState();
 }
 
 enum _NovelLineMode { narration, npc, protagonist }
 
 // 混合句不再在同一个舞台里按逐字进度切换“正文 / 对白”。
-// 前置正文、角色对白、后置正文各自成为真正的阅读子页；横屏长正文还能继续细分。
+// 前置正文、角色对白、后置正文各自成为阅读子页，长旁白可继续翻页。
 enum _NovelMixedPageKind { leadingNarration, dialogue, trailingNarration }
 
 class _NovelMixedReaderPage {
@@ -273,138 +290,206 @@ class _NovelPresenceStage extends StatelessWidget {
   }
 }
 
-List<String> _novelPaginateNarrationText(String text) {
-  final source = text
-      .replaceAll('\r\n', '\n')
-      .replaceAll('\r', '\n')
-      .trim();
-  if (source.isEmpty) return const <String>[];
+double _novelNarrationInset(
+  NovelViewportMetrics viewport, {
+  required bool mixed,
+}) {
+  return mixed
+      ? (viewport.compactContent ? 20 : 34)
+      : (viewport.compactContent ? 16 : 30);
+}
 
-  const softLimit = 112;
-  const hardLimit = 148;
-  const minFill = 72;
+double _novelNarrationMaxWidth(NovelViewportMetrics viewport) =>
+    viewport.shortWide ? 520 : 560;
 
-  List<String> splitStrongSentences(String paragraph) {
-    final result = <String>[];
-    final buffer = StringBuffer();
-    const strongStops = '。！？!?';
-    for (final rune in paragraph.runes) {
-      final char = String.fromCharCode(rune);
-      buffer.write(char);
-      if (strongStops.contains(char)) {
-        final value = buffer.toString().trim();
-        if (value.isNotEmpty) result.add(value);
-        buffer.clear();
-      }
-    }
-    final tail = buffer.toString().trim();
-    if (tail.isNotEmpty) result.add(tail);
-    return result.isEmpty ? <String>[paragraph.trim()] : result;
+TextStyle _novelNarrationStyle(
+  NovelViewportMetrics viewport, {
+  required String? fontFamily,
+  required double fontSize,
+  required bool mixed,
+}) {
+  final height = viewport.shortWide
+      ? 1.56
+      : (viewport.compactContent ? 1.62 : 1.68);
+  return TextStyle(
+    color: const Color(0xFFF3F4F6),
+    fontFamily: fontFamily,
+    fontSize: fontSize + (mixed ? .25 : .4),
+    height: height - (mixed ? .02 : 0),
+    fontWeight: FontWeight.w600,
+    letterSpacing: mixed ? .20 : .22,
+  );
+}
+
+class _NovelNarrationPager {
+  _NovelNarrationPager({
+    required this.width,
+    required this.mixedWidth,
+    required this.style,
+    required this.mixedStyle,
+    required this.maxLines,
+    required this.scaler,
+    required this.direction,
+    required this.locale,
+  });
+
+  final double width;
+  final double mixedWidth;
+  final TextStyle style;
+  final TextStyle mixedStyle;
+  final int maxLines;
+  final TextScaler scaler;
+  final TextDirection direction;
+  final Locale? locale;
+  final _cache = <(bool, String), List<String>>{};
+
+  bool hasSameLayout(_NovelNarrationPager other) =>
+      width == other.width &&
+      mixedWidth == other.mixedWidth &&
+      style == other.style &&
+      mixedStyle == other.mixedStyle &&
+      maxLines == other.maxLines &&
+      scaler == other.scaler &&
+      direction == other.direction &&
+      locale == other.locale;
+
+  List<String> pages(String text, {bool mixed = false}) {
+    final key = (mixed, text);
+    final cached = _cache[key];
+    if (cached != null) return cached;
+    if (_cache.length >= 256) _cache.remove(_cache.keys.first);
+    return _cache[key] = _paginate(
+      text,
+      mixed ? mixedWidth : width,
+      mixed ? mixedStyle : style,
+    );
   }
 
-  List<String> splitLongUnit(String value) {
-    final runes = value.runes.toList(growable: false);
-    if (runes.length <= hardLimit) return <String>[value];
+  List<String> _paginate(String text, double width, TextStyle style) {
+    final pages = <String>[];
+    final current = <String>[];
+    var remainingLines = maxLines;
 
-    final result = <String>[];
-    var start = 0;
-    const weakStops = '，、；：,;:';
-    while (start < runes.length) {
-      final remaining = runes.length - start;
-      if (remaining <= hardLimit) {
-        result.add(String.fromCharCodes(runes.sublist(start)).trim());
-        break;
-      }
+    void flush() {
+      pages.add(current.join('\n'));
+      current.clear();
+      remainingLines = maxLines;
+    }
 
-      var cut = start + hardLimit;
-      final earliest = start + (hardLimit * .58).round();
-      for (var i = cut - 1; i >= earliest; i--) {
-        final char = String.fromCharCode(runes[i]);
-        if (weakStops.contains(char)) {
-          cut = i + 1;
-          break;
+    final painter = TextPainter(
+      textAlign: TextAlign.center,
+      textDirection: direction,
+      textScaler: scaler,
+      locale: locale,
+    );
+    int lineCount(String paragraph) {
+      painter.text = TextSpan(
+        style: style,
+        children: _buildNovelNarrationDisplaySpans(paragraph, style),
+      );
+      painter.layout(maxWidth: width);
+      return painter.computeLineMetrics().length;
+    }
+
+    try {
+      for (final paragraph in text.split('\n')) {
+        if (_novelVisibleNarrationText(paragraph).trim().isEmpty) continue;
+        var tail = paragraph.trimRight();
+        while (tail.isNotEmpty) {
+          final lines = lineCount(tail);
+          if (lines <= remainingLines) {
+            current.add(tail);
+            remainingLines -= lines;
+            break;
+          }
+
+          // Start the next paragraph on a fresh page when it cannot fit here.
+          if (current.isNotEmpty) {
+            flush();
+            continue;
+          }
+
+          final boundaries = <int>[];
+          var offset = 0;
+          for (final character in tail.characters) {
+            offset += character.length;
+            boundaries.add(offset);
+          }
+          var low = 0;
+          var high = boundaries.length - 1;
+          var fit = 0;
+          while (low <= high) {
+            final mid = (low + high) ~/ 2;
+            if (lineCount(tail.substring(0, boundaries[mid])) <= maxLines) {
+              fit = mid;
+              low = mid + 1;
+            } else {
+              high = mid - 1;
+            }
+          }
+          final cutoff = _novelNarrationBreak(tail, boundaries, fit);
+          final part = tail.substring(0, cutoff).trimRight();
+          if (_novelVisibleNarrationText(part).trim().isNotEmpty) {
+            current.add(part);
+            flush();
+          }
+          final rest = tail.substring(cutoff).trimLeft();
+          final continued = _novelNarrationContinuation(tail, cutoff) + rest;
+          tail = continued == tail ? rest : continued;
         }
+        if (current.length >= 2) flush();
       }
-      result.add(String.fromCharCodes(runes.sublist(start, cut)).trim());
-      start = cut;
-    }
-    return result.where((value) => value.isNotEmpty).toList(growable: false);
-  }
-
-  final paragraphs = source
-      .split(RegExp(r'\n+'))
-      .map((value) => value.trim())
-      .where((value) => value.isNotEmpty)
-      .toList(growable: false);
-
-  final pages = <String>[];
-  final current = StringBuffer();
-  var currentRunes = 0;
-  var paragraphsOnPage = 0;
-
-  void flushPage() {
-    final value = current.toString().trim();
-    if (value.isNotEmpty) pages.add(value);
-    current.clear();
-    currentRunes = 0;
-    paragraphsOnPage = 0;
-  }
-
-  for (final paragraph in paragraphs) {
-    final units = <String>[];
-    for (final sentence in splitStrongSentences(paragraph)) {
-      units.addAll(splitLongUnit(sentence));
-    }
-
-    var paragraphStartedOnCurrentPage = false;
-    for (final unit in units) {
-      if (unit.isEmpty) continue;
-      final unitRunes = unit.runes.length;
-      final startsNewParagraph = !paragraphStartedOnCurrentPage;
-      final separator = current.isNotEmpty && startsNewParagraph ? '\n\n' : '';
-      final projected = currentRunes + separator.runes.length + unitRunes;
-
-      final paragraphLimitReached = current.isNotEmpty &&
-          startsNewParagraph &&
-          paragraphsOnPage >= 2 &&
-          currentRunes >= minFill;
-      final lengthLimitReached = current.isNotEmpty &&
-          projected > softLimit &&
-          (currentRunes >= minFill || projected > hardLimit);
-
-      if (paragraphLimitReached || lengthLimitReached) {
-        flushPage();
-        paragraphStartedOnCurrentPage = false;
-      }
-
-      if (!paragraphStartedOnCurrentPage) {
-        if (current.isNotEmpty) {
-          current.write('\n\n');
-          currentRunes += 2;
-        }
-        paragraphsOnPage++;
-        paragraphStartedOnCurrentPage = true;
-      }
-      current.write(unit);
-      currentRunes += unitRunes;
+      if (current.isNotEmpty) flush();
+      return pages;
+    } finally {
+      painter.dispose();
     }
   }
+}
 
-  flushPage();
-  return pages.isEmpty ? <String>[source] : pages;
+final _novelNarrationSentenceEnd = RegExp(r'[。！？.!?…]+[”」』）】"’]*$');
+final _novelNarrationPhraseEnd = RegExp(r'[，、；：,;:\s]$');
+
+int _novelNarrationBreak(String text, List<int> boundaries, int fit) {
+  if (fit == boundaries.length - 1) return boundaries[fit];
+
+  // Prefer a nearby sentence ending, then a clause or word boundary.
+  final earliest = (fit * .7).ceil();
+  int? phraseEnd;
+  for (var i = fit; i >= earliest; i--) {
+    final cutoff = boundaries[i];
+    final prefix = text.substring(0, cutoff);
+    if (_novelNarrationSentenceEnd.hasMatch(prefix)) return cutoff;
+    if (_novelNarrationPhraseEnd.hasMatch(prefix)) phraseEnd ??= cutoff;
+  }
+  return phraseEnd ?? boundaries[fit];
+}
+
+final _novelNarrationWhitespace = RegExp(r'\s+');
+
+int _novelNarrationReadingLength(String page) => page.split('\n')
+    .map(_novelVisibleNarrationText)
+    .join()
+    .replaceAll(_novelNarrationWhitespace, '')
+    .length;
+
+int _novelNarrationPageAtOffset(List<String> pages, int offset) {
+  for (var i = 0; i < pages.length; i++) {
+    offset -= _novelNarrationReadingLength(pages[i]);
+    if (offset < 0) return i;
+  }
+  return math.max(0, pages.length - 1);
 }
 
 bool _novelSentenceLooksLikeStandaloneNarration(NovelSentence sentence) {
-  final type = sentence.type.toLowerCase().trim();
   return !sentence.hasMixedContent &&
-      !sentence.isProtagonist &&
       sentence.speakerName.trim().isEmpty &&
-      (sentence.isNarration || type == 'narration' || type == 'action');
+      sentence.isNarration;
 }
 
 List<_NovelMixedReaderPage> _novelMixedReaderPages(
   NovelSentence? sentence, {
-  bool paginateNarration = false,
+  _NovelNarrationPager? narrationPager,
 }) {
   if (sentence == null || !sentence.hasMixedContent) {
     return const <_NovelMixedReaderPage>[];
@@ -417,9 +502,8 @@ List<_NovelMixedReaderPage> _novelMixedReaderPages(
 
   void addNarrationPages(_NovelMixedPageKind kind, String text) {
     if (_novelVisibleNarrationText(text).trim().isEmpty) return;
-    final narrationPages = paginateNarration
-        ? _novelPaginateNarrationText(text)
-        : <String>[text];
+    final narrationPages =
+        narrationPager?.pages(text, mixed: true) ?? <String>[text];
     for (final page in narrationPages) {
       if (page.trim().isEmpty) continue;
       pages.add(_NovelMixedReaderPage(kind: kind, text: page));
@@ -440,24 +524,24 @@ List<_NovelMixedReaderPage> _novelMixedReaderPages(
 
 int _novelReaderPageCount(
   NovelSentence sentence, {
-  bool paginateNarration = false,
+  _NovelNarrationPager? narrationPager,
 }) {
   final mixedPages = _novelMixedReaderPages(
     sentence,
-    paginateNarration: paginateNarration,
+    narrationPager: narrationPager,
   );
   if (mixedPages.isNotEmpty) return mixedPages.length;
 
-  if (paginateNarration &&
+  if (narrationPager != null &&
       _novelSentenceLooksLikeStandaloneNarration(sentence)) {
     final text = _sanitizeNovelSentenceReaderText(sentence);
-    final pages = _novelPaginateNarrationText(text);
+    final pages = narrationPager.pages(text);
     if (pages.isNotEmpty) return pages.length;
   }
   return 1;
 }
 
-class _NovelDialogPanelState extends State<NovelDialogPanel>
+class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
     with SingleTickerProviderStateMixin {
   Timer? _revealTimer;
   int _visibleLength = 0;
@@ -468,7 +552,10 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
   int _lastRevealSentenceIndex = -1;
   int _mixedPageIndex = 0;
   int _narrationPageIndex = 0;
-  bool _compactNarrationPaging = false;
+  // A retained reader State may predate this field after a web hot reload.
+  bool? _advancingReaderPage;
+  _NovelNarrationPager? _narrationPager;
+  NovelSentence? _lastSyncedSentence;
   bool _enterPreviousSentenceAtLastReaderPage = false;
   String _skippedRevealIdentity = '';
   String _lastFullText = '';
@@ -489,23 +576,24 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
   late final AnimationController _swipeController;
   bool _readerDragging = false;
 
-  NovelGameController get controller => widget.controller;
+  NovelDialogPanel get panel => widget.panel;
+  NovelGameController get controller => panel.controller;
+  _NovelNarrationPager? get _activeNarrationPager =>
+      controller.tts.enabled ? null : _narrationPager;
 
   @override
   void initState() {
     super.initState();
     _displayTextNotifier = ValueNotifier<String>('');
-    widget.textController.addListener(_handleInputTextChanged);
-    _lastTextSpeedCps = widget.controller.settings.textSpeedCps;
-    widget.controller.settings.addListener(_handleRevealSettingsChanged);
-    _lastTtsEnabled = widget.controller.tts.enabled;
-    widget.controller.tts.addListener(_handleTtsModeChanged);
+    panel.textController.addListener(_handleInputTextChanged);
+    _lastTextSpeedCps = panel.controller.settings.textSpeedCps;
+    panel.controller.settings.addListener(_handleRevealSettingsChanged);
+    _lastTtsEnabled = panel.controller.tts.enabled;
+    panel.controller.tts.addListener(_handleTtsModeChanged);
     _swipeController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 220),
     );
-    _syncReveal(force: true);
-    _settleCommittedHistoryOnMount();
     _swipeHintTimer = Timer(const Duration(seconds: 5), () {
       if (mounted && _showSwipeHint) {
         setState(() => _showSwipeHint = false);
@@ -514,38 +602,39 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
   }
 
   @override
-  void didUpdateWidget(covariant NovelDialogPanel oldWidget) {
+  void didUpdateWidget(covariant _NovelDialogPanelBody oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller.tts != widget.controller.tts) {
-      oldWidget.controller.tts.removeListener(_handleTtsModeChanged);
-      _lastTtsEnabled = widget.controller.tts.enabled;
-      widget.controller.tts.addListener(_handleTtsModeChanged);
+    if (oldWidget.panel.controller.tts != panel.controller.tts) {
+      oldWidget.panel.controller.tts.removeListener(_handleTtsModeChanged);
+      _lastTtsEnabled = panel.controller.tts.enabled;
+      panel.controller.tts.addListener(_handleTtsModeChanged);
     }
-    if (oldWidget.controller.settings != widget.controller.settings) {
-      oldWidget.controller.settings.removeListener(_handleRevealSettingsChanged);
-      _lastTextSpeedCps = widget.controller.settings.textSpeedCps;
-      widget.controller.settings.addListener(_handleRevealSettingsChanged);
+    if (oldWidget.panel.controller.settings != panel.controller.settings) {
+      oldWidget.panel.controller.settings.removeListener(_handleRevealSettingsChanged);
+      _lastTextSpeedCps = panel.controller.settings.textSpeedCps;
+      panel.controller.settings.addListener(_handleRevealSettingsChanged);
     }
-    if (oldWidget.textController != widget.textController) {
-      oldWidget.textController.removeListener(_handleInputTextChanged);
-      widget.textController.addListener(_handleInputTextChanged);
+    if (oldWidget.panel.textController != panel.textController) {
+      oldWidget.panel.textController.removeListener(_handleInputTextChanged);
+      panel.textController.addListener(_handleInputTextChanged);
     }
+    _updateNarrationLayout();
     _syncReveal();
 
-    final targetActorClosed = oldWidget.targetActorName.trim().isNotEmpty &&
-        widget.targetActorName.trim().isEmpty;
+    final targetActorClosed = oldWidget.panel.targetActorName.trim().isNotEmpty &&
+        panel.targetActorName.trim().isEmpty;
     if (targetActorClosed && !_readerDragging && !_swipeTransitioning) {
       _swipeController.stop(canceled: false);
       _horizontalDragDistance = 0;
       _swipeVisualOffset = 0;
       _swipeTransitioning = false;
-      if (widget.focusNode.hasFocus) {
-        widget.focusNode.unfocus();
+      if (panel.focusNode.hasFocus) {
+        panel.focusNode.unfocus();
       }
     }
 
-    if (oldWidget.active != widget.active) {
-      if (widget.active) {
+    if (oldWidget.panel.active != panel.active) {
+      if (panel.active) {
         _resumeRevealIfNeeded();
       } else {
         _pauseRevealForHiddenStory();
@@ -558,21 +647,93 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
     super.didChangeDependencies();
     final media = MediaQuery.of(context);
     final nextAnimationsDisabled = media.disableAnimations;
-    final nextCompactNarrationPaging = NovelViewportMetrics.fromMediaQuery(
-      media,
-      desktopMode: controller.desktopMode,
-    ).shortWide;
-
-    final animationsChanged =
-        nextAnimationsDisabled != _animationsDisabled;
-    final pagingChanged =
-        nextCompactNarrationPaging != _compactNarrationPaging;
-
+    final firstLayout = _narrationPager == null;
+    final animationsChanged = nextAnimationsDisabled != _animationsDisabled;
     _animationsDisabled = nextAnimationsDisabled;
-    _compactNarrationPaging = nextCompactNarrationPaging;
-
+    final pagingChanged = _updateNarrationLayout();
     if (animationsChanged || pagingChanged) {
-      _syncReveal(force: animationsChanged);
+      _syncReveal(force: firstLayout || animationsChanged);
+    }
+    if (firstLayout) _settleCommittedHistoryOnMount();
+  }
+
+  bool _updateNarrationLayout() {
+    final media = MediaQuery.of(context);
+    final viewport = NovelViewportMetrics.fromMediaQuery(media);
+    final defaults = DefaultTextStyle.of(context).style;
+    TextStyle style(bool mixed) => defaults.merge(
+      _novelNarrationStyle(
+        viewport,
+        fontFamily: controller.settings.fontFamily,
+        fontSize: controller.settings.fontSize,
+        mixed: mixed,
+      ),
+    );
+
+    double width(bool mixed) => math.max(
+      0.0,
+      math.min(
+        _novelNarrationMaxWidth(viewport),
+        widget.width - 2 * _novelNarrationInset(viewport, mixed: mixed),
+      ),
+    );
+
+    final next = _NovelNarrationPager(
+      width: width(false),
+      mixedWidth: width(true),
+      style: style(false),
+      mixedStyle: style(true),
+      maxLines: viewport.shortWide ? 3 : 4,
+      scaler: media.textScaler,
+      direction: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+    );
+    final previous = _narrationPager;
+    if (previous?.hasSameLayout(next) == true) return false;
+    final sentence = controller.currentSentence;
+    if (previous != null &&
+        !controller.tts.enabled &&
+        sentence != null &&
+        identical(sentence, _lastSyncedSentence)) {
+      _preservePageAfterReflow(sentence, previous, next);
+    }
+    _narrationPager = next;
+    return true;
+  }
+
+  void _preservePageAfterReflow(
+    NovelSentence sentence,
+    _NovelNarrationPager previous,
+    _NovelNarrationPager next,
+  ) {
+    if (sentence.hasMixedContent) {
+      final oldPages = _novelMixedReaderPages(
+        sentence,
+        narrationPager: previous,
+      );
+      if (oldPages.isEmpty) return;
+      final oldIndex = _safeMixedPageIndex(oldPages);
+      final kind = oldPages[oldIndex].kind;
+      final offset = oldPages
+          .take(oldIndex)
+          .where((page) => page.kind == kind)
+          .fold(0, (sum, page) => sum + _novelNarrationReadingLength(page.text));
+      final newPages = _novelMixedReaderPages(sentence, narrationPager: next);
+      final first = newPages.indexWhere((page) => page.kind == kind);
+      if (first < 0) return;
+      final phasePages = newPages
+          .skip(first)
+          .takeWhile((page) => page.kind == kind)
+          .map((page) => page.text)
+          .toList();
+      _mixedPageIndex = first + _novelNarrationPageAtOffset(phasePages, offset);
+    } else if (_currentSentenceUsesNarrationPaging(sentence)) {
+      final text = _sanitizeNovelSentenceReaderText(sentence);
+      final offset = previous
+          .pages(text)
+          .take(_narrationPageIndex)
+          .fold(0, (sum, page) => sum + _novelNarrationReadingLength(page));
+      _narrationPageIndex = _novelNarrationPageAtOffset(next.pages(text), offset);
     }
   }
 
@@ -628,6 +789,8 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
 
   void _handleRevealSettingsChanged() {
     if (!mounted) return;
+    final layoutChanged = _updateNarrationLayout();
+    if (layoutChanged) setState(_syncReveal);
     final nextSpeed = controller.settings.textSpeedCps;
     if (nextSpeed == _lastTextSpeedCps) return;
     _lastTextSpeedCps = nextSpeed;
@@ -662,7 +825,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
     final contextReserve = inputContextVisible
         ? (shortViewport ? 30.0 : (compact ? 33.0 : 34.0))
         : 0.0;
-    final text = widget.textController.text;
+    final text = panel.textController.text;
     if (text.isEmpty) return base + contextReserve;
 
     var textWidth = math.min(availableWidth, 720.0) - 124.0;
@@ -708,7 +871,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
   }
 
   void _resumeRevealIfNeeded() {
-    if (!widget.active ||
+    if (!panel.active ||
         _revealInstantly ||
         _skippedRevealIdentity == _lastIdentity ||
         _visibleLength >= _fullRuneLength) {
@@ -730,7 +893,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
   List<_NovelMixedReaderPage> _mixedReaderPagesForCurrentSentence() {
     return _novelMixedReaderPages(
       controller.currentSentence,
-      paginateNarration: _compactNarrationPaging,
+      narrationPager: _activeNarrationPager,
     );
   }
 
@@ -740,21 +903,14 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
   }
 
   bool _currentSentenceUsesNarrationPaging(NovelSentence? sentence) {
-    if (!_compactNarrationPaging ||
+    if (controller.tts.enabled ||
         sentence == null ||
-        sentence.hasMixedContent) {
+        !_novelSentenceLooksLikeStandaloneNarration(sentence)) {
       return false;
     }
 
-    final controllerSpeaker = controller.currentSpeakerName.trim();
-    final sentenceSpeaker = sentence.speakerName.trim();
-    final character = controller.currentSpeakerCharacter;
-    final type = sentence.type.toLowerCase().trim();
-    final hasSpeaker =
-        controllerSpeaker.isNotEmpty || sentenceSpeaker.isNotEmpty || character != null;
-
-    return !hasSpeaker &&
-        (sentence.isNarration || type == 'narration' || type == 'action');
+    return controller.currentSpeakerName.trim().isEmpty &&
+        controller.currentSpeakerCharacter == null;
   }
 
   List<String> _narrationPagesForCurrentSentence() {
@@ -763,8 +919,8 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
     if (!_currentSentenceUsesNarrationPaging(sentence)) {
       return <String>[full];
     }
-    final pages = _novelPaginateNarrationText(full);
-    return pages.isEmpty ? <String>[full] : pages;
+    final pages = _activeNarrationPager?.pages(full);
+    return pages == null || pages.isEmpty ? <String>[full] : pages;
   }
 
   int _safeNarrationPageIndex(List<String> pages) {
@@ -811,16 +967,27 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
     return pages.isNotEmpty && _safeMixedPageIndex(pages) > 0;
   }
 
+  bool get _canBrowseStoryboard =>
+      panel.illustratedReading && !controller.isGenerating;
+
+  bool get _hasNextStoryboardReaderFrame =>
+      _canBrowseStoryboard && controller.hasNextStoryboardFrame;
+
+  bool get _hasPreviousStoryboardReaderFrame =>
+      _canBrowseStoryboard && controller.hasPreviousStoryboardFrame;
+
   bool get _canMoveNextReaderPage =>
       controller.tts.enabled ? controller.hasNext :
       _hasNextMixedReaderPage ||
       _hasNextNarrationReaderPage ||
+      _hasNextStoryboardReaderFrame ||
       controller.hasNext;
 
   bool get _canMovePreviousReaderPage =>
       controller.tts.enabled ? controller.hasPrevious :
       _hasPreviousMixedReaderPage ||
       _hasPreviousNarrationReaderPage ||
+      _hasPreviousStoryboardReaderFrame ||
       controller.hasPrevious;
 
   void _setMixedReaderPage(int nextIndex) {
@@ -878,13 +1045,14 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
       return;
     }
     final sentence = controller.currentSentence;
+    _lastSyncedSentence = sentence;
     final messageKey = _currentAssistantMessageKey;
 
     final sentenceIdentity =
         '$messageKey|${controller.currentSentenceIndex}|${sentence?.speakerName ?? ''}|${sentence?.type ?? ''}';
     final mixedPages = _novelMixedReaderPages(
       sentence,
-      paginateNarration: _compactNarrationPaging,
+      narrationPager: _activeNarrationPager,
     );
     final usesNarrationPaging =
         mixedPages.isEmpty && _currentSentenceUsesNarrationPaging(sentence);
@@ -1041,7 +1209,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
       return;
     }
 
-    if (!widget.active) {
+    if (!panel.active) {
       _revealing = false;
       return;
     }
@@ -1068,22 +1236,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
       return;
     }
 
-    int baseDelay = 1000 ~/ (controller.settings.textSpeedCps > 0 ? controller.settings.textSpeedCps : 20);
-    int delayMs = baseDelay;
-    
-    if (afterCharacter.isNotEmpty) {
-      final char = afterCharacter;
-      if (char == '，' || char == '、' || char == ',') {
-        delayMs = baseDelay * 3;
-      } else if (char == '。' || char == '！' || char == '？' || char == '!' || char == '?') {
-        delayMs = baseDelay * 7;
-      } else if (char == '…' || char == '—' || char == '~' || char == '～') {
-        delayMs = baseDelay * 5;
-      } else if (char == '\n') {
-        delayMs = baseDelay * 10;
-      }
-    }
-    var delay = Duration(milliseconds: delayMs);
+    var delay = _storyTypingDelay(controller.settings.textSpeedCps, afterCharacter);
 
     if (controller.isGenerating &&
         _visibleLength == 0 &&
@@ -1093,7 +1246,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
     }
 
     _revealTimer = Timer(delay, () {
-      if (!mounted || !widget.active) {
+      if (!mounted || !panel.active) {
         _revealTimer = null;
         unawaited(controller.bgm.stopTypingSound());
         return;
@@ -1138,18 +1291,18 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
   }
 
   void _handleStageTap() {
-    if (!widget.active || _swipeTransitioning) return;
+    if (!panel.active || _swipeTransitioning) return;
 
-    if (widget.targetActorName.trim().isNotEmpty) return;
+    if (panel.targetActorName.trim().isNotEmpty) return;
 
-    if (widget.focusNode.hasFocus &&
+    if (panel.focusNode.hasFocus &&
         MediaQuery.viewInsetsOf(context).bottom > 0) {
-      widget.focusNode.unfocus();
+      panel.focusNode.unfocus();
       return;
     }
 
-    if (widget.focusNode.hasFocus) {
-      widget.focusNode.unfocus();
+    if (panel.focusNode.hasFocus) {
+      panel.focusNode.unfocus();
     }
     _handleStoryTap();
   }
@@ -1165,7 +1318,9 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
       return;
     }
 
-    if (_hasNextMixedReaderPage || _hasNextNarrationReaderPage) {
+    if (_hasNextMixedReaderPage ||
+        _hasNextNarrationReaderPage ||
+        _hasNextStoryboardReaderFrame) {
       unawaited(_goNextAfterTypingStops());
       return;
     }
@@ -1188,17 +1343,24 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
   Future<void> _goNextAfterTypingStops() async {
     await controller.bgm.stopTypingSound();
     if (!mounted) return;
+    _advanceReaderPage();
+  }
 
+  void _advanceReaderPage() {
+    if (_canBrowseStoryboard && controller.moveStoryboardFrame(1)) return;
     if (_hasNextMixedReaderPage) {
+      _advancingReaderPage = panel.illustratedReading;
       _setMixedReaderPage(_mixedPageIndex + 1);
       return;
     }
     if (_hasNextNarrationReaderPage) {
+      _advancingReaderPage = panel.illustratedReading;
       _setNarrationReaderPage(_narrationPageIndex + 1);
       return;
     }
 
     final hadControllerNext = controller.hasNext;
+    _advancingReaderPage = panel.illustratedReading && hadControllerNext;
     controller.goNext();
     if (hadControllerNext) {
       _syncReveal(force: true);
@@ -1307,21 +1469,8 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
         }
         _syncReveal(force: true);
       } else if (direction < 0) {
-        if (_hasNextMixedReaderPage) {
-          _mixedPageIndex = _safeMixedPageIndex(
-                _mixedReaderPagesForCurrentSentence(),
-              ) +
-              1;
-          _syncReveal(force: true);
-        } else if (_hasNextNarrationReaderPage) {
-          final pages = _narrationPagesForCurrentSentence();
-          _narrationPageIndex = _safeNarrationPageIndex(pages) + 1;
-          _syncReveal(force: true);
-        } else {
-          controller.goNext();
-          _syncReveal(force: true);
-        }
-      } else {
+        _advanceReaderPage();
+      } else if (!_canBrowseStoryboard || !controller.moveStoryboardFrame(-1)) {
         if (_hasPreviousMixedReaderPage) {
           _mixedPageIndex = _safeMixedPageIndex(
                 _mixedReaderPagesForCurrentSentence(),
@@ -1361,8 +1510,8 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
 
   bool get _inputBlocksReaderGesture {
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
-    return !widget.active || widget.isExploring ||
-        (widget.focusNode.hasFocus && keyboardVisible);
+    return !panel.active || panel.isExploring ||
+        (panel.focusNode.hasFocus && keyboardVisible);
   }
 
   void _handleHorizontalDragStart(DragStartDetails details) {
@@ -1374,9 +1523,9 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
     _swipeController.stop();
     _horizontalDragDistance = 0;
     _readerDragging = true;
-    widget.focusNode.unfocus();
-    if (widget.targetActorName.trim().isNotEmpty) {
-      widget.onClearTargetActor?.call();
+    panel.focusNode.unfocus();
+    if (panel.targetActorName.trim().isNotEmpty) {
+      panel.onClearTargetActor?.call();
     }
   }
 
@@ -1449,9 +1598,9 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
     _swipeHintTimer?.cancel();
     unawaited(controller.bgm.stopTypingSound());
     controller.setReaderRevealing(false, notify: false);
-    widget.textController.removeListener(_handleInputTextChanged);
-    widget.controller.settings.removeListener(_handleRevealSettingsChanged);
-    widget.controller.tts.removeListener(_handleTtsModeChanged);
+    panel.textController.removeListener(_handleInputTextChanged);
+    panel.controller.settings.removeListener(_handleRevealSettingsChanged);
+    panel.controller.tts.removeListener(_handleTtsModeChanged);
     _swipeController.dispose();
     _displayTextNotifier.dispose();
     super.dispose();
@@ -1463,7 +1612,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         controller.setReaderRevealing(
-          !movieReading && widget.active && _revealing,
+          !movieReading && panel.active && _revealing,
         );
       }
     });
@@ -1475,9 +1624,14 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
             ttsItemIndex < ttsMessage.sentenceItems.length
         ? ttsMessage.sentenceItems[ttsItemIndex]
         : null;
-    final ttsSubtitle = activeTtsItem == null
-        ? ''
-        : _sanitizeNovelStreamingText(activeTtsItem.readerText).trim();
+    final ttsSentence = activeTtsItem ?? controller.currentSentence;
+    final ttsDialogue = ttsSentence != null && ttsSentence.hasSpeech && !ttsSentence.isNarration;
+    final ttsSpeaker = ttsSentence?.isProtagonist == true
+        ? controller.protagonistName
+        : ((ttsSentence?.speakerName.trim().isNotEmpty ?? false) ? ttsSentence!.speakerName.trim() : '???');
+    final ttsSubtitle = ttsSentence == null
+        ? '' : (ttsDialogue ? _sanitizeNovelSpokenText(ttsSentence.text)
+                            : _sanitizeNovelStreamingText(ttsSentence.readerText)).trim();
     final sentence = controller.currentSentence;
     final controllerSpeaker = controller.currentSpeakerName.trim();
     final sentenceSpeaker = sentence?.speakerName.trim() ?? '';
@@ -1501,7 +1655,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
 
     final mixedPages = _novelMixedReaderPages(
       sentence,
-      paginateNarration: _compactNarrationPaging,
+      narrationPager: _activeNarrationPager,
     );
     final mixedPageIndex = _safeMixedPageIndex(mixedPages);
     final activeMixedPage =
@@ -1514,7 +1668,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
         ? activeMixedPage?.kind == _NovelMixedPageKind.dialogue
         : mode != _NovelLineMode.narration;
     final currentPortraitUrl = controller.currentPortraitUrl.trim();
-    final stageActors = !widget.illustratedReading && dialoguePageActive && currentPortraitUrl.isNotEmpty
+    final stageActors = !panel.illustratedReading && dialoguePageActive && currentPortraitUrl.isNotEmpty
         ? <_NovelStageActorVisual>[
             _NovelStageActorVisual(
               id: character?.id.trim().isNotEmpty == true
@@ -1536,7 +1690,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
         mixedPages.isNotEmpty && mixedPageIndex < mixedPages.length - 1;
     final hasPreviousMixedReaderPage =
         mixedPages.isNotEmpty && mixedPageIndex > 0;
-    final targetActorActive = widget.targetActorName.trim().isNotEmpty;
+    final targetActorActive = panel.targetActorName.trim().isNotEmpty;
     final forcedBattlePending = controller.forcedBattlePending;
     final narrationPages = _narrationPagesForCurrentSentence();
     final narrationPageIndex = _safeNarrationPageIndex(narrationPages);
@@ -1546,11 +1700,15 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
         narrationPageIndex < narrationPages.length - 1;
     final hasPreviousNarrationReaderPage =
         narrationPagingActive && narrationPageIndex > 0;
+    final hasNextStoryboardReaderFrame =
+        !movieReading && _hasNextStoryboardReaderFrame;
     final readerHasNext = hasNextMixedReaderPage ||
         hasNextNarrationReaderPage ||
+        hasNextStoryboardReaderFrame ||
         (forcedBattlePending ? false : controller.hasNext);
     final readerHasPrevious = hasPreviousMixedReaderPage ||
         hasPreviousNarrationReaderPage ||
+        (!movieReading && _hasPreviousStoryboardReaderFrame) ||
         controller.hasPrevious;
 
     final affection = mode == _NovelLineMode.npc ? character?.affection : null;
@@ -1565,9 +1723,10 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
         !readerHasNext &&
         !controller.isGenerating &&
         !_revealing &&
-        !widget.isExploring;
-    final inputEnabled = (widget.isExploring || targetActorActive ||
-        (!hasNextMixedReaderPage && !hasNextNarrationReaderPage && !_revealing)) &&
+        !panel.isExploring;
+    final inputEnabled = (panel.isExploring || targetActorActive ||
+        (!hasNextMixedReaderPage && !hasNextNarrationReaderPage &&
+            !hasNextStoryboardReaderFrame && !_revealing)) &&
         !controller.isGenerating &&
         !controller.isCinematic &&
         !controller.pendingFateRevert;
@@ -1603,7 +1762,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
         final browsingStory = readerHasNext;
 
         final composerVisible =
-            (widget.isExploring || targetActorActive || (!browsingStory && !_revealing)) &&
+            (panel.isExploring || targetActorActive || (!browsingStory && !_revealing)) &&
             !controller.isGenerating &&
             !forcedBattlePending;
 
@@ -1633,7 +1792,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
             (composerVisible ? composerHeight + (compact ? 4.0 : 6.0) : 0.0);
         final reservedBottom = keyboardActive
             ? 0.0
-            : math.max(0.0, widget.bottomReservedHeight);
+            : math.max(0.0, panel.bottomReservedHeight);
         final composerBottom = keyboardActive ? keyboardInset : reservedBottom;
         final footerBottom = reservedBottom;
 
@@ -1647,7 +1806,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
         final contentChoiceGap = shortViewport ? 4.0 : (compact ? 5.0 : 6.0);
         final dialogGap = shortViewport ? 10.0 : (compact ? 18.0 : 24.0);
         final panelBottom = footerBottom + footerHeight + dialogGap;
-        final dialogueBottom = panelBottom + (widget.illustratedReading ? (shortWide ? 8.0 : (compact ? 12.0 : 18.0)) : 0.0);
+        final dialogueBottom = panelBottom + (panel.illustratedReading ? (shortWide ? 8.0 : (compact ? 12.0 : 18.0)) : 0.0);
 
         final choiceContentBottom = footerBottom +
             footerHeight +
@@ -1664,19 +1823,18 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
         final sentenceReaderPageIndex = mixedPages.isNotEmpty
             ? mixedPageIndex
             : (narrationPagingActive ? narrationPageIndex : 0);
-        final sentenceReaderPageTotal = sentence == null
-            ? 1
-            : _novelReaderPageCount(
-                sentence,
-                paginateNarration: _compactNarrationPaging,
-              );
+        final sentenceReaderPageTotal = mixedPages.isNotEmpty
+            ? mixedPages.length
+            : narrationPages.length;
         var readerPageIndex = sentenceReaderPageIndex;
         var readerPageTotal = 0;
         for (var i = 0; i < controller.sentences.length; i++) {
-          final pageCount = _novelReaderPageCount(
-            controller.sentences[i],
-            paginateNarration: _compactNarrationPaging,
-          );
+          final pageCount = i == controller.currentSentenceIndex
+              ? sentenceReaderPageTotal
+              : _novelReaderPageCount(
+                  controller.sentences[i],
+                  narrationPager: _activeNarrationPager,
+                );
           if (i < controller.currentSentenceIndex) {
             readerPageIndex += pageCount;
           }
@@ -1686,14 +1844,20 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
         readerPageIndex = readerPageIndex.clamp(0, readerPageTotal - 1).toInt();
 
         final readerSentenceIndex = controller.currentSentenceIndex;
+        final readerTurnId = controller.currentStoryboardTurnId;
+        final advancing = _advancingReaderPage == true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
+          if (!mounted ||
+              readerSentenceIndex != controller.currentSentenceIndex ||
+              readerTurnId != controller.currentStoryboardTurnId) return;
+          if (advancing) _advancingReaderPage = false;
           controller.setReaderPagePosition(
             readerPageIndex,
             readerPageTotal,
             sentencePageIndex: sentenceReaderPageIndex,
             sentencePageTotal: sentenceReaderPageTotal,
             sentenceIndex: readerSentenceIndex,
+            advancing: advancing,
           );
         });
 
@@ -1716,13 +1880,13 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
           // and side space must pass through to the surrounding HUD.
           behavior: HitTestBehavior.deferToChild,
           onHorizontalDragStart:
-              widget.active && !widget.isExploring ? _handleHorizontalDragStart : null,
+              panel.active && !panel.isExploring ? _handleHorizontalDragStart : null,
           onHorizontalDragUpdate:
-              widget.active && !widget.isExploring ? _handleHorizontalDragUpdate : null,
+              panel.active && !panel.isExploring ? _handleHorizontalDragUpdate : null,
           onHorizontalDragEnd:
-              widget.active && !widget.isExploring ? _handleHorizontalDragEnd : null,
+              panel.active && !panel.isExploring ? _handleHorizontalDragEnd : null,
           onHorizontalDragCancel:
-              widget.active && !widget.isExploring ? _handleHorizontalDragCancel : null,
+              panel.active && !panel.isExploring ? _handleHorizontalDragCancel : null,
           child: SizedBox(
             width: double.infinity,
             height: availableHeight,
@@ -1735,7 +1899,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                 top: readerTapTop,
                 bottom: readerTapBottom,
                 child: IgnorePointer(
-                  ignoring: widget.isExploring || !widget.active,
+                  ignoring: panel.isExploring || !panel.active,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: movieReading ? null : _handleStageTap,
@@ -1747,11 +1911,11 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
               if (stageActors.isNotEmpty)
                 Positioned.fill(
                   child: AnimatedOpacity(
-                    opacity: widget.isExploring ? 0.0 : 1.0,
+                    opacity: panel.isExploring ? 0.0 : 1.0,
                     duration: const Duration(milliseconds: 240),
                     curve: Curves.easeOutCubic,
                     child: IgnorePointer(
-                      ignoring: widget.isExploring,
+                      ignoring: panel.isExploring,
                       child: _NovelPresenceStage(
                         actors: stageActors,
                         stageSize: Size(constraints.maxWidth, availableHeight),
@@ -1773,19 +1937,19 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                   child: AnimatedOpacity(
                     duration: const Duration(milliseconds: 180),
                     curve: Curves.easeOutCubic,
-                    opacity: widget.isExploring ? 0.0 : storyContextOpacity,
+                    opacity: panel.isExploring ? 0.0 : storyContextOpacity,
                     child: IgnorePointer(
-                      ignoring: targetActorActive || widget.isExploring,
+                      ignoring: targetActorActive || panel.isExploring,
                       child: _withSwipeMotion(
                     Padding(
                       padding: EdgeInsets.symmetric(
-                        horizontal: compact ? 20 : 34,
+                        horizontal: _novelNarrationInset(viewport, mixed: true),
                       ),
                       child: Align(
                         alignment: Alignment.bottomCenter,
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
-                            maxWidth: shortWide ? 520.0 : 560.0,
+                            maxWidth: _novelNarrationMaxWidth(viewport),
                             maxHeight:
                                 availableHeight * (shortWide ? .40 : .46),
                           ),
@@ -1818,19 +1982,19 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                     child: AnimatedOpacity(
                       duration: const Duration(milliseconds: 180),
                       curve: Curves.easeOutCubic,
-                      opacity: widget.isExploring ? 0.0 : storyContextOpacity,
+                      opacity: panel.isExploring ? 0.0 : storyContextOpacity,
                       child: IgnorePointer(
-                        ignoring: targetActorActive || widget.isExploring,
+                        ignoring: targetActorActive || panel.isExploring,
                         child: _withSwipeMotion(
                       Padding(
                         padding: EdgeInsets.symmetric(
-                          horizontal: compact ? 16 : 30,
+                          horizontal: _novelNarrationInset(viewport, mixed: false),
                         ),
                       child: Align(
                         alignment: Alignment.bottomCenter,
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
-                            maxWidth: shortWide ? 520.0 : 560.0,
+                            maxWidth: _novelNarrationMaxWidth(viewport),
                           ),
                           child: _NovelNarrationSurface(
                             key: ValueKey<String>('narration-${controller.currentSentenceIndex}'),
@@ -1845,8 +2009,8 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                             playerHint: controller.playerHint,
                             storyAction: null,
                             onSelected: controller.selectChoice,
-                            onCustomInput: () => widget.focusNode.requestFocus(),
-                            onForceContinue: widget.onForceContinue,
+                            onCustomInput: () => panel.focusNode.requestFocus(),
+                            onForceContinue: panel.onForceContinue,
                             onTap: _handleStoryTap,
                             ),
                           ),
@@ -1867,19 +2031,19 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                     child: AnimatedOpacity(
                       duration: const Duration(milliseconds: 180),
                       curve: Curves.easeOutCubic,
-                      opacity: widget.isExploring ? 0.0 : storyContextOpacity,
+                      opacity: panel.isExploring ? 0.0 : storyContextOpacity,
                       child: IgnorePointer(
-                        ignoring: targetActorActive || widget.isExploring,
+                        ignoring: targetActorActive || panel.isExploring,
                         child: _withSwipeMotion(
                       Align(
                         alignment: Alignment.bottomCenter,
                       child: Padding(
                         padding: EdgeInsets.symmetric(
-                          horizontal: compact ? 16 : 30,
+                          horizontal: _novelNarrationInset(viewport, mixed: false),
                         ),
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
-                            maxWidth: shortWide ? 520.0 : 560.0,
+                            maxWidth: _novelNarrationMaxWidth(viewport),
                             maxHeight:
                                 availableHeight * (shortWide ? .42 : .48),
                           ),
@@ -1896,8 +2060,8 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                             playerHint: controller.playerHint,
                             storyAction: null,
                             onSelected: controller.selectChoice,
-                            onCustomInput: () => widget.focusNode.requestFocus(),
-                            onForceContinue: widget.onForceContinue,
+                            onCustomInput: () => panel.focusNode.requestFocus(),
+                            onForceContinue: panel.onForceContinue,
                             onTap: _handleStoryTap,
                             ),
                           ),
@@ -1911,7 +2075,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
               if (dialoguePageActive && !movieReading && !controller.showStoryBrewing)
                 Positioned(
                   left: 0,
-                  right: widget.illustratedReading ? 0 : dialogueRightSafeWidth,
+                  right: panel.illustratedReading ? 0 : dialogueRightSafeWidth,
                   top: canShowChoices ? choiceContentTop : null,
                   bottom: canShowChoices ? choiceContentBottom : dialogueBottom,
                   child: ValueListenableBuilder<String>(
@@ -1931,7 +2095,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                             opacity: value,
                             child: FractionalTranslation(
                               translation: Offset(
-                                widget.illustratedReading ? 0 : direction * .025 * (1 - value),
+                                panel.illustratedReading ? 0 : direction * .025 * (1 - value),
                                 0,
                               ),
                               child: child,
@@ -1941,16 +2105,16 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                         child: AnimatedOpacity(
                           duration: const Duration(milliseconds: 180),
                           curve: Curves.easeOutCubic,
-                          opacity: widget.isExploring ? 0.0 : storyContextOpacity,
+                          opacity: panel.isExploring ? 0.0 : storyContextOpacity,
                           child: IgnorePointer(
-                            ignoring: targetActorActive || widget.isExploring,
+                            ignoring: targetActorActive || panel.isExploring,
                             child: _withSwipeMotion(
                           _NovelCharacterDialogueSurface(
                                 key: ValueKey<String>(
                                   '${mode.name}-${controller.currentSentenceIndex}-$speaker',
                                 ),
                                 mode: mode,
-                                illustratedReading: widget.illustratedReading,
+                                illustratedReading: panel.illustratedReading,
                                 desktopMode: wideDialogueLayout,
                                 sentence: sentence,
                                 speakerName: speaker.isEmpty
@@ -1983,10 +2147,10 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                                         (shortWide ? .52 : (compact ? .38 : .31)),
                                 onSelected: controller.selectChoice,
                                 onCustomInput: () =>
-                                    widget.focusNode.requestFocus(),
-                                onForceContinue: widget.onForceContinue,
+                                    panel.focusNode.requestFocus(),
+                                onForceContinue: panel.onForceContinue,
                                 onTap: _handleStoryTap,
-                                onOpenPortrait: widget.illustratedReading ? null : widget.onOpenPortrait,
+                                onOpenPortrait: panel.illustratedReading ? null : panel.onOpenPortrait,
                           ),
                           screen.width,
                             ),
@@ -2034,10 +2198,10 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                     availableHeight * (shortWide ? .30 : .38),
                   ),
                   child: AnimatedOpacity(
-                    opacity: widget.isExploring ? 0.0 : 1.0,
+                    opacity: panel.isExploring ? 0.0 : 1.0,
                     duration: const Duration(milliseconds: 180),
                     child: IgnorePointer(
-                      ignoring: widget.isExploring,
+                      ignoring: panel.isExploring,
                       child: _NovelFloatingSurroundingsAction(
                         scope: surroundingsAction!,
                         compact: compact || shortWide,
@@ -2056,25 +2220,25 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                   choicesAvailable: canShowChoices,
                   inputEnabled: inputEnabled,
                   showComposer: composerVisible,
-                  textController: widget.textController,
-                  focusNode: widget.focusNode,
-                  onSend: widget.onSend,
-                  onOpenInventory: widget.onOpenInventory,
-                  onOpenCharacters: widget.onOpenCharacters,
-                  onOpenJourney: widget.onOpenJourney,
-                  onContinue: widget.onContinue,
+                  textController: panel.textController,
+                  focusNode: panel.focusNode,
+                  onSend: panel.onSend,
+                  onOpenInventory: panel.onOpenInventory,
+                  onOpenCharacters: panel.onOpenCharacters,
+                  onOpenJourney: panel.onOpenJourney,
+                  onContinue: panel.onContinue,
                   showBattleContinue: forcedBattlePending && !readerHasNext,
-                  onForceContinue: widget.onForceContinue,
-                  targetActorName: widget.targetActorName,
-                  targetActorAvatarUrl: widget.targetActorAvatarUrl,
-                  targetActorPlaceholder: widget.targetActorPlaceholder,
-                  targetActorMode: widget.targetActorMode,
-                  onClearTargetActor: widget.onClearTargetActor,
+                  onForceContinue: panel.onForceContinue,
+                  targetActorName: panel.targetActorName,
+                  targetActorAvatarUrl: panel.targetActorAvatarUrl,
+                  targetActorPlaceholder: panel.targetActorPlaceholder,
+                  targetActorMode: panel.targetActorMode,
+                  onClearTargetActor: panel.onClearTargetActor,
                   onInputLayoutHeightChanged: _handleInputLayoutHeightChanged,
-                  isExploring: widget.isExploring,
+                  isExploring: panel.isExploring,
                 ),
               ),
-              if (widget.isExploring && composerVisible && !movieReading)
+              if (panel.isExploring && composerVisible && !movieReading)
                 Positioned(
                   left: compact ? 60 : 100,
                   right: compact ? 60 : 100,
@@ -2096,7 +2260,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                   right: compact ? 18 : 34,
                   bottom: footerBottom + footerHeight + (browsingStory ? 26 : 7),
                   child: AnimatedOpacity(
-                    opacity: widget.isExploring ? 0.0 : 1.0,
+                    opacity: panel.isExploring ? 0.0 : 1.0,
                     duration: const Duration(milliseconds: 180),
                     child: const Center(
                       child: _LuxurySwipeHint(),
@@ -2109,7 +2273,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                   right: compact ? 18 : 34,
                   bottom: footerBottom + navigationHeight + (compact ? 6 : 8),
                   child: AnimatedOpacity(
-                    opacity: widget.isExploring ? 0.0 : 1.0,
+                    opacity: panel.isExploring ? 0.0 : 1.0,
                     duration: const Duration(milliseconds: 180),
                     child: _StoryProgressLocator(
                     currentIndex: readerPageIndex,
@@ -2123,10 +2287,10 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                 left: compact ? 14 : 28,
                 top: readerTapTop + (compact ? 82 : 76),
                 child: AnimatedOpacity(
-                  opacity: widget.isExploring ? 0.0 : 1.0,
+                  opacity: panel.isExploring ? 0.0 : 1.0,
                   duration: const Duration(milliseconds: 180),
                   child: IgnorePointer(
-                    ignoring: widget.isExploring,
+                    ignoring: panel.isExploring,
                     child: _NovelTtsControls(controller: controller),
                   ),
                 ),
@@ -2168,12 +2332,24 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                             key: ValueKey<String>(
                               'tts-subtitle-${ttsItemIndex ?? -1}-$ttsSubtitle',
                             ),
+                            decoration: ttsDialogue ? BoxDecoration(
+                              color: const Color(0xFFF8F9FA),
+                              borderRadius: BorderRadius.circular(24),
+                              boxShadow: const [BoxShadow(color:Color(0x33000000),blurRadius:14)],
+                            ) : null,
                             width: double.infinity,
                             padding: EdgeInsets.symmetric(
                               horizontal: compact ? 18 : 34,
                               vertical: compact ? 12 : 18,
                             ),
-                            child: Text(
+                            child: Column(mainAxisSize: MainAxisSize.min, children: [
+                              if (ttsDialogue) Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Text(ttsSpeaker, key: const ValueKey('novel-tts-speaker'),
+                                  style: const TextStyle(color:Color(0xFF343A40),fontWeight:FontWeight.w800)),
+                              ),
+                              Text(
+
                               ttsSubtitle.isEmpty
                                   ? (controller.tts.loading
                                       ? '正在准备朗读…'
@@ -2182,13 +2358,13 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 // 与普通阅读旁白一致：字号和字体完全跟随设置，不使用独立 clamp。
-                                color: const Color(0xFFF3F4F6),
+                                color: ttsDialogue ? const Color(0xFF20252B) : const Color(0xFFF3F4F6),
                                 fontFamily: controller.settings.fontFamily,
                                 fontSize: controller.settings.fontSize + .4,
                                 fontWeight: FontWeight.w600,
                                 height: shortWide ? 1.56 : (compact ? 1.62 : 1.68),
                                 letterSpacing: .22,
-                                shadows: const <Shadow>[
+                                shadows: ttsDialogue ? const <Shadow>[] : const <Shadow>[
                                   Shadow(
                                     color: Color(0x8A000000),
                                     blurRadius: 2,
@@ -2202,6 +2378,7 @@ class _NovelDialogPanelState extends State<NovelDialogPanel>
                                 ],
                               ),
                             ),
+                            ]),
                           ),
                         ),
                       ),
@@ -2283,13 +2460,12 @@ class _NovelNarrationSurface extends StatelessWidget {
                 duration: const Duration(milliseconds: 600),
                 curve: Curves.easeOutCubic,
                 builder: (context, glow, child) {
-                  final style = TextStyle(
-                    color: const Color(0xFFF3F4F6),
+                  final style = _novelNarrationStyle(
+                    viewport,
                     fontFamily: fontFamily,
-                    fontSize: fontSize + .4,
-                    height: shortWide ? 1.56 : (compact ? 1.62 : 1.68),
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: .22,
+                    fontSize: fontSize,
+                    mixed: false,
+                  ).copyWith(
                     shadows: <Shadow>[
                       Shadow(
                         color: Color.lerp(
@@ -2310,7 +2486,7 @@ class _NovelNarrationSurface extends StatelessWidget {
                   return _NovelNarrationParagraphText(
                     value: value.isEmpty ? emptyTextFallback : value,
                     style: style,
-                    textAlign: TextAlign.left,
+                    textAlign: TextAlign.center,
                     paragraphSpacing: compact ? 7 : 9,
                   );
                 },
@@ -2383,13 +2559,12 @@ class _NovelMixedNarrationSurface extends StatelessWidget {
               curve: Curves.easeOutCubic,
               builder: (context, entrance, child) {
                 final glow = isRevealing ? 1.0 : 0.0;
-                final style = TextStyle(
-                  color: const Color(0xFFF3F4F6),
+                final style = _novelNarrationStyle(
+                  viewport,
                   fontFamily: fontFamily,
-                  fontSize: fontSize + .25,
-                  height: shortWide ? 1.54 : (compact ? 1.60 : 1.66),
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: .20,
+                  fontSize: fontSize,
+                  mixed: true,
+                ).copyWith(
                   shadows: <Shadow>[
                     Shadow(
                       color: Color.lerp(
@@ -2415,7 +2590,7 @@ class _NovelMixedNarrationSurface extends StatelessWidget {
                     child: _NovelNarrationParagraphText(
                       value: value,
                       style: style,
-                      textAlign: TextAlign.left,
+                      textAlign: TextAlign.center,
                     ),
                   ),
                 );

@@ -5,7 +5,8 @@ part of '../novel_widgets.dart';
 // 内部实现：生成中、伤势、骰子、时间跳转等覆盖层。
 
 class NovelBrewingOverlay extends StatefulWidget {
-  const NovelBrewingOverlay({super.key});
+  const NovelBrewingOverlay({super.key, this.label = '故事正在展开'});
+  final String label;
 
   @override
   State<NovelBrewingOverlay> createState() => _NovelBrewingOverlayState();
@@ -69,7 +70,7 @@ class _NovelBrewingOverlayState extends State<NovelBrewingOverlay>
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    '故事正在展开',
+                    widget.label,
                     style: TextStyle(
                       color: Colors.white.withOpacity(.84),
                       fontSize: 11.5,

@@ -4,6 +4,8 @@ part of '../novel_widgets.dart';
 // 对外入口：NovelSceneArrivalTitle / NovelPortraitStage
 // 内部实现：立绘微动态、入场与说话状态动画。
 
+typedef NovelPortraitMotion = _NovelPortraitMotion;
+
 class _NovelPortraitMotion extends StatefulWidget {
   const _NovelPortraitMotion({
     super.key,

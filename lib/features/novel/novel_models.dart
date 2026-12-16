@@ -411,6 +411,7 @@ class NovelSentence {
     this.nextAvatarUrl = '',
     this.storySourceStartSegment = -1,
     this.storySourceEndSegment = -1,
+    this.storyDisplaySegment,
     this.speakerInfo = const <String, dynamic>{},
     this.sourceItemIndices = const <int>[],
   });
@@ -436,6 +437,8 @@ class NovelSentence {
   /// chronology clock rather than a guessed percentage through the turn.
   final int storySourceStartSegment;
   final int storySourceEndSegment;
+  /// Exact source segment of this displayed sentence, retained across line pages.
+  final int? storyDisplaySegment;
   final JsonMap speakerInfo;
   /// 本阅读句由后端 sentence_items 的哪些条目合并/拆分而来（下标 = 后端 sentence_items 下标）。
   /// 仅由 NovelTextParser 在 sentenceItems 路径下填写，朗读(TTS)据此让后端按条目取音频；
@@ -466,22 +469,32 @@ class NovelSentence {
       ].where((value) => value.isNotEmpty).join('\n\n');
 
   factory NovelSentence.fromJson(JsonMap json) {
+    final legacyUnknownSpeech = stringValue(json['speakerReason'])
+        .startsWith('speaker_unresolved_to_narration');
+    final type = legacyUnknownSpeech
+        ? 'dialogue'
+        : stringValue(json['type'], 'narration');
+    final characterId = stringValue(json['characterId'] ?? json['character_id']);
+    final protagonist = boolValue(json['is_protagonist'] ?? json['isProtagonist']);
+    final speaker = stringValue(json['speakerName'] ?? json['speaker_name']);
+    final unknownSpeech = type == 'dialogue' &&
+        !protagonist && characterId.isEmpty;
     return NovelSentence(
       text: stringValue(
         json['currentSentence'] ?? json['current_sentence'] ?? json['text'] ?? json['content'],
       ),
-      type: stringValue(json['type'], 'narration'),
+      type: type,
       leadingNarration: stringValue(
         json['leadingNarration'] ?? json['leading_narration'],
       ),
       trailingNarration: stringValue(
         json['trailingNarration'] ?? json['trailing_narration'],
       ),
-      speakerName: stringValue(json['speakerName'] ?? json['speaker_name']),
-      characterId: stringValue(json['characterId'] ?? json['character_id']),
+      speakerName: unknownSpeech ? '???' : speaker,
+      characterId: characterId,
       avatarUrl: stringValue(json['avatarUrl'] ?? json['avatar_url']),
       portraitUrl: stringValue(json['portraitUrl'] ?? json['portrait_url']),
-      isProtagonist: boolValue(json['is_protagonist'] ?? json['isProtagonist']),
+      isProtagonist: protagonist,
       hasSpeech: json.containsKey('has_speech')
           ? boolValue(json['has_speech'])
           : boolValue(json['hasSpeech'], true),
@@ -520,6 +533,7 @@ class NovelSentence {
     String? nextAvatarUrl,
     int? storySourceStartSegment,
     int? storySourceEndSegment,
+    int? storyDisplaySegment,
     JsonMap? speakerInfo,
     List<int>? sourceItemIndices,
   }) {
@@ -543,6 +557,7 @@ class NovelSentence {
           storySourceStartSegment ?? this.storySourceStartSegment,
       storySourceEndSegment:
           storySourceEndSegment ?? this.storySourceEndSegment,
+      storyDisplaySegment: storyDisplaySegment ?? this.storyDisplaySegment,
       speakerInfo: speakerInfo ?? this.speakerInfo,
       sourceItemIndices: sourceItemIndices ?? this.sourceItemIndices,
     );
@@ -926,6 +941,40 @@ class NovelInventoryItem {
 
   bool get canReference => isQuestItem && !isEquipped && quantity > 0;
 
+  static const supplyLabels = <String, String>{
+    'food': '食物', 'drink': '饮品', 'energy_food': '功能食品',
+    'medical': '医疗用品', 'tool': '工具', 'material': '材料',
+  };
+
+  String get supplyKind {
+    final kind = stringValue(raw['world_kind'] ?? raw['item_type'] ?? raw['type']);
+    return switch (kind) {
+      'water' => 'drink',
+      'materials' => 'material',
+      _ => kind,
+    };
+  }
+
+  String get selfUseLabel {
+    if (!canReference) return '';
+    if (supplyKind == 'drink' || raw['consume_kind'] == 'drink') return '饮用';
+    if (const {'food', 'energy_food'}.contains(supplyKind) || raw['consume_kind'] == 'eat') return '食用';
+    return '';
+  }
+
+  String get supplyLabel => supplyLabels[supplyKind] ?? '';
+
+  String get supplyEffectText {
+    if (supplyKind == 'medical') return '战斗中使用，按品质恢复生命';
+    final effects = asJsonMap(raw['survival_effects']);
+    const labels = {'satiety': '饱食', 'hydration': '水分', 'stamina': '体力'};
+    return [
+      for (final stat in labels.entries)
+        if (intValue(effects[stat.key]) > 0)
+          '${stat.value} +${intValue(effects[stat.key])}',
+    ].join(' · ');
+  }
+
   String get potionEffect {
     final effect = stringValue(raw['effect_type'] ?? asJsonMap(raw['item_spec'])['effect_type']);
     if (itemType == 'health_potion') return 'hp';
@@ -935,11 +984,11 @@ class NovelInventoryItem {
 
   int get potionLevel => intValue(raw['quality'], 1).clamp(1, 10).toInt();
 
-  String get inventoryDisplayName => potionEffect.isEmpty
+  String get inventoryDisplayName => supplyKind == 'medical' || potionEffect.isEmpty
       ? name
       : '${potionEffect == 'hp' ? '恢复药水' : '精力药水'} Lv.$potionLevel';
 
-  String get potionAsset => switch (potionEffect) {
+  String get potionAsset => supplyKind == 'medical' ? '' : switch (potionEffect) {
     'hp' => 'assets/images/health_potion.png',
     'sp' => 'assets/images/energy_potion.png',
     _ => '',
@@ -979,7 +1028,7 @@ class NovelInventoryItem {
 
   factory NovelInventoryItem.fromJson(JsonMap json) {
     var kind = stringValue(json['item_type'] ?? json['type']).trim().toLowerCase();
-    if (const {'misc','material','materials','resource','tool','food','drink','water','ingredient','clue','item'}.contains(kind)) {
+    if (const {'misc','material','materials','resource','tool','food','drink','energy_food','water','ingredient','clue','item'}.contains(kind)) {
       kind = 'quest';
     }
     return NovelInventoryItem(
@@ -1004,11 +1053,11 @@ List<NovelInventoryItem> novelInventoryDisplayItems(
   final potionGroups = <String, int>{};
   for (final item in items) {
     if (item.quantity <= 0) continue;
-    if (item.potionEffect.isEmpty || item.isEquipped) {
+    if (item.supplyKind == 'medical' || item.potionEffect.isEmpty || item.isEquipped) {
       result.add(item);
       continue;
     }
-    final key = '${item.potionEffect}:${item.potionLevel}';
+    final key = '${item.potionEffect}:${item.potionLevel}:${item.raw['recycle_price']}';
     final index = potionGroups[key];
     if (index == null) {
       potionGroups[key] = result.length;
@@ -1033,12 +1082,21 @@ List<NovelInventoryItem> novelInventoryDisplayItems(
 
 class NovelInventoryData {
   const NovelInventoryData({
+    this.currencyName = '',
     this.storyItems = const <NovelInventoryItem>[],
     this.consumables = const <NovelInventoryItem>[],
     this.protagonistState = const <String, dynamic>{},
     this.survivalState = const <String, dynamic>{},
   });
 
+  final String currencyName;
+  String get currencyLabel {
+    final wallets = storyItems.where((i) => i.itemType == 'currency');
+    final name = currencyName.isNotEmpty ? currencyName : (wallets.isEmpty ? '' : wallets.first.name);
+    if(name.isEmpty) return '';
+    final amount = wallets.where((i)=>i.name==name).fold<int>(0,(total,i)=>total+i.quantity);
+    return '$name：$amount';
+  }
   final List<NovelInventoryItem> storyItems;
   final List<NovelInventoryItem> consumables;
 
@@ -1053,6 +1111,7 @@ class NovelInventoryData {
       ...asJsonList(json['currencies']),
     ];
     return NovelInventoryData(
+      currencyName: stringValue(asJsonMap(json['economy'])['currency_name']),
       survivalState: asJsonMap(json['survival']),
       storyItems: storyJson.map(NovelInventoryItem.fromJson).toList(),
       consumables: asJsonList(json['consumables'])

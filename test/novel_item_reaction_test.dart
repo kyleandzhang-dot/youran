@@ -11,8 +11,9 @@ import 'package:youran_ai/features/novel/novel_socket_service.dart';
 class _Backend implements NovelBackend {
   final response=Completer<JsonMap>();
   int calls=0;
+  JsonMap last={};
   @override
-  Future<JsonMap> sendSceneTalk(JsonMap request) { calls++; return response.future; }
+  Future<JsonMap> sendSceneTalk(JsonMap request) { last=request; calls++; return response.future; }
   @override
   Future<NovelInventoryData> fetchInventory(String sessionId) async => const NovelInventoryData();
   @override
@@ -83,6 +84,39 @@ void main() {
     controller.dispose();
   });
 
+  test('Self drink and NPC eat use real item names in activity labels', () async {
+    final backend = _Backend();
+    final controller = NovelGameController(scenarioId:'1',sessionId:'1',backend:backend,
+      socket:_Socket(),bgm:_Bgm(),settings:_Settings());
+    final water=NovelInventoryItem.fromJson({'id':'water','type':'quest','world_kind':'drink','name':'矿泉水'});
+    expect(water.selfUseLabel,'饮用');
+    backend.response.complete({'usage_mode':'drink','used_item_name':'矿泉水',
+      'npc_status':{'5':{'last_use':{'minute':32,'actions':[{'kind':'eat','name':'饭团'}]}}}});
+    await controller.useOwnSupply(water);
+    expect(backend.last['target_id'],'self');
+    expect(controller.actorActivities['self'],'正在使用 [矿泉水]');
+    expect(controller.actorActivities['5'],'正在使用 [饭团]');
+    controller.dispose();
+  });
+  test('Nearby and private offers send inventory identity, plain speech does not', () async {
+    final backend = _Backend();
+    final controller = NovelGameController(scenarioId:'1',sessionId:'1',backend:backend,
+      socket:_Socket(),bgm:_Bgm(),settings:_Settings());
+    backend.response.complete({'replies':[]});
+    for (final target in ['', '5']) {
+      controller.referenceInteractionItem(const NovelInventoryItem(
+          id:'water-id', name:'矿泉水', quantity:1, itemType:'quest'));
+      await controller.sendPlayerInput('来给你', exploring:true, targetId:target);
+      expect(backend.last['action'], 'offer');
+      expect(backend.last['item_id'], 'water-id');
+      expect(backend.last['target_id'], target);
+      expect(controller.interactionItem, isNull);
+    }
+    await controller.sendPlayerInput('拿走吧', exploring:true);
+    expect(backend.last['event'], 'speech');
+    controller.dispose();
+    novelSceneConversation.value={};
+  });
   test('Idle reply arriving after player activity never replaces the conversation', () async {
     novelSceneConversation.value={};
     final backend=_Backend();

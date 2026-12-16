@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -31,6 +32,8 @@ import 'novel_scene_motion.dart';
 import 'novel_scene_lighting.dart';
 import 'novel_scene_water.dart';
 import 'novel_scene_walkability.dart';
+import 'novel_tile_ground.dart';
+import 'novel_three_scene.dart';
 import 'novel_scene_scale.dart';
 import 'novel_scene_character_motion.dart';
 import 'novel_widgets.dart';
@@ -60,3 +63,5 @@ part 'sheets/novel_surroundings.dart';
 part 'sheets/novel_settings.dart';
 part 'sheets/novel_developer_tools.dart';
 part 'sheets/novel_story_dialogs.dart';
+
+final novelMapEditorVisible = ValueNotifier<bool>(false);

@@ -33,6 +33,7 @@ part 'widgets/novel_hud.dart';
 part 'widgets/novel_map_character_faces.dart';
 part 'widgets/novel_portrait.dart';
 part 'widgets/novel_story_reader.dart';
+part 'widgets/novel_live_dialogue.dart';
 part 'widgets/novel_story_controls.dart';
 part 'widgets/novel_scene_chat_log.dart';
 part 'widgets/novel_scene_barks.dart';

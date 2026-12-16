@@ -32,7 +32,11 @@ Size novelSceneStandingSize({
 }) {
   if (imageSize.width <= 0 || imageSize.height <= 0) return Size.zero;
   if (sideScroll) {
-    final ratio = novelSceneCharacterHeightRatio(stage);
+    // Projected Tile portraits must follow zoom without the flat scene size clamp.
+    final projected = stage['tile_portrait_height'];
+    final ratio = projected is num && projected.isFinite && projected > 0
+        ? projected.toDouble()
+        : novelSceneCharacterHeightRatio(stage);
     final height = canvasSize.height * ratio;
     return Size(height * imageSize.width / imageSize.height, height);
   }

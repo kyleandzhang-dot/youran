@@ -1,5 +1,13 @@
 import 'novel_models.dart';
 
+abstract class NovelRecycleBackend {
+  Future<void> recycleItem(String sessionId, String scenarioId, String id, int count, int price);
+}
+
+abstract interface class NovelDoorBackend {
+  Future<JsonMap> doorMove(String sessionId, String source, JsonMap door, String phase);
+}
+
 abstract class NovelBackend {
   Future<JsonMap> generateItemModel(String sessionId, String itemId) => throw const NovelBackendException('当前后端不支持物品外观生成');
 

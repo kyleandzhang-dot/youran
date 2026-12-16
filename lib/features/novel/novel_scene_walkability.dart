@@ -14,7 +14,7 @@ List<Map<String,dynamic>> novelSceneDepthOrder(List<Map<String,dynamic>> entries
 double novelScenePickupDistance(Offset a, Offset b, Map<String,dynamic> floor,
     int gridWidth, int gridHeight) {
   final delta=a-b;
-  if (floor['mode']=='side_scroll_backdrop') {
+  if (floor['mode']=='side_scroll_backdrop' || floor['mode']=='indoor_overhead' || floor['mode']=='oblique_scene') {
     final stage=floor['stage'] is Map ? floor['stage'] as Map : const {};
     final width=((stage['design_width'] as num?)?.toDouble() ?? 1536).clamp(640.0,4096.0);
     final height=((stage['design_height'] as num?)?.toDouble() ?? 864).clamp(360.0,2160.0);
@@ -26,7 +26,7 @@ double novelScenePickupDistance(Offset a, Offset b, Map<String,dynamic> floor,
 
 double novelScenePickupReach(Map<String,dynamic> floor,int gridWidth) {
   var tileWidth=34.0;
-  if (floor['mode']=='side_scroll_backdrop') {
+  if (floor['mode']=='side_scroll_backdrop' || floor['mode']=='indoor_overhead' || floor['mode']=='oblique_scene') {
     final stage=floor['stage'] is Map ? floor['stage'] as Map : const {};
     final width=((stage['design_width'] as num?)?.toDouble() ?? 1536).clamp(640.0,4096.0);
     tileWidth=width*novelSceneWalkRect(floor).width/gridWidth;

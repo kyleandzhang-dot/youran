@@ -1,8 +1,10 @@
+import 'dart:math' as math;
+
 import 'novel_models.dart';
 
 class NovelTextParser {
   const NovelTextParser({
-    // 单段只负责防止极长文本失控；最终翻页由阅读页组合器决定。
+    // 先按句分页，字数限制保护超长句，旁白由阅读器继续按实际行数拆页。
     this.maxDialogueCharsPerPage = 96,
     this.maxNarrationCharsPerPage = 150,
     this.mergeNarrationMaxChars = 140,
@@ -12,11 +14,6 @@ class NovelTextParser {
   final int maxNarrationCharsPerPage;
   final int mergeNarrationMaxChars;
 
-  static const int _mixedPageMaxChars = 120;
-  static const int _sameSpeakerMaxChars = 105;
-  static const int _leadingNarrationMaxChars = 92;
-  static const int _trailingNarrationMaxChars = 52;
-  static const int _holdShortNarrationChars = 46;
 
   static final RegExp _structuredTagBlock = RegExp(
     r'<(inner|template|think|score|suggested_replies|reply|state_update|protagonist_update|node_status|current_intent|planted_hooks|next_plan|item_event|dice_check|task_update|relation_state|memory_anchors|past_milestones|immutable_facts|current_scene|scene_presence|pacing_reference|hook_style_reference)\b[^>]*>[\s\S]*?<\/\1>',
@@ -144,6 +141,20 @@ class NovelTextParser {
     return result;
   }
 
+  List<String> splitReaderSentences(String text) {
+    final result = <String>[];
+    final endings = RegExp(r'[。！？!?]+[”」』"’]*|\n+');
+    var start = 0;
+    for (final match in endings.allMatches(text)) {
+      final sentence = text.substring(start, match.end).trim();
+      if (sentence.isNotEmpty) result.add(sentence);
+      start = match.end;
+    }
+    final tail = text.substring(start).trim();
+    if (tail.isNotEmpty) result.add(tail);
+    return result;
+  }
+
   List<String> _splitPlainText(String body, int maxChars) {
     if (body.trim().isEmpty) return const <String>[];
     if (body.trim().length <= maxChars) return <String>[body.trim()];
@@ -185,6 +196,37 @@ class NovelTextParser {
         .toList(growable: false);
   }
 
+  // Match the backend's source segmentation, including quoted blocks and semicolons.
+  List<int> _sourceSegmentEnds(String text) {
+    const quotes = {'“': '”', '「': '」', '『': '』', '‘': '’', '"': '"'};
+    final stack = <String>[];
+    final ends = <int>[];
+    var start = 0;
+    void flush(int end) {
+      if (text.substring(start, end).trim().isNotEmpty) ends.add(end);
+      start = end;
+    }
+
+    for (var i = 0; i < text.length; i++) {
+      final char = text[i];
+      if (stack.isNotEmpty) {
+        if (char == stack.last) {
+          stack.removeLast();
+          if (stack.isEmpty) flush(i + 1);
+        } else if (quotes.containsKey(char)) {
+          stack.add(quotes[char]!);
+        }
+      } else if (quotes.containsKey(char)) {
+        flush(i);
+        stack.add(quotes[char]!);
+      } else if ('。！？!?；;\n'.contains(char)) {
+        flush(i + 1);
+      }
+    }
+    flush(text.length);
+    return ends;
+  }
+
   List<NovelSentence> _paginateStructuredSentences(
     List<NovelSentence> input,
   ) {
@@ -194,13 +236,37 @@ class NovelTextParser {
       final maxChars = item.isNarration
           ? maxNarrationCharsPerPage
           : maxDialogueCharsPerPage;
-      final pieces = _splitPlainText(item.text, maxChars);
+      final ends = _sourceSegmentEnds(item.text);
+      final exactRange = item.storySourceStartSegment >= 0 &&
+          ends.length == item.storySourceEndSegment - item.storySourceStartSegment + 1;
+      final pieces = <({String text, int segment})>[];
+      var offset = 0;
+      for (final sentence in splitReaderSentences(item.text)) {
+        final sentenceStart = item.text.indexOf(sentence, offset);
+        var sourceIndex = 0;
+        if (exactRange) {
+          sourceIndex = ends.indexWhere((end) => end > sentenceStart);
+        }
+        final segment = item.storySourceStartSegment < 0
+            ? -1
+            : item.storySourceStartSegment + math.max(0, sourceIndex).toInt();
+        for (final piece in _splitPlainText(sentence, maxChars)) {
+          pieces.add((text: piece, segment: segment));
+        }
+        offset = sentenceStart + sentence.length;
+      }
       if (pieces.isEmpty) continue;
       for (var i = 0; i < pieces.length; i++) {
         result.add(
           item.copyWith(
-            text: pieces[i],
+            text: pieces[i].text,
+            storyDisplaySegment: pieces[i].segment,
+            leadingNarration: i == 0 ? item.leadingNarration : '',
+            trailingNarration: i == pieces.length - 1 ? item.trailingNarration : '',
             sourceItemIndices: <int>[itemIndex],
+            // The final fragment completes the source range for the storyboard.
+            storySourceEndSegment:
+                i == pieces.length - 1 ? item.storySourceEndSegment : -1,
             // 预加载提示只需要附在最后一页，避免同一句分页时重复触发。
             preloadPortrait: i == pieces.length - 1 && item.preloadPortrait,
             nextSpeakerName:
@@ -216,6 +282,12 @@ class NovelTextParser {
       }
     }
     return result;
+  }
+
+  List<int> _unionSourceItems(List<int> a, List<int> b) {
+    if (a.isEmpty) return b;
+    if (b.isEmpty) return a;
+    return (<int>{...a, ...b}.toList()..sort());
   }
 
   List<NovelSentence> mergeNarrations(List<NovelSentence> input) {
@@ -242,6 +314,8 @@ class NovelTextParser {
           mergeNarrationMaxChars) {
         pending = pending!.copyWith(
           text: '${pending!.text}\n\n${item.text}',
+          storySourceEndSegment:
+              math.max(pending!.storySourceEndSegment, item.storySourceEndSegment),
           sourceItemIndices: _unionSourceItems(
             pending!.sourceItemIndices,
             item.sourceItemIndices,
@@ -281,203 +355,15 @@ class NovelTextParser {
         }.contains(type);
   }
 
-  bool _sameDialogueSpeaker(NovelSentence first, NovelSentence second) {
-    if (first.isNarration || second.isNarration) return false;
-    if (first.isProtagonist != second.isProtagonist) return false;
-    if (first.characterId.isNotEmpty && second.characterId.isNotEmpty) {
-      return first.characterId == second.characterId;
-    }
-    return first.speakerName.trim().isNotEmpty &&
-        first.speakerName.trim() == second.speakerName.trim();
-  }
-
-  int _readerCharCount(NovelSentence item) => item.readerText.runes.length;
-
-  /// 合并两个阅读句时，合并它们各自对应的后端 sentence_items 下标（去重、升序）。
-  List<int> _unionSourceItems(List<int> a, List<int> b) {
-    if (a.isEmpty) return b;
-    if (b.isEmpty) return a;
-    return (<int>{...a, ...b}.toList()..sort());
-  }
-
-  NovelSentence _combineSameSpeaker(
-    NovelSentence first,
-    NovelSentence second,
-  ) {
-    return first.copyWith(
-      text: <String>[first.text.trim(), second.text.trim()]
-          .where((value) => value.isNotEmpty)
-          .join('\n\n'),
-      trailingNarration: second.trailingNarration,
-      sourceItemIndices: _unionSourceItems(
-        first.sourceItemIndices,
-        second.sourceItemIndices,
-      ),
-      hasSpeech: first.hasSpeech || second.hasSpeech,
-      preloadPortrait: first.preloadPortrait || second.preloadPortrait,
-      nextSpeakerName: second.nextSpeakerName.isNotEmpty
-          ? second.nextSpeakerName
-          : first.nextSpeakerName,
-      nextCharacterId: second.nextCharacterId.isNotEmpty
-          ? second.nextCharacterId
-          : first.nextCharacterId,
-      nextPortraitUrl: second.nextPortraitUrl.isNotEmpty
-          ? second.nextPortraitUrl
-          : first.nextPortraitUrl,
-      nextAvatarUrl: second.nextAvatarUrl.isNotEmpty
-          ? second.nextAvatarUrl
-          : first.nextAvatarUrl,
-    );
-  }
-
-  NovelSentence _attachLeadingNarration(
-    NovelSentence dialogue,
-    NovelSentence narration,
-  ) {
-    final leading = <String>[
-      narration.readerText.trim(),
-      dialogue.leadingNarration.trim(),
-    ].where((value) => value.isNotEmpty).join('\n\n');
-    return dialogue.copyWith(
-      leadingNarration: leading,
-      sourceItemIndices: _unionSourceItems(
-        narration.sourceItemIndices,
-        dialogue.sourceItemIndices,
-      ),
-    );
-  }
-
-  NovelSentence _attachTrailingNarration(
-    NovelSentence dialogue,
-    NovelSentence narration,
-  ) {
-    final trailing = <String>[
-      dialogue.trailingNarration.trim(),
-      narration.readerText.trim(),
-    ].where((value) => value.isNotEmpty).join('\n\n');
-    return dialogue.copyWith(
-      trailingNarration: trailing,
-      sourceItemIndices: _unionSourceItems(
-        dialogue.sourceItemIndices,
-        narration.sourceItemIndices,
-      ),
-      preloadPortrait: dialogue.preloadPortrait || narration.preloadPortrait,
-      nextSpeakerName: narration.nextSpeakerName.isNotEmpty
-          ? narration.nextSpeakerName
-          : dialogue.nextSpeakerName,
-      nextCharacterId: narration.nextCharacterId.isNotEmpty
-          ? narration.nextCharacterId
-          : dialogue.nextCharacterId,
-      nextPortraitUrl: narration.nextPortraitUrl.isNotEmpty
-          ? narration.nextPortraitUrl
-          : dialogue.nextPortraitUrl,
-      nextAvatarUrl: narration.nextAvatarUrl.isNotEmpty
-          ? narration.nextAvatarUrl
-          : dialogue.nextAvatarUrl,
-    );
-  }
-
-  /// 把语义句组合成适合手机连续阅读的页面：
-  /// - 短旁白可以和紧接的一个角色对白同页；
-  /// - 同一角色的连续短对白尽量合并；
-  /// - 对白后的短旁白可留在同页；
-  /// - 不混合两个不同说话人，也不把未知的特殊事件类型塞进普通页；
-  /// - 流式末尾只有一小段旁白时先保留，等待下一块决定如何组合。
-  List<NovelSentence> _composeReaderPages(
-    List<NovelSentence> input, {
-    required bool isGenerating,
-  }) {
-    if (input.isEmpty) return input;
-    final pages = <NovelSentence>[];
-    var index = 0;
-
-    while (index < input.length) {
-      final item = input[index];
-
-      if (_isPackableNarration(item)) {
-        final narrationLength = _readerCharCount(item);
-        final hasDialogueAfter = index + 1 < input.length &&
-            !input[index + 1].isNarration;
-        if (hasDialogueAfter &&
-            narrationLength <= _leadingNarrationMaxChars &&
-            narrationLength + _readerCharCount(input[index + 1]) <=
-                _mixedPageMaxChars) {
-          var page = _attachLeadingNarration(input[index + 1], item);
-          index += 2;
-
-          while (index < input.length &&
-              _sameDialogueSpeaker(page, input[index]) &&
-              _readerCharCount(page) + _readerCharCount(input[index]) <=
-                  _sameSpeakerMaxChars) {
-            page = _combineSameSpeaker(page, input[index]);
-            index += 1;
-          }
-
-          if (index < input.length &&
-              _isPackableNarration(input[index]) &&
-              _readerCharCount(input[index]) <= _trailingNarrationMaxChars &&
-              _readerCharCount(page) + _readerCharCount(input[index]) <=
-                  _mixedPageMaxChars) {
-            page = _attachTrailingNarration(page, input[index]);
-            index += 1;
-          }
-          pages.add(page);
-          continue;
-        }
-
-        if (isGenerating &&
-            index == input.length - 1 &&
-            narrationLength < _holdShortNarrationChars) {
-          break;
-        }
-        pages.add(item);
-        index += 1;
-        continue;
-      }
-
-      if (!item.isNarration) {
-        var page = item;
-        index += 1;
-
-        while (index < input.length &&
-            _sameDialogueSpeaker(page, input[index]) &&
-            _readerCharCount(page) + _readerCharCount(input[index]) <=
-                _sameSpeakerMaxChars) {
-          page = _combineSameSpeaker(page, input[index]);
-          index += 1;
-        }
-
-        if (index < input.length &&
-            _isPackableNarration(input[index]) &&
-            _readerCharCount(input[index]) <= _trailingNarrationMaxChars &&
-            _readerCharCount(page) + _readerCharCount(input[index]) <=
-                _mixedPageMaxChars) {
-          page = _attachTrailingNarration(page, input[index]);
-          index += 1;
-        }
-        pages.add(page);
-        continue;
-      }
-
-      // 未知的特殊类型保持独立页面，作为天然的强制分页点。
-      pages.add(item);
-      index += 1;
-    }
-    return pages;
-  }
-
   List<NovelSentence> buildSentences({
     required NovelMessage? message,
     required bool isGenerating,
+    List<JsonMap> storyboardShots = const [],
   }) {
     if (message == null) return const <NovelSentence>[];
     if (message.sentenceItems.isNotEmpty) {
-      return _composeReaderPages(
-        mergeNarrations(
-          _paginateStructuredSentences(message.sentenceItems),
-        ),
-        isGenerating: isGenerating,
-      );
+      final pages = _paginateStructuredSentences(message.sentenceItems);
+      return isGenerating ? pages : _pairReaderParagraphs(pages, storyboardShots);
     }
     if (message.content.trim().isEmpty) return const <NovelSentence>[];
 
@@ -508,10 +394,66 @@ class NovelTextParser {
         );
       }
     }
-    return _composeReaderPages(
-      mergeNarrations(sentences),
-      isGenerating: isGenerating,
-    );
+    return _paginateStructuredSentences(sentences);
+  }
+
+  List<NovelSentence> _pairReaderParagraphs(
+    List<NovelSentence> sentences,
+    List<JsonMap> shots,
+  ) {
+    if (shots.isEmpty) return sentences;
+    int frameFor(NovelSentence sentence) {
+      final segment = sentence.storyDisplaySegment ?? -1;
+      var frame = 0;
+      for (final shot in shots) {
+        final checkpoint = intValue(
+          shot['reveal_after_segment'] ?? shot['source_segment_end'], -1,
+        );
+        if (checkpoint >= 0 && checkpoint <= segment) {
+          frame = math.max(frame, intValue(shot['shot_id'])).toInt();
+        }
+      }
+      return frame;
+    }
+
+    final pages = <NovelSentence>[];
+    for (final sentence in sentences) {
+      if (pages.isEmpty) {
+        pages.add(sentence);
+        continue;
+      }
+      final previous = pages.last;
+      final limit = sentence.isNarration
+          ? maxNarrationCharsPerPage
+          : maxDialogueCharsPerPage;
+      final sameSpeaker = previous.type == sentence.type &&
+          previous.speakerName == sentence.speakerName &&
+          previous.characterId == sentence.characterId &&
+          previous.isProtagonist == sentence.isProtagonist;
+      final sameUnknownSource = sentence.speakerName != '???' ||
+          previous.sourceItemIndices.first == sentence.sourceItemIndices.first;
+      if (!previous.hasMixedContent && !sentence.hasMixedContent &&
+          sameSpeaker && sameUnknownSource &&
+          !previous.text.contains('\n') && !sentence.text.contains('\n') &&
+          previous.text.length + sentence.text.length <= limit &&
+          frameFor(previous) > 0 && frameFor(previous) == frameFor(sentence)) {
+        pages[pages.length - 1] = previous.copyWith(
+          text: '${previous.text}\n${sentence.text}',
+          storySourceEndSegment: sentence.storySourceEndSegment,
+          sourceItemIndices: _unionSourceItems(
+            previous.sourceItemIndices, sentence.sourceItemIndices,
+          ),
+          preloadPortrait: sentence.preloadPortrait,
+          nextSpeakerName: sentence.nextSpeakerName,
+          nextCharacterId: sentence.nextCharacterId,
+          nextPortraitUrl: sentence.nextPortraitUrl,
+          nextAvatarUrl: sentence.nextAvatarUrl,
+        );
+      } else {
+        pages.add(sentence);
+      }
+    }
+    return pages;
   }
 
   List<String> scanLorebook(List<JsonMap> lorebook, String prompt) {

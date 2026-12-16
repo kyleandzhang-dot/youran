@@ -144,7 +144,7 @@ class NovelEndpointConfig {
   }
 }
 
-class HttpNovelBackend implements NovelBackend, NovelDeveloperContentBackend {
+class HttpNovelBackend implements NovelBackend, NovelDoorBackend, NovelRecycleBackend, NovelDeveloperContentBackend {
   HttpNovelBackend({
     required this.baseUrl,
     required this.tokenProvider,
@@ -256,6 +256,11 @@ class HttpNovelBackend implements NovelBackend, NovelDeveloperContentBackend {
     return _decodeResponse(response);
   }
 
+  Future<JsonMap> npcLaboratory(JsonMap command) async {
+    final result = await _send('POST', '/chat/npc-laboratory', body: command);
+    return asJsonMap(_dataOf(result));
+  }
+
   Future<dynamic> _send(
     String method,
     String path, {
@@ -362,6 +367,15 @@ class HttpNovelBackend implements NovelBackend, NovelDeveloperContentBackend {
     final currentClockPath = uri.replace(queryParameters:{...uri.queryParameters,'force_story_clock':'true'}).toString();
     final response = await _get(currentClockPath);
     return asJsonMap(_dataOf(response));
+  }
+
+  @override
+  Future<JsonMap> doorMove(String sessionId, String source, JsonMap door, String phase) async {
+    final path = endpoints.resolve(endpoints.sceneMoveIntent, sessionId: sessionId);
+    return asJsonMap(_dataOf(await _send('POST', path, body: {
+      'door_phase': phase, 'door_source': source,
+      'building_id': door['building'], 'target_scene_id': door['target'],
+    })));
   }
 
   @override
@@ -1472,6 +1486,13 @@ class HttpNovelBackend implements NovelBackend, NovelDeveloperContentBackend {
       taskId: cleanTaskId,
     );
     await _send('DELETE', path);
+  }
+
+  @override
+  Future<void> recycleItem(String sessionId, String scenarioId, String id, int count, int price) async {
+    await _send('POST','/novel/inventory/$scenarioId/recycle',body:{
+      'session_id':int.parse(sessionId),'item_id':id,'quantity':count,'expected_price':price,
+    });
   }
 
   @override

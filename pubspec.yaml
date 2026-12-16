@@ -8,6 +8,7 @@ environment:
   sdk: '>=3.10.0 <4.0.0'
 
 dependencies:
+  webview_flutter: 4.14.1
   web: ^1.1.2
   flutter:
     sdk: flutter
@@ -82,6 +83,7 @@ flutter:
     - shaders/procedural_vfx_post.frag
 
   assets:
+    - assets/tile/
     - assets/effects/scene_water_profiles.json
     - assets/images/
     - assets/images/item_models/

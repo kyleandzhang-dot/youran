@@ -1,0 +1,1 @@
+void setPreviewOrientation(bool landscape) {}

@@ -356,19 +356,19 @@ class NovelTimeOverlay extends StatelessWidget {
 
     return IgnorePointer(
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 900),
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero : const Duration(milliseconds: 2800),
         curve: Curves.easeInOutCubic,
-        color: tint,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: period == NovelTimePeriod.morning && !_isWetWeather
-                  ? Alignment.topLeft
-                  : Alignment.topCenter,
-              end: Alignment.bottomRight,
-              stops: const <double>[0, .48, 1],
-              colors: lightColors,
-            ),
+        // Animate tint AND gradient; the old child DecoratedBox snapped its
+        // night gradient even while the outer tint was still transitioning.
+        decoration: BoxDecoration(
+          color: tint,
+          gradient: LinearGradient(
+            begin: period == NovelTimePeriod.morning && !_isWetWeather
+                ? Alignment.topLeft : Alignment.topCenter,
+            end: Alignment.bottomRight,
+            stops: const <double>[0, .48, 1],
+            colors: lightColors,
           ),
         ),
       ),
@@ -989,6 +989,7 @@ class NovelWorldBackground extends StatefulWidget {
     this.fallbackAsset = '',
     this.storyboardMode = false,
     this.storyboardPanelIndex = -1,
+    this.storyboardGridRows = 2,
     this.characterPresent = false,
     this.isGenerating = false,
     this.weatherEffect = NovelWeatherEffect.none,
@@ -1003,6 +1004,7 @@ class NovelWorldBackground extends StatefulWidget {
   final String fallbackAsset;
   final bool storyboardMode;
   final int storyboardPanelIndex;
+  final int storyboardGridRows;
   final bool characterPresent;
   final bool isGenerating;
   final NovelWeatherEffect weatherEffect;
@@ -1011,6 +1013,20 @@ class NovelWorldBackground extends StatefulWidget {
 
   @override
   State<NovelWorldBackground> createState() => _NovelWorldBackgroundState();
+}
+
+class _NovelBackgroundCrop {
+  const _NovelBackgroundCrop(this.storyboardMode, this.panelIndex, this.gridRows);
+
+  factory _NovelBackgroundCrop.fromWidget(NovelWorldBackground value) =>
+      _NovelBackgroundCrop(value.storyboardMode, value.storyboardPanelIndex,
+          value.storyboardGridRows > 1 ? value.storyboardGridRows : 2);
+
+  final bool storyboardMode;
+  final int panelIndex;
+  final int gridRows;
+
+  String get key => '$storyboardMode:$panelIndex:$gridRows';
 }
 
 class _ResolvedNovelBackgroundImage {
@@ -1031,6 +1047,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   static String _stickySuccessfulRemoteUrl = '';
   static bool _stickySuccessfulUseOriginalNetworkUrl = false;
   static DateTime? _stickySuccessfulAt;
+  static _NovelBackgroundCrop? _stickySuccessfulCrop;
   static const Duration _stickySuccessfulTtl = Duration(minutes: 30);
 
   late final AnimationController _motionController;
@@ -1040,6 +1057,9 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   // 真正显示在屏幕上的 source key：新图完整解码后才更新，避免切图黑屏。
   // 对正式剧情它就是 URL / asset；对开发者本地图则是 memory:<cacheKey>。
   late String _displayedUrl;
+  _NovelBackgroundCrop? _displayedCropStore;
+  _NovelBackgroundCrop get _displayedCrop =>
+      _displayedCropStore ??= _NovelBackgroundCrop.fromWidget(widget);
   Uint8List? _displayedMemoryBytes;
   // CDN resize 变体偶发失败时，当前成功画面可锁定为原始 URL。
   // 只有下一张图片确认解码成功后才会更新这组 displayed 状态。
@@ -1092,7 +1112,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
           defaultTargetPlatform == TargetPlatform.android);
 
   bool get _parallaxReady =>
-      !widget.storyboardMode &&
+      !_displayedCrop.storyboardMode &&
       _depthParallaxSupported &&
       _depthSourceKey == _displayedUrl.trim() &&
       _parallaxShader != null &&
@@ -1127,17 +1147,20 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   void _rememberSuccessfulRemote(
     String value, {
     required bool useOriginalNetworkUrl,
+    _NovelBackgroundCrop? crop,
   }) {
     final clean = value.trim();
     if (!_isRemoteSource(clean)) return;
     _stickySuccessfulRemoteUrl = clean;
     _stickySuccessfulUseOriginalNetworkUrl = useOriginalNetworkUrl;
     _stickySuccessfulAt = DateTime.now();
+    _stickySuccessfulCrop = crop ?? _displayedCrop;
   }
 
   void _restoreStickyRemoteIfNeeded(String requested) {
     if (requested.trim().isNotEmpty || !_hasFreshStickyRemote) return;
     _displayedUrl = _stickySuccessfulRemoteUrl;
+    _displayedCropStore = _stickySuccessfulCrop ?? _NovelBackgroundCrop.fromWidget(widget);
     _displayedMemoryBytes = null;
     _displayedUseOriginalNetworkUrl = _stickySuccessfulUseOriginalNetworkUrl;
     debugPrint(
@@ -1154,6 +1177,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     );
     final requestedSource = _sourceKeyForWidget(widget);
     _displayedUrl = requestedSource;
+    _displayedCropStore = _NovelBackgroundCrop.fromWidget(widget);
     _displayedMemoryBytes = widget.memoryBytes;
     _restoreStickyRemoteIfNeeded(requestedSource);
     final shownAtStart = _displayedUrl.trim();
@@ -1221,6 +1245,12 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     super.didUpdateWidget(oldWidget);
     final next = _sourceKeyForWidget(widget);
     final previous = _sourceKeyForWidget(oldWidget);
+    _displayedCropStore ??= _NovelBackgroundCrop.fromWidget(oldWidget);
+    // A pending replacement owns no pixels yet. Keep the decoded image's crop
+    // until that replacement commits; same-image page changes are immediate.
+    if (next == _displayedUrl) {
+      _displayedCropStore = _NovelBackgroundCrop.fromWidget(widget);
+    }
     if (next != previous) {
       unawaited(_preloadThenSwap(next, widget.memoryBytes));
     }
@@ -1267,7 +1297,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   }
 
   void _syncLegacyBackgroundMotion() {
-    if (_animationsDisabled || _parallaxReady || widget.storyboardMode) {
+    if (_animationsDisabled || _parallaxReady || _displayedCrop.storyboardMode) {
       _motionController.stop();
       if (_animationsDisabled) _motionController.value = .5;
       return;
@@ -1564,6 +1594,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
       if (thumbError == null) {
         setState(() {
           _displayedUrl = nextValue;
+          _displayedCropStore = _NovelBackgroundCrop.fromWidget(widget);
           _displayedMemoryBytes = memoryBytes;
           _displayedUseOriginalNetworkUrl = false;
           _displayedThumbOnly = true;
@@ -1625,6 +1656,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
 
     setState(() {
       _displayedUrl = value;
+      _displayedCropStore = _NovelBackgroundCrop.fromWidget(widget);
       _displayedMemoryBytes = memoryBytes;
       _displayedUseOriginalNetworkUrl = false;
       _displayedThumbOnly = false;
@@ -1746,7 +1778,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     if (!_depthParallaxSupported || !mounted) return;
     if (_displayedThumbOnly) return; // 小图阶段不跑深度，完整图就绪后再跑
 
-    if (widget.storyboardMode) {
+    if (_displayedCrop.storyboardMode) {
       // A storyboard is already a composed cinematic frame. Depth-based motion can
       // tear silhouettes, hands and hair away from their intended contact points.
       // Keep it flat and let the existing fade/scale transition provide motion.
@@ -2022,8 +2054,10 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     final value = _displayedUrl;
     // Outgoing switcher children must retain their own cell, including when a
     // LayoutBuilder rebuilds them halfway through the next frame's transition.
-    final storyboardMode = widget.storyboardMode;
-    final panelIndex = widget.storyboardPanelIndex;
+    final crop = _displayedCrop;
+    final storyboardMode = crop.storyboardMode;
+    final panelIndex = crop.panelIndex;
+    final gridRows = crop.gridRows;
     final thumbOnly = _displayedThumbOnly;
     final provider = _providerFor(
       value,
@@ -2042,6 +2076,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
           _rememberSuccessfulRemote(
             value,
             useOriginalNetworkUrl: _displayedUseOriginalNetworkUrl,
+            crop: crop,
           );
         }
         if (storyboardMode && panelIndex >= 0) {
@@ -2052,12 +2087,12 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
                 return OverflowBox(
                   alignment: Alignment(
                     index.isEven ? -1 : 1,
-                    index < 2 ? -1 : 1,
+                    -1 + 2 * (index ~/ 2) / (gridRows - 1),
                   ),
                   minWidth: box.maxWidth * 2,
                   maxWidth: box.maxWidth * 2,
-                  minHeight: box.maxHeight * 2,
-                  maxHeight: box.maxHeight * 2,
+                  minHeight: box.maxHeight * gridRows,
+                  maxHeight: box.maxHeight * gridRows,
                   child: child,
                 );
               },
@@ -2139,7 +2174,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   Widget _buildFlatImageLayer() {
     return AnimatedSwitcher(
       duration: Duration(
-        milliseconds: widget.storyboardMode
+        milliseconds: _displayedCrop.storyboardMode
             ? 650
             : (_lowPowerEffects ? 800 : 1500),
       ),
@@ -2148,8 +2183,8 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
       transitionBuilder: (child, animation) {
         final isIncoming =
             child.key ==
-            ValueKey<String>('$_displayedUrl:${widget.storyboardPanelIndex}');
-        if (isIncoming && widget.storyboardMode) {
+            ValueKey<String>('$_displayedUrl:${_displayedCrop.key}');
+        if (isIncoming && _displayedCrop.storyboardMode) {
           return FadeTransition(opacity: animation, child: child);
         }
         if (isIncoming) {
@@ -2165,8 +2200,8 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
         return child;
       },
       child: SizedBox.expand(
-        key: ValueKey<String>('$_displayedUrl:${widget.storyboardPanelIndex}'),
-        child: widget.storyboardMode ? _buildComicPresentation() : _image(),
+        key: ValueKey<String>('$_displayedUrl:${_displayedCrop.key}'),
+        child: _displayedCrop.storyboardMode ? _buildComicPresentation() : _image(),
       ),
     );
   }
@@ -2292,7 +2327,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
     // 现在只留极轻的空气柔化；手机低功耗路径本身不会执行 ImageFiltered。
     final blur = widget.characterPresent ? .65 : 0.0;
 
-    final rawBackgroundLayer = widget.storyboardMode
+    final rawBackgroundLayer = _displayedCrop.storyboardMode
         ? _buildFlatImageLayer()
         : _parallaxReady
         ? _buildParallaxSurface(blur)

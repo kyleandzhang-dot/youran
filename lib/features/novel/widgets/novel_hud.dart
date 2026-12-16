@@ -46,6 +46,7 @@ class NovelTopHud extends StatelessWidget {
     // 直接读取 Controller 现有 storyClock，不新增 NovelTopHud 构造参数。
     final storyClock = controller.storyClock;
     final showStoryTime = controller.desktopMode &&
+        MediaQuery.orientationOf(context) == Orientation.landscape &&
         controller.storyStarted &&
         !controller.isCinematic &&
         MediaQuery.viewInsetsOf(context).bottom <= 0 &&
@@ -280,11 +281,11 @@ class NovelQuickItemBar extends StatelessWidget {
       height: axis == Axis.vertical ? 386 : 78,
       child: LayoutBuilder(builder: (context, constraints) {
         final width = constraints.hasBoundedWidth ? constraints.maxWidth : 408.0;
-        final gap = axis == Axis.vertical || width < 300 ? 10.0 : 12.0;
+        final gap = axis == Axis.vertical ? 6.0 : width < 300 ? 10.0 : 12.0;
         final slotWidth = axis == Axis.vertical
             ? math.min(56.0, width)
             : math.max(20.0, (width - gap * 5) / 6);
-        final slotCount = math.max(6, physical.length);
+        final slotCount = math.max(axis == Axis.vertical ? ((constraints.maxHeight + gap) / (slotWidth + gap)).round() : 6, physical.length);
         return ListView.separated(
           padding: EdgeInsets.zero,
           scrollDirection: axis,
@@ -2047,15 +2048,15 @@ class NovelSurvivalIndicators extends StatelessWidget {
     // Two columns keep four readable labels within the existing top bar height.
     return FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Row(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
       Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Tooltip(message:'每天饱食下降70%；0%开始缓慢扣血',child:line('饱食','${satiety.round()}%',warning:ready&&satiety<20)),
+        Tooltip(message:'清醒时每游戏日消耗35点饱食，睡7小时消耗15点，归零后开始扣血',child:line('饱食','${satiety.round()}%',warning:ready&&satiety<20)),
         const SizedBox(height:3),
-        Tooltip(message:'100%不渴，0%缺水；每天水分下降50%',child:line('水分','${water.round()}%',warning:ready&&water<20)),
+        Tooltip(message:'每游戏日消耗25点水分，归零时缺水',child:line('水分','${water.round()}%',warning:ready&&water<20)),
       ]),
       const SizedBox(width:8),
       Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
         line('体温','${body.toStringAsFixed(1)}°C',warning:ready&&(body<35.5||body>38)),
         const SizedBox(height:3),
-        Tooltip(message:'蹲下休息最多补到50%，睡7小时恢复100%；耗尽时移速20%',child:line('体力','${stamina.round()}%',warning:ready&&stamina<20)),
+        Tooltip(message:'行走每游戏小时消耗6点体力，蹲下最多补到50%，睡7小时恢复100%，耗尽时移速20%',child:line('体力','${stamina.round()}%',warning:ready&&stamina<20)),
       ]),
     ]));
   }

@@ -52,6 +52,9 @@ class NovelDeveloperPreviewActions {
     required this.previewNarrationStyles,
     this.recognizeAndAcquireContent,
     this.testGeneratedOpponent,
+    this.restoreStatus,
+    this.openNpcWorld,
+    this.testSceneNpcs,
   });
 
   final NovelWeatherEffect? Function() weatherOverride;
@@ -95,6 +98,9 @@ class NovelDeveloperPreviewActions {
   final Future<void> Function() previewDamage;
   final Future<void> Function() previewDamageCritical;
   final Future<void> Function() previewRecovery;
+  final Future<void> Function()? restoreStatus;
+  final Future<void> Function()? openNpcWorld;
+  final Future<void> Function()? testSceneNpcs;
   final Future<void> Function() previewRisk;
 
   // 正文（旁白层）正则标记样式预览：把 （）* 【】 [] "" 全部标记的实际渲染
@@ -127,6 +133,8 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
   final TextEditingController _opponentNameController = TextEditingController();
   final TextEditingController _opponentDescriptionController =
       TextEditingController();
+  bool _restoring = false;
+  String _restoreResult = "";
   bool _recognizingContent = false;
   bool _startingOpponentBattle = false;
   bool _pickingBackground = false;
@@ -403,6 +411,45 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
             ),
           ),
           const SizedBox(height: 18),
+          if (actions.testSceneNpcs != null) ...[
+            const _DeveloperSectionTitle(title: 'NPC 测试 · 雨中荷塘',
+              subtitle: '第二场景 · 三位固定角色 · 本地模型。每次进入重新生成，不写入主线存档。'),
+            FilledButton.icon(
+              icon: const Icon(Icons.people_outline),
+              label: const Text('生成并进入测试关卡'),
+              onPressed: actions.testSceneNpcs,
+            ),
+            const SizedBox(height: 18),
+          ],
+          if (actions.openNpcWorld != null) ...[
+            const _DeveloperSectionTitle(title: 'NPC 观察世界', subtitle: '独立存档 · 无主线剧情 · 观察移动、交谈、交易与招聘'),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.travel_explore, size: 18),
+              label: const Text('进入观察世界'),
+              onPressed: actions.openNpcWorld,
+            ),
+            const SizedBox(height: 18),
+          ],
+          if (actions.restoreStatus != null) ...[
+            const _DeveloperSectionTitle(title: '角色状态', subtitle: '恢复生命、饱食、水分和体力，体温恢复至 37°C，直接写入当前存档'),
+            FilledButton.icon(
+              icon: const Icon(Icons.health_and_safety_outlined),
+              label: Text(_restoring ? '恢复中…' : '一键恢复状态'),
+              onPressed: _restoring ? null : () async {
+                setState(() { _restoring = true; _restoreResult = ''; });
+                try {
+                  await actions.restoreStatus!();
+                  if (mounted) setState(() => _restoreResult = '角色状态已恢复');
+                } catch (error) {
+                  if (mounted) setState(() => _restoreResult = '恢复失败，请检查服务是否已开启开发者工具或稍后重试');
+                } finally {
+                  if (mounted) setState(() => _restoring = false);
+                }
+              },
+            ),
+            if (_restoreResult.isNotEmpty) Text(_restoreResult),
+            const SizedBox(height: 18),
+          ],
           _DeveloperFoldHeader(
             title: '生成 / 数据',
             subtitle: '识别并获取 · 测试对手',

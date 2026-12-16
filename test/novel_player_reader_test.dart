@@ -79,6 +79,45 @@ void main() {
       controller.dispose();
     });
   }
+  test('final Speaker snapshot corrects streamed narration without storyboard metadata', () async {
+    final backend=_Backend(); final controller=make(backend);
+    final pending=controller.sendPlayerMessage('继续');
+    backend.events.add(const NovelStreamEvent(type:NovelStreamEventType.speakerSentence,
+      messageId:'10',sentenceItems:[NovelSentence(text:'跟我来。',type:'narration',
+        storySourceStartSegment:0,storySourceEndSegment:0)],raw:{'sentence_index':0}));
+    await Future<void>.delayed(Duration.zero);
+    backend.events.add(const NovelStreamEvent(type:NovelStreamEventType.messageSaved,
+      messageId:'10',content:'跟我来。',sentenceItems:[NovelSentence(text:'跟我来。',type:'dialogue',
+        speakerName:'老郑',characterId:'6',storySourceStartSegment:0,storySourceEndSegment:0)]));
+    await backend.events.close(); await pending;
+    expect(controller.sentences.last.isNarration,isFalse);
+    expect(controller.sentences.last.speakerName,'老郑');
+    controller.dispose();
+  });
+  testWidgets('spoken dialogue retains speaker bubble while narration stays a subtitle', (tester) async {
+    final backend=_Backend(); final controller=make(backend);
+    controller.tts.setEnabled(true);
+    controller.sentences=const [NovelSentence(text:'比想象中空。',type:'dialogue',speakerName:'廖志玲',characterId:'5')];
+    final input=TextEditingController(); final focus=FocusNode();
+    Future<void> show() async {
+      await tester.pumpWidget(MaterialApp(home:Scaffold(body:NovelDialogPanel(
+        controller:controller,textController:input,focusNode:focus,
+        onSend:(_){},onContinue:(){},onForceContinue:(){},onOpenChoices:(){},
+        onOpenInventory:(){},onOpenCharacters:(){},onOpenJourney:(){},onRevert:(){},onOpenPortrait:(){},
+      ))));
+      await tester.pump(); await tester.pump(const Duration(seconds:1));
+    }
+    await show();
+    expect(find.byKey(const ValueKey('novel-tts-speaker')),findsOneWidget);
+    expect(find.text('廖志玲'),findsOneWidget);
+    expect(find.text('比想象中空。'),findsOneWidget);
+    controller.sentences=const [NovelSentence(text:'她走到窗边。',type:'narration')];
+    await tester.pumpWidget(const SizedBox()); await show();
+    expect(find.byKey(const ValueKey('novel-tts-speaker')),findsNothing);
+    expect(find.text('她走到窗边。'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();input.dispose();focus.dispose();await backend.events.close();
+  });
   test('restored history shows original input but hides system commands and duplicate model echoes', () async {
     final backend=_Backend(); final controller=make(backend);
     for (final command in [false,true]) {

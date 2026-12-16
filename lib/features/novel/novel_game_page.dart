@@ -12,11 +12,16 @@ import '../../game_shell.dart';
 import '../../dream_theme.dart';
 import '../../api/user_api.dart';
 import 'novel_ending_page.dart';
+import 'preview_orientation_stub.dart'
+    if (dart.library.js_interop) 'preview_orientation_web.dart';
+import 'npc_laboratory.dart';
+import 'npc_pond_preview.dart';
 import 'novel_backend.dart';
 import 'novel_game_controller.dart';
 import 'novel_scene_proximity.dart';
 import 'novel_scene_idle.dart';
 import 'novel_image_provider.dart';
+import 'novel_shop_view.dart';
 import 'novel_display_mode.dart';
 import 'http_novel_backend.dart';
 import 'novel_models.dart';
@@ -108,9 +113,12 @@ class _NovelGamePageState extends State<NovelGamePage>
   int _seenPlayerNavigationRevision = 0;
   DateTime? _lastWorldClockRequest;
 
+  bool _npcWorldOpen = false;
+
   void _syncOnlineWorldClock() {
     if (!mounted) return;
     final active =
+        !_npcWorldOpen &&
         controller.isInitialized &&
         controller.storyStarted &&
         _primaryTab == _NovelPrimaryTab.story &&
@@ -147,6 +155,7 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   bool _entryModeHydrated = false;
   bool _explorationSceneLoaded = false;
+  bool _nativeSceneWeatherActive=false;
 
   bool _openingOpen = false;
   bool _fateOpen = false;
@@ -267,7 +276,9 @@ class _NovelGamePageState extends State<NovelGamePage>
       if (!mounted) return;
       final snapshot = controller.sceneSpatialSnapshot;
       final available =
+          !_npcWorldOpen &&
           _joystickTouched &&
+          stringValue(controller.sceneMapPayload['shop_mode']).isEmpty &&
           _explorationSceneLoaded &&
           _primaryTab == _NovelPrimaryTab.story &&
           controller.canExploreScene &&
@@ -394,8 +405,31 @@ class _NovelGamePageState extends State<NovelGamePage>
     }
   }
 
+  int _seenSceneCompletion = 0;
+
   void _onControllerChanged() {
     if (!mounted) return;
+    if (_seenSceneCompletion != controller.sceneCompletionRevision) {
+      _seenSceneCompletion = controller.sceneCompletionRevision;
+      if (_joystickTouched) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_joystickTouched) return;
+          final goal = controller.currentGoal;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(controller.currentGoalEnded
+                ? '目标完成，故事已完结'
+                : goal.isEmpty ? '目标完成' : '目标完成 · 新目标  $goal'),
+            duration: const Duration(seconds: 6),
+            action: SnackBarAction(
+              label: '查看剧情',
+              onPressed: () {
+                if (mounted) _showMainView(exploring: false);
+              },
+            ),
+          ));
+        });
+      }
+    }
     if (_seenPlayerNavigationRevision != controller.playerNavigationRevision) {
       _seenPlayerNavigationRevision = controller.playerNavigationRevision;
       // Only an accepted player entry opens the CG reader; NPC travel does not.
@@ -989,17 +1023,35 @@ class _NovelGamePageState extends State<NovelGamePage>
     _requestStoryInputFocusAfterFrame();
   }
 
+  Future<void> _offerStoryAction(JsonMap result) async {
+    final input = stringValue(result['story_input']).trim();
+    if (!mounted || input.isEmpty) return;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('进入剧情处理这个行动？'),
+        content: Text('$input\n\n行动尚未执行。进入剧情后可能生成插画。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('继续探索')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('进入剧情')),
+        ],
+      ),
+    );
+    if (!mounted || proceed != true) return;
+    _showMainView(exploring: false);
+    await controller.sendPlayerMessage(input);
+  }
+
   Future<void> _useReferencedItem(String text, String targetId) async {
     try {
       final result = await controller.performSceneInteraction(
-        action: 'use',
+        action: targetId != 'self' && text.trim().isEmpty ? 'offer' : 'use',
         targetId: targetId,
         message: text,
         itemId: controller.interactionItem?.id ?? '',
       );
       if (!mounted) return;
-      if (result['trigger_story'] == true)
-        setState(() => _joystickTouched = false);
+      if (result['trigger_story'] == true) await _offerStoryAction(result);
       final summary = stringValue(result['summary']);
       if (summary.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1124,9 +1176,7 @@ class _NovelGamePageState extends State<NovelGamePage>
               message: text,
               itemId: controller.interactionItem?.id ?? '',
             )
-            .then((_) {
-              if (mounted) setState(() => _joystickTouched = false);
-            })
+            .then(_offerStoryAction)
             .catchError((Object error) {
               if (mounted) {
                 _inputController.text = text;
@@ -1147,8 +1197,7 @@ class _NovelGamePageState extends State<NovelGamePage>
           )
           .then((result) {
             if (!mounted) return;
-            if (result['trigger_story'] == true)
-              setState(() => _joystickTouched = false);
+
             if (result['channel'] == 'story' &&
                 controller.lastError.isNotEmpty &&
                 _inputController.text.isEmpty) {
@@ -1499,6 +1548,14 @@ class _NovelGamePageState extends State<NovelGamePage>
             controller.previewDeveloperFeedback('damage'),
         previewDamageCritical: () async =>
             controller.previewDeveloperFeedback('damage_critical'),
+        testSceneNpcs: controller.backend is! HttpNovelBackend ? null : () => _openNpcTest(true),
+        openNpcWorld: controller.backend is! HttpNovelBackend ? null : () => _openNpcTest(false),
+        restoreStatus: () async {
+          if (controller.isGenerating || controller.isSurvivalActionBusy) {
+            throw StateError('请等待当前操作完成');
+          }
+          await controller.performSurvivalAction('developer_restore');
+        },
         previewRecovery: () async =>
             controller.previewDeveloperFeedback('recovery'),
         previewRisk: () async => controller.previewDeveloperFeedback('risk'),
@@ -1507,6 +1564,23 @@ class _NovelGamePageState extends State<NovelGamePage>
             controller.recognizeAndAcquireDeveloperContent,
         testGeneratedOpponent: _previewGeneratedOpponent,
       );
+
+  Future<void> _openNpcTest(bool pond) async {
+    if (_npcWorldOpen || !mounted) return;
+    _npcWorldOpen = true;
+    try {
+      _syncOnlineWorldClock();
+      final request = (controller.backend as HttpNovelBackend).npcLaboratory;
+      await Navigator.of(context, rootNavigator: true).push<void>(
+        MaterialPageRoute(builder: (_) => pond
+            ? NpcPondPreview(request: request)
+            : NpcLaboratory(request: request)),
+      );
+    } finally {
+      _npcWorldOpen = false;
+      if (mounted) _syncOnlineWorldClock();
+    }
+  }
 
   Future<void> _setWeatherPreviewOverride(NovelWeatherEffect? effect) async {
     if (!mounted) return;
@@ -1552,6 +1626,7 @@ class _NovelGamePageState extends State<NovelGamePage>
     _inputFocusNode.unfocus();
     FocusManager.instance.primaryFocus?.unfocus();
 
+    setPreviewOrientation(immersiveMode);
     if (controller.desktopMode == immersiveMode) return;
 
     controller.setDisplayMode(
@@ -1794,6 +1869,7 @@ class _NovelGamePageState extends State<NovelGamePage>
           backend: controller.backend,
           controller: controller,
           timePeriod: _timePreviewOverride,
+          weatherOverride:_activeWeatherEffect,
           sessionId: controller.sessionId,
           initialSceneName: initialSceneName,
         ),
@@ -2881,6 +2957,11 @@ class _NovelGamePageState extends State<NovelGamePage>
                       controller: controller,
                       timePeriod: _timePreviewOverride,
                       showWeather: false,
+                      weatherOverride:_activeWeatherEffect,
+                      nativeWeatherEnabled:_weatherPreviewOverride!=null||controller.settings.weatherEffectsEnabled,
+                      onNativeWeatherChanged:(active){
+                        if(mounted && _nativeSceneWeatherActive!=active)setState(()=>_nativeSceneWeatherActive=active);
+                      },
                       onSceneLoadedChanged: (loaded) {
                         if (mounted && _explorationSceneLoaded != loaded) {
                           setState(() => _explorationSceneLoaded = loaded);
@@ -2926,6 +3007,11 @@ class _NovelGamePageState extends State<NovelGamePage>
                       },
                     ),
 
+                    Positioned.fill(child: ValueListenableBuilder<bool>(
+                      valueListenable: novelMapEditorVisible,
+                      builder: (_, editing, hud) => Offstage(offstage: editing, child: hud),
+                      child: Stack(fit: StackFit.expand, children: [
+                    if (!isExploring)
                     IgnorePointer(
                       ignoring: isExploring,
                       child: AnimatedOpacity(
@@ -2946,7 +3032,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                       ),
                     ),
 
-                    if (novelStoryboardEnabled || hasBackgroundPreview)
+                    if (!isExploring && (novelStoryboardEnabled || hasBackgroundPreview))
                       IgnorePointer(
                         child: RepaintBoundary(
                           child: AnimatedOpacity(
@@ -2974,7 +3060,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                       ),
 
                     // One weather layer above every visual background, below interactive UI.
-                    if ((_explorationSceneLoaded ||
+                    if (!_nativeSceneWeatherActive && (_explorationSceneLoaded ||
                             hasBackgroundPreview ||
                             hasDialogueBackground) &&
                         (_weatherPreviewOverride != null ||
@@ -3001,6 +3087,10 @@ class _NovelGamePageState extends State<NovelGamePage>
                           );
                           final compact = viewport.compactChrome;
                           final shortWide = viewport.shortWide;
+                          final railSpace = math.max(1.0, constraints.maxHeight - 148);
+                          final railCount = railSpace >= 278 ? 5 : railSpace >= 174 ? 4 : 3;
+                          final railSize = ((railSpace - (railCount - 1) * 6) / railCount)
+                              .clamp(36.0, railCount == 5 ? 48.0 : 44.0).toDouble();
                           final sceneArrivalTitle =
                               _sceneArrivalPreviewTitle ??
                               controller.locationTitle;
@@ -3295,20 +3385,14 @@ class _NovelGamePageState extends State<NovelGamePage>
                                   !_endingOpen &&
                                   !controller.isGenerating)
                                 Positioned(
-                                  top: 100,
-                                  bottom: 100,
-                                  right: compact ? 52 : 66,
-                                  width: 52,
+                                  top: 70,
+                                  bottom: 78,
+                                  right: 54,
+                                  width: railSize,
                                   child: Align(
                                     alignment: Alignment.centerRight,
                                     child: SizedBox(
-                                      height: math.min(
-                                        362,
-                                        math.max(
-                                          1,
-                                          constraints.maxHeight - 200,
-                                        ),
-                                      ),
+                                      height: railCount * railSize + (railCount - 1) * 6,
                                       child: NovelQuickItemBar(
                                         axis: Axis.vertical,
                                         items: controller.inventory.storyItems,
@@ -3410,7 +3494,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                             ),
                           ),
 
-                    if (showBottomNav && _primaryTab != _NovelPrimaryTab.inventory)
+                    if (showBottomNav)
                       Positioned(
                         right: 0,
                         bottom: 0,
@@ -3610,13 +3694,22 @@ class _NovelGamePageState extends State<NovelGamePage>
                         onCancel: controller.cancelSleep,
                       ),
                     ),
+                      ]),
+                    )),
                   ],
                 ),
               );
 
               final sizedGame = MediaQuery(
                 data: effectiveMedia,
-                child: gameScaffold,
+                child: explorationActive && stringValue(controller.sceneMapPayload['shop_mode']).isNotEmpty
+                    ? NovelShopView(
+                        key: ValueKey(controller.sceneMap.currentSceneId),
+                        game: controller,
+                        people: _resolvedTalkTargets,
+                        onLeave: () => _showMainView(exploring: false),
+                      )
+                    : gameScaffold,
               );
 
               if (previewingPhoneOnDesktop) {
@@ -3900,6 +3993,12 @@ class _NovelPreviewButton extends StatelessWidget {
   }
 }
 
+@visibleForTesting
+Widget novelStoryboardStageForTesting(NovelGameController controller) =>
+    _NovelStoryboardStage(controller: controller, fallbackAsset: '',
+      weatherEffect: NovelWeatherEffect.none, timePeriod: NovelTimePeriod.noon,
+      parallaxStrength: 0);
+
 class _NovelStoryboardStage extends StatefulWidget {
   const _NovelStoryboardStage({
     required this.controller,
@@ -3926,12 +4025,17 @@ class _NovelStoryboardStage extends StatefulWidget {
 }
 
 class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
+  void _onStoryboardChanged() {
+    if (!mounted) return;
+    _scheduleVisualSync();
+  }
   final Set<String> _preloadedUrls = <String>{};
   String _stageSessionKey = '';
 
   Set<String>? _preloadingUrlsStore;
   String? _displayedStoryboardUrlStore;
   int _displayedStoryboardPanelIndex = -1;
+  int? _displayedStoryboardGridRows;
   String? _displayedStoryboardTurnIdStore;
   int? _promoteTokenStore;
   String? _promotingUrlStore;
@@ -3965,6 +4069,7 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
     super.initState();
     _stageSessionKey = _sessionKey;
     _displayedStoryboardTurnId = widget.controller.currentStoryboardTurnId;
+    widget.controller.addListener(_onStoryboardChanged);
   }
 
   @override
@@ -3976,6 +4081,9 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
   @override
   void didUpdateWidget(covariant _NovelStoryboardStage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    oldWidget.controller.removeListener(_onStoryboardChanged);
+    widget.controller.removeListener(_onStoryboardChanged);
+    widget.controller.addListener(_onStoryboardChanged);
     if (_stageSessionKey != _sessionKey) {
       _stageSessionKey = _sessionKey;
       _promoteToken += 1;
@@ -3990,11 +4098,19 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
     _scheduleVisualSync();
   }
 
+  bool? _visualSyncScheduledStore;
+
   void _scheduleVisualSync() {
+    if (_visualSyncScheduledStore == true) return;
+    _visualSyncScheduledStore = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _visualSyncScheduledStore = false;
       if (!mounted) return;
       _syncVisualState();
     });
+    // Network/decode callbacks can arrive while the scheduler is idle.
+    // A post-frame callback alone does not request a frame.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _syncVisualState() {
@@ -4035,6 +4151,16 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
       return;
     }
 
+    if (preferredCandidate.isNotEmpty && preferredCandidate == _displayedStoryboardUrl) {
+      final panel = controller.currentStoryboardPanelIndex;
+      final rows = controller.currentStoryboardGridRows;
+      if (panel != _displayedStoryboardPanelIndex || rows != _displayedStoryboardGridRows) {
+        setState(() {
+          _displayedStoryboardPanelIndex = panel;
+          _displayedStoryboardGridRows = rows;
+        });
+      }
+    }
     _schedulePreload();
   }
 
@@ -4112,6 +4238,12 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
       return;
     }
 
+    final latestCandidate = widget.controller.currentStoryboardDisplayCandidateUrl.trim();
+    if (latestCandidate.isNotEmpty && latestCandidate != clean) {
+      if (_promotingUrl == clean) _promotingUrl = '';
+      _scheduleVisualSync();
+      return;
+    }
     if (_promotingUrl == clean) _promotingUrl = '';
     debugPrint(
       '[NovelImageTiming] storyboard promoted ms=${watch.elapsedMilliseconds}',
@@ -4121,6 +4253,8 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
     _preloadingUrls.remove(clean);
     setState(() {
       _displayedStoryboardUrl = clean;
+      _displayedStoryboardPanelIndex = widget.controller.currentStoryboardPanelIndex;
+      _displayedStoryboardGridRows = widget.controller.currentStoryboardGridRows;
       _displayedStoryboardTurnId = widget.controller.currentStoryboardTurnId
           .trim();
     });
@@ -4163,6 +4297,12 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
   }
 
   @override
+  void dispose() {
+    widget.controller.removeListener(_onStoryboardChanged);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final previewBytes = widget.backgroundPreviewBytes;
@@ -4178,9 +4318,6 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
       return const SizedBox.expand();
     }
 
-    if (displayedStoryboardUrl == controller.currentStoryboardDisplayCandidateUrl) {
-      _displayedStoryboardPanelIndex = controller.currentStoryboardPanelIndex;
-    }
     final Widget visual = NovelWorldBackground(
       url: hasMemoryPreview ? '' : selectedUrl,
       memoryBytes: hasMemoryPreview ? previewBytes : null,
@@ -4192,6 +4329,7 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
           previewUrl.isEmpty &&
           displayedStoryboardUrl.isNotEmpty,
       storyboardPanelIndex: _displayedStoryboardPanelIndex,
+      storyboardGridRows: _displayedStoryboardGridRows ?? 2,
       characterPresent: false,
       isGenerating: controller.isGenerating,
       weatherEffect: widget.weatherEffect,

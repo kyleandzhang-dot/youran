@@ -11,15 +11,23 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final data = await tester.runAsync(() => rootBundle.load('assets/images/novel/ranmai_opening_flux31.png'));
-    for (var index = 0; index < 4; index++) {
+    for (var index = 0; index < 8; index++) {
       await tester.pumpWidget(MaterialApp(home: Scaffold(body: NovelWorldBackground(
         url: '', memoryBytes: data!.buffer.asUint8List(), memoryCacheKey: 'comic-test',
-        storyboardMode: true, storyboardPanelIndex: index,
+        storyboardMode: true, storyboardPanelIndex: index, storyboardGridRows: 4,
       ))));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
       await tester.pump(const Duration(seconds: 2));
       expect(tester.takeException(), isNull);
       expect(find.byType(ShaderMask), findsNWidgets(2));
+      final expected = Alignment(
+        index.isEven ? -1 : 1, -1 + 2 * (index ~/ 2) / 3,
+      );
+      expect(
+        tester.widgetList<OverflowBox>(find.byType(OverflowBox))
+            .every((box) => box.alignment == expected),
+        isTrue,
+      );
     }
     await tester.pumpWidget(const SizedBox());
     debugDefaultTargetPlatformOverride = null;

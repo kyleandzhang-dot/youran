@@ -218,9 +218,10 @@ void main() {
       await tester.tap(find.text('打开创建梦境'));
       await tester.pumpAndSettle();
 
-      expect(find.text('创建梦境'), findsNWidgets(2));
-      expect(find.text('互动梦境'), findsOneWidget);
-      expect(find.text('电影模式'), findsOneWidget);
+      expect(find.text('创建梦境'), findsOneWidget);
+      expect(find.text('AI 帮我完善'), findsOneWidget);
+      expect(find.text('直接生成 · 5 积分'), findsOneWidget);
+      expect(find.text('电影模式'), findsNothing);
     },
   );
 }
