@@ -49,7 +49,7 @@ Future<List<int>> render(
 
 void main() {
   test('reject invalid or over-budget instructions', () {
-    final spec = fixture('dragon');
+    final spec = fixture('iris');
     expect(
       SkillDrawing.parse({...spec, 'engine': 'open_visual_program'}),
       isNull,
@@ -83,9 +83,30 @@ void main() {
       final skill = YoranBattleSkill(name: '玄冰龙翔', detail: '', vfxSpec: spec);
       expect(skill.hasVfx, isTrue);
       final dragon = skill.drawing!;
+      if (Platform.environment.containsKey('VFX_SEQUENCE')) {
+        for (var i = 0; i < 75; i++) {
+          await render(dragon, i / 75, label: 'frame$i');
+        }
+      }
       await render(dragon, .60, label: 'contact');
+      expect(
+        SkillDrawing.parse({
+          ...spec,
+          'program': [
+            {'component': 'eastern_dragon', 'wave': 999, 'element': 'ice'},
+          ],
+        }),
+        isNull,
+      );
       final flight = await render(dragon, .48, label: 'flight');
       expect(await render(dragon, .48), flight);
+      final fire = SkillDrawing.parse({
+        ...spec,
+        'program': [
+          {'component': 'eastern_dragon', 'element': 'fire'},
+        ],
+      })!;
+      expect(await render(fire, .48, label: 'fire'), isNot(flight));
       expect(
         await render(dragon, .48, reverse: true, label: 'reverse'),
         isNot(flight),

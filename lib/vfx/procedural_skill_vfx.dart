@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
+part 'dragon.dart';
+
 // Expressions compile once per skill. No dynamic code, recursion at render time
 // is bounded by the parser, and all loops have a static cost.
 typedef _Expr = double Function(_Frame);
@@ -219,11 +221,13 @@ class _Layer {
 class SkillDrawing {
   SkillDrawing._(
     this._layers,
+    this._dragon,
     this.impact,
     this.durationMs,
     this.strength,
     this.self,
   );
+  final _Dragon? _dragon;
   final List<_Layer> _layers;
   final double impact, strength;
   final int durationMs;
@@ -244,8 +248,18 @@ class SkillDrawing {
 
     try {
       final compiler = _Compiler();
+      final node = program.first;
+      final dragon =
+          program.length == 1 &&
+              node is Map &&
+              node['component'] == 'eastern_dragon'
+          ? _Dragon.parse(node)
+          : null;
       return SkillDrawing._(
-        program.map<_Layer>(compiler.layer).toList(),
+        dragon == null
+            ? program.map<_Layer>(compiler.layer).toList()
+            : const <_Layer>[],
+        dragon,
         number('impact_at', .6, .2, .85),
         number('duration_ms', 3000, 1600, 5000).round(),
         number('hit_stop_strength', .55, 0, 1),
@@ -274,6 +288,11 @@ class SkillDrawing {
     final envelope = math.min(1.0, math.min(t * 18, (1 - t) * 9));
     canvas.save();
     canvas.clipRect(Offset.zero & size);
+    if (_dragon != null) {
+      _dragon.paint(canvas, size, t, impact, caster, end, hit, reverse);
+      canvas.restore();
+      return;
+    }
     var index = 0;
     for (final layer in _layers) {
       final origin = switch (layer.anchor) {
