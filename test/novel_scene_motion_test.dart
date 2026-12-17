@@ -4,6 +4,35 @@ import 'package:youran_ai/features/novel/novel_scene_motion.dart';
 import 'package:youran_ai/features/novel/novel_models.dart';
 
 void main() {
+  test('sync only live followers in this scene', () {
+    final snapshot = {
+      'scene_id': 'street', 'captured_at_ms': 5000,
+      'actors': [
+        {'id': 5, 'x': .61, 'y': .32, 'name': '小林'},
+        {'id': 6, 'x': .21, 'y': .32},
+        {'id': 7, 'x': double.nan, 'y': .32},
+      ],
+    };
+    final status = {
+      '5': {'follow_id': 'player'},
+      '6': {'waiting': true},
+      '7': {'follow_id': 'player'},
+    };
+    expect(novelCompanionSnapshot(snapshot, 'shop', status), isNull);
+    expect(novelCompanionSnapshot(snapshot, 'street', status)?['actors'], [
+      {'id': '5', 'x': .61, 'y': .32, 'follow_id': 'player'},
+    ]);
+  });
+
+  test('companions occupy opposite sides behind the leader', () {
+    const leader = Offset(6,6), forward=Offset(1,0);
+    final left=novelFollowSlot(leader,forward,0);
+    final right=novelFollowSlot(leader,forward,1);
+    expect(left.dx,lessThan(6));
+    expect(left.dy,greaterThan(6));
+    expect(right.dy,lessThan(6));
+    expect(novelFollowSlot(leader,forward,2).dx,lessThan(left.dx));
+  });
   test('Open diagonal route uses one straight segment instead of alternating stairs', () {
     final path=novelSceneFindPath(const Offset(1,1),const Offset(8,8),
       width:10,height:10,canStand:(p)=>p.dx>=0&&p.dy>=0&&p.dx<=10&&p.dy<=10);

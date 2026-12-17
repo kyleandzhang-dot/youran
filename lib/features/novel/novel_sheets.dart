@@ -16,6 +16,7 @@ import 'package:flutter/services.dart';
 import '../../app_shared.dart';
 import '../../dream_theme.dart';
 import 'novel_settings_service.dart';
+import 'behavior_model_picker.dart';
 import '../../services/depth_parallax_preview.dart';
 import 'novel_backend.dart';
 import 'novel_game_controller.dart';

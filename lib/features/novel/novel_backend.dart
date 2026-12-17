@@ -11,7 +11,7 @@ abstract interface class NovelDoorBackend {
 abstract class NovelBackend {
   Future<JsonMap> generateItemModel(String sessionId, String itemId) => throw const NovelBackendException('当前后端不支持物品外观生成');
 
-  Future<JsonMap> tickWorld(String sessionId, {required bool active, bool moving = false, String action = 'tick', String? requestId}) => throw const NovelBackendException('当前后端不支持世界时钟');
+  Future<JsonMap> tickWorld(String sessionId, {required bool active, bool moving = false, String action = 'tick', String? requestId, JsonMap? companions}) => throw const NovelBackendException('当前后端不支持世界时钟');
   Future<JsonMap> sendSceneTalk(JsonMap request) => throw const NovelBackendException('当前后端不支持场景交谈');
 
   Future<NovelScenario> fetchScenario(String scenarioId, {bool full = true});

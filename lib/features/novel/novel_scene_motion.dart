@@ -76,3 +76,37 @@ List<Offset> novelSceneFindPath(
   }
   return smooth;
 }
+
+/// Alternate left and right, adding rows for larger groups.
+Offset novelFollowSlot(Offset leader,Offset forward,int slot) {
+  final side=Offset(-forward.dy,forward.dx);
+  final row=slot~/2;
+  return leader-forward*(1.1+.95*row)+side*(slot.isEven ? .78 : -.78);
+}
+
+/// Follow paths run locally. Send their actual positions on the existing tick.
+Map<String, dynamic>? novelCompanionSnapshot(
+  Map<String, dynamic>? snapshot,
+  String sceneId,
+  Map<String, dynamic> status,
+) {
+  final actors = snapshot?['actors'];
+  final captured = snapshot?['captured_at_ms'];
+  if (sceneId.isEmpty || snapshot?['scene_id'] != sceneId ||
+      captured is! int || actors is! List) return null;
+  final positions = <Map<String, dynamic>>[];
+  for (final actor in actors) {
+    if (actor is! Map) continue;
+    final id = actor['id'].toString();
+    final vitals = status[id];
+    final target = vitals is Map ? vitals['follow_id'] : null;
+    final x = actor['x'], y = actor['y'];
+    if (target == null || target.toString().isEmpty ||
+        x is! num || !x.isFinite || x < 0 || x > 1 ||
+        y is! num || !y.isFinite || y < 0 || y > 1) continue;
+    positions.add({'id': id, 'x': x, 'y': y, 'follow_id': target.toString()});
+    if (positions.length == 50) break;
+  }
+  if (positions.isEmpty) return null;
+  return {'scene_id': sceneId, 'captured_at_ms': captured, 'actors': positions};
+}

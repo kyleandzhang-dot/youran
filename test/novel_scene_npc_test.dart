@@ -105,7 +105,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Column(children: [
       TextField(focusNode: focus, controller: text),
       Expanded(child: NovelExplorationPage(backend: _UnusedBackend(), controller: controller,
-        asLayer: true, canExitStory: true)),
+        asLayer: true, canExitStory: true, nearbySpeech: true, textInputFocusNode: focus)),
     ]))));
     final canvas = find.byWidgetPredicate((widget) => widget is CustomPaint &&
         widget.painter.runtimeType.toString() == '_SceneAssetPainter');
@@ -139,6 +139,7 @@ void main() {
     tester.testTextInput.enterText('wasd');
     await tester.pump(const Duration(milliseconds: 160));
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyW);
+    expect(painter().hearingOutline,hasLength(128));
     expect(text.text, 'wasd');
     expect(painter().player, stoppedAtInput);
     focus.unfocus();
@@ -147,6 +148,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 160));
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
     expect(painter().player, isNot(stoppedAtInput));
+    expect(painter().hearingOutline,isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
     focus.dispose(); text.dispose(); controller.dispose();
   });
@@ -227,17 +229,51 @@ void main() {
     intent.dispose(); active.dispose(); controller.dispose();
   });
 
+  testWidgets('Following closes distance, dismissal cancels the route', (tester) async {
+    final controller = _SceneController();
+    Widget page() => MaterialApp(home: Scaffold(body: NovelExplorationPage(
+      backend: _UnusedBackend(), controller: controller, asLayer: true, canExitStory: true,
+      sceneCharacters: const [{'id': '12', 'name': '小美', 'portrait_url': 'assets/images/portrait_female.png',
+        'scene_behavior': {'pose': 'stand', 'scene_id': 'scene-a'}}],
+    )));
+    await tester.pumpWidget(page());
+    final canvas = find.byWidgetPredicate((widget) => widget is CustomPaint &&
+        widget.painter.runtimeType.toString() == '_SceneAssetPainter');
+    for (var i = 0; i < 30 && canvas.evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    dynamic painter() => tester.widget<CustomPaint>(canvas).painter;
+    final npc = painter().npcs.single;
+    final Offset player=painter().player;
+    npc.position=Offset(player.dx<16 ? 29:3,player.dy);
+    final initial=(npc.position-player).distance;
+    controller.npcVitals={'12':{'follow_id':'player'}};
+    await tester.pumpWidget(page());
+    await tester.pump(const Duration(milliseconds: 900));
+    expect((npc.position-player).distance,lessThan(initial));
+    controller.npcVitals={};
+    await tester.pumpWidget(page());
+    await tester.pump(const Duration(milliseconds: 450));
+    final stopped=npc.position;
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(npc.position,stopped);
+    expect(npc.target,isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
   testWidgets('NPC posture updates retain identity and anchor; speech pauses with story mode', (tester) async {
     addTearDown(() => novelDevCharacterPosePreview.value = null);
     final controller = _SceneController();
     String? tapped;
-    Widget page(String pose, {bool speech = true}) => MaterialApp(home: Scaffold(body: NovelExplorationPage(
+    Widget page(String pose, {bool speech = true, bool missing = false}) => MaterialApp(home: Scaffold(body: NovelExplorationPage(
       backend: _UnusedBackend(), controller: controller, asLayer: true, canExitStory: true,
       speechEnabled: speech, onCharacterTap: (value) => tapped = value['character_id'] as String?,
       sceneCharacters: [{'id': '12', 'name': '郑海生', 'portrait_url': 'assets/images/portrait_female.png',
         'scene_behavior': {'pose': pose, 'scene_id': 'scene-a', 'source_turn': 10,
           'lines': [{'text': '脚下湿滑，小心一些。', 'trigger': 'idle'}]},
-        'pose_assets': {'sit': {'url': 'assets/images/portrait_female.png'},
+        if (!missing) 'pose_assets': {'sit': {'url': 'assets/images/portrait_female.png'},
           'crouch': {'url': 'assets/images/portrait_female.png'},
           'sleep': {'url': 'assets/images/portrait_female.png'}}}],
     )));
@@ -299,6 +335,39 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(npc().pose, 'stand');
     expect(npc().position, position);
+    controller.npcVitals = {'12':{'follow_id':'player','rest_until':'11:55'}};
+    await tester.pumpWidget(page('stand',speech:false,missing:true));
+    await tester.pump(const Duration(milliseconds:500));
+    expect(npc().pose,'crouch');
+    expect(npc().poseImage,isNull);
+    expect(npc().position,position);
+    expect(npc().target,isNull);
+    expect(find.textContaining('休息'), findsNothing);
+    controller.actorActivities = {'12': '正在使用【水】'};
+    await tester.pumpWidget(page('stand',speech:false,missing:true));
+    expect(find.text('正在使用【水】'), findsOneWidget);
+    controller.actorActivities = {};
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyD);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds:50));
+      if (i > 2) expect(npc().pose, 'stand');
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyD);
+    await tester.pump(const Duration(milliseconds:300));
+    expect(npc().pose,'stand');
+    for (var i = 0; i < 35; i++) {
+      await tester.pump(const Duration(milliseconds:50));
+    }
+    expect(npc().pose,'crouch');
+    // A stale crouch after rest expires must not replay between follow legs.
+    controller.npcVitals = {'12':{'follow_id':'player'}};
+    await tester.pumpWidget(page('crouch',speech:false,missing:true));
+    await tester.pump(const Duration(milliseconds:500));
+    expect(npc().pose,'stand');
+    controller.npcVitals = {};
+    await tester.pumpWidget(page('stand',speech:false,missing:true));
+    await tester.pump(const Duration(milliseconds:500));
+    expect(npc().pose,'stand');
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });

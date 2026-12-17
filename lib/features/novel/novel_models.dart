@@ -956,6 +956,8 @@ class NovelInventoryItem {
   }
 
   String get selfUseLabel {
+    if (supplyKind == 'medical' && !isEquipped && quantity > 0 &&
+        (canReference || raw['type'] == 'consumable')) return '用药';
     if (!canReference) return '';
     if (supplyKind == 'drink' || raw['consume_kind'] == 'drink') return '饮用';
     if (const {'food', 'energy_food'}.contains(supplyKind) || raw['consume_kind'] == 'eat') return '食用';
@@ -965,7 +967,7 @@ class NovelInventoryItem {
   String get supplyLabel => supplyLabels[supplyKind] ?? '';
 
   String get supplyEffectText {
-    if (supplyKind == 'medical') return '战斗中使用，按品质恢复生命';
+    if (supplyKind == 'medical') return '探索时恢复20至38点体力，品质越高恢复越多';
     final effects = asJsonMap(raw['survival_effects']);
     const labels = {'satiety': '饱食', 'hydration': '水分', 'stamina': '体力'};
     return [

@@ -4,6 +4,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'dream_theme.dart';
+import 'features/novel/behavior_model_picker.dart';
+import 'features/novel/novel_settings_service.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -1085,6 +1087,8 @@ class MineDialogs {
   }
 
   static Future<void> apiSettingsPending(BuildContext context) async {
+    await NovelSettingsService.loadBehaviorModel();
+    if (!context.mounted) return;
     // 移除了 baseUrlController 和 modelController，只保留 Key 的输入
     final apiKeyController = TextEditingController();
 
@@ -1820,6 +1824,15 @@ class MineDialogs {
                 ),
               ),
             ],
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: cardSurface,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const BehaviorModelPicker(),
+            ),
           ],
         );
       },

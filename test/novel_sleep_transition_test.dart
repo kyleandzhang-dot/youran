@@ -9,16 +9,26 @@ import 'package:youran_ai/features/novel/novel_socket_service.dart';
 
 class _Backend implements NovelBackend {
   int sleeps=0;
+  int maps=0;
+  @override Future<JsonMap> fetchSceneMap(String sessionId) async {
+    maps++;
+    expect(controller.sleepOverlayOpacity,1);
+    return {};
+  }
   bool blackAtCommit=false;
   bool requestIdPresent=false;
   late NovelGameController controller;
-  @override Future<JsonMap> tickWorld(String sessionId,{required bool active,bool moving=false,String action='tick',String? requestId}) async {
+  @override Future<JsonMap> tickWorld(String sessionId,{required bool active,bool moving=false,String action='tick',String? requestId, JsonMap? companions}) async {
     if(action=='sleep') {
       sleeps++;
       blackAtCommit=controller.sleepOverlayOpacity==1 && !controller.sleepCancellable;
       requestIdPresent=requestId != null;
     }
-    return {'story_clock':{'enabled':true,'day_index':1,'minute_of_day':sleeps>0 ? 1140 : 720,'time_precision':'clock'},
+    return {
+      if (sleeps>0) 'pending_world_event':{'id':'wake-1','kind':'sleep_completed'},
+      if (action=='sleep') 'npc_presence_changed':true,
+      if (action=='sleep') 'npc_status':{'5':{'rest_until':'19:30','follow_id':'player'}},
+      'story_clock':{'enabled':true,'day_index':1,'minute_of_day':sleeps>0 ? 1140 : 720,'time_precision':'clock'},
       'survival':{'satiety':sleeps>0 ? 70 : 100,'stamina':sleeps>0 ? 100 : 30,'pose':'stand'},
       'player_pose_assets':{'sleep':{'url':'https://example.invalid/sleep.png'}}};
   }
@@ -78,6 +88,12 @@ void main() {
     await tester.pump(const Duration(milliseconds:200));
     await tester.pump(const Duration(milliseconds:600));
     await done;
+    expect(b.maps,1);
+    expect(c.worldEventNarrationRevision,0);
+    expect(c.npcVitals['5']['rest_until'],'19:30');
+    await c.syncWorldTick(active:true);
+    await tester.pump();
+    expect(c.worldEventNarrationRevision,0);
     expect(c.storyClock.minuteOfDay,1140);
     expect(c.survivalState['satiety'],70);
     expect(c.sleepTransitionVisible,false);

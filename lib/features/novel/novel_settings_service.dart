@@ -35,7 +35,26 @@ class NovelSettingsService extends ChangeNotifier {
 
   String get textSpeedLabel => textSpeedLabels[textSpeedKey] ?? '标准';
 
+  static const behaviorLabels = {'0.8B': '节能', '2B': '均衡', '4B': '性能'};
+  static const _behaviorKey = 'novel-local-npc-model';
+  static final behaviorModel = ValueNotifier<String>('2B');
+  String get npcModel => behaviorModel.value;
+
+  static Future<void> loadBehaviorModel() async {
+    final saved = await SharedPreferencesAsync().getString(_behaviorKey);
+    behaviorModel.value = behaviorLabels.containsKey(saved) ? saved! : '2B';
+  }
+
+  static Future<void> saveBehaviorModel(String value) async {
+    if (!behaviorLabels.containsKey(value)) return;
+    await SharedPreferencesAsync().setString(_behaviorKey, value);
+    behaviorModel.value = value;
+  }
+
+  Future<void> setNpcModel(String value) => saveBehaviorModel(value);
+
   Future<void> load() async {
+    await loadBehaviorModel();
     fontKey = await _prefs.getString('novel-font') ?? 'font-hei';
     final savedFontSize = await _prefs.getInt('novel-size') ?? 13;
     fontSize = savedFontSize.clamp(8, 20).toDouble();

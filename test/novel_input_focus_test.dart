@@ -6,6 +6,7 @@ import 'package:youran_ai/features/novel/novel_game_controller.dart';
 import 'package:youran_ai/features/novel/novel_models.dart';
 import 'package:youran_ai/features/novel/novel_socket_service.dart';
 import 'package:youran_ai/features/novel/novel_widgets.dart';
+import 'package:youran_ai/features/novel/novel_sheets.dart';
 
 class _TalkingController extends ChangeNotifier implements NovelGameController {
   @override
@@ -69,6 +70,55 @@ class _InputHostState extends State<_InputHost> {
 }
 
 void main() {
+  testWidgets('Death screen uses a text-only action in landscape and portrait', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var continued = 0;
+    for (final size in [const Size(844,390),const Size(390,844)]) {
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpWidget(MaterialApp(home: NovelDeathView(
+        scoreDeduct: 10, onContinue: () => continued++,
+      )));
+      expect(find.text('你死了'), findsOneWidget);
+      expect(find.byType(Icon), findsNothing);
+      expect(tester.getCenter(find.text('继续睁眼')).dy, greaterThan(size.height * .75));
+      await tester.tap(find.text('继续睁眼'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+    expect(continued, 2);
+  });
+  testWidgets('NPC actions stack vertically and keep their routing', (tester) async {
+    final selected=<String>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SizedBox(width:158,
+      child:NovelNpcActionButtons(onSelected:selected.add)))));
+    expect(tester.getCenter(find.text('私聊')).dy,lessThan(tester.getCenter(find.text('行为')).dy));
+    await tester.tap(find.text('私聊'));
+    await tester.tap(find.text('行为'));
+    expect(selected,['private','interaction']);
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('Only focused nearby speech explains the ground wave', (tester) async {
+    final text=TextEditingController(), focus=FocusNode();
+    final socket=NovelSocketService(baseUrl:'http://localhost',path:'/unused',tokenProvider:()=>null,userIdProvider:()=>null);
+    Widget input(String name)=>MaterialApp(home:Scaffold(body:NovelInputBar(
+      controller:text,focusNode:focus,socketService:socket,enabled:true,isExploring:true,
+      luckyCardActive:false,luckyCardCount:0,onToggleLuckyCard:(){},onSend:(_){},
+      targetActorName:name,targetActorMode:'private')));
+    await tester.pumpWidget(input(''));
+    final hint=find.text('声波内可听见');
+    expect(hint,findsNothing);
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(hint,findsOneWidget);
+    await tester.enterText(find.byType(TextField),'你好');
+    expect(hint,findsOneWidget);
+    await tester.pumpWidget(input('小美'));
+    await tester.pumpAndSettle();
+    expect(hint,findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    text.dispose();focus.dispose();socket.dispose();
+  });
+
   testWidgets('External item selection appears in composer and submits explicit or empty purpose', (tester) async {
     const item = NovelInventoryItem(id:'water',name:'淡水',itemType:'quest',quantity:1);
     final game = _TalkingController()..inventory=const NovelInventoryData(storyItems:[item]);
@@ -184,13 +234,13 @@ void main() {
         targetActorPlaceholder:mode=='interaction' ? '对郑海生做什么？' : '对郑海生说…'))));
     await tester.pumpWidget(input('interaction'));
     await tester.pumpAndSettle();
-    expect(find.text('行动'),findsOneWidget);
+    expect(find.text('行为'),findsOneWidget);
     expect(find.text('对郑海生做什么？'),findsOneWidget);
     await tester.pumpWidget(input('private'));
     await tester.pumpAndSettle();
     expect(find.text('私聊'),findsOneWidget);
     expect(find.text('对郑海生说…'),findsOneWidget);
-    expect(find.text('行动'),findsNothing);
+    expect(find.text('行为'),findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     text.dispose();focus.dispose();socket.dispose();
   });

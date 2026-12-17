@@ -47,9 +47,20 @@ void main() {
       'replies':[{'id':'1','text':'你好呀'}]};
     expect(novelSceneBubblePlayback(d,'player-dialogue',2000)?.text,'你好');
     expect(novelSceneBubblePlayback(d,'1',2000),isNull);
-    expect(novelSceneBubblePlayback(d,'player-dialogue',7000),isNull);
+    expect(novelSceneBubblePlayback(d,'player-dialogue',2999)?.text,'你好');
+    expect(novelSceneBubblePlayback(d,'player-dialogue',3000),isNull);
+    expect(novelSceneBubblePlayback(d,'1',3000)?.text,'你好呀');
     expect(novelSceneBubblePlayback(d,'1',7000)?.text,'你好呀');
-    expect(novelSceneBubblePlayback(d,'1',13000),isNull);
+    expect(novelSceneBubblePlayback(d,'1',9000),isNull);
+  });
+  test('Long private player messages share one two-second window', () {
+    final text = List.filled(10, '你知道手机店在哪里吗？').join();
+    final pages = novelSceneBubblePages(text, private: true);
+    expect(pages.length, greaterThan(1));
+    final d = <String,dynamic>{'at':0, 'player_text':text, 'channel':'private'};
+    expect(novelSceneDialogueDuration(d), 2000);
+    expect(novelSceneBubblePlayback(d,'player-dialogue',1999)?.text, pages.last);
+    expect(novelSceneBubblePlayback(d,'player-dialogue',2000), isNull);
   });
   test('Late reply never restarts the player bubble', () {
     final d=<String,dynamic>{'at':1000,'received_at':8000,'player_text':'你好',
@@ -65,7 +76,7 @@ void main() {
     expect(novelSceneBubblePlayback(d,'2',6100),isNull);
     expect(novelSceneBubblePlayback(d,'1',12100),isNull);
     expect(novelSceneBubblePlayback(d,'2',12100)?.text,'欢迎');
-    expect(novelSceneDialogueDuration(d),18000);
+    expect(novelSceneDialogueDuration(d),14000);
   });
   test('NPC typewriter reveals gradually and finishes before the page ends', () {
     const text='你好，我们慢慢聊一聊。';
@@ -84,7 +95,7 @@ void main() {
     expect(novelSceneBubblePlayback(d,'player-dialogue',2000)?.isPrivate,isTrue);
     expect(novelSceneBubblePlayback(d,'5',8000)?.isPrivate,isFalse);
     expect(novelSceneBubblePlayback(d,'6',8000),isNull);
-    expect(novelSceneBubblePlayback(d,'6',14000)?.text,'还需要区内住户作保。');
+    expect(novelSceneBubblePlayback(d,'6',10000)?.text,'还需要区内住户作保。');
   });
 
 }

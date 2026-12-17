@@ -866,185 +866,22 @@ Future<void> showNovelFateRevertDialog(
   FateRevertData? previewData,
 }) async {
   final data = previewData ?? controller.fateRevert;
-  // 死亡页只把苍白紫留作氛围色；真正的操作入口使用纯白，拉开层级。
-  const glowColor = Color(0xFFA8A1B3);
-
   await showGeneralDialog<void>(
     context: context,
     barrierDismissible: false,
-    barrierLabel: '意识沉沦',
-    barrierColor: Colors.black.withOpacity(.82),
-    transitionDuration: const Duration(milliseconds: 1050),
-    pageBuilder: (dialogContext, _, __) {
-      return Material(
-        color: Colors.transparent,
-        child: SafeArea(
-          child: ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final compact = constraints.maxWidth < 520;
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      // 中央仅保留一层极弱的冷色呼吸区，避免整页被紫色染满。
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: RadialGradient(
-                            center: const Alignment(0, -.08),
-                            radius: .72,
-                            colors: <Color>[
-                              glowColor.withOpacity(.055),
-                              Colors.transparent,
-                              Colors.black.withOpacity(.16),
-                            ],
-                            stops: const <double>[0, .58, 1],
-                          ),
-                        ),
-                      ),
-                      Center(
-                        child: SingleChildScrollView(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: compact ? 24 : 40,
-                            vertical: compact ? 24 : 34,
-                          ),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 620),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Icon(
-                                  Icons.lens_blur_rounded,
-                                  size: compact ? 38 : 42,
-                                  color: Colors.white.withOpacity(.80),
-                                  shadows: <Shadow>[
-                                    Shadow(
-                                      color: glowColor.withOpacity(.52),
-                                      blurRadius: 26,
-                                    ),
-                                  ],
-                                ),
-                                SizedBox(height: compact ? 16 : 19),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    Container(
-                                      width: compact ? 34 : 46,
-                                      height: 1,
-                                      color: glowColor.withOpacity(.22),
-                                    ),
-                                    SizedBox(width: compact ? 11 : 14),
-                                    Text(
-                                      '意 识 沉 沦',
-                                      style: TextStyle(
-                                        color: Colors.white.withOpacity(.68),
-                                        fontSize: compact ? 11 : 12,
-                                        fontWeight: FontWeight.w400,
-                                        letterSpacing: compact ? 4.8 : 6.0,
-                                      ),
-                                    ),
-                                    SizedBox(width: compact ? 6 : 8),
-                                    Container(
-                                      width: compact ? 34 : 46,
-                                      height: 1,
-                                      color: glowColor.withOpacity(.22),
-                                    ),
-                                  ],
-                                ),
-                                SizedBox(height: compact ? 27 : 32),
-                                Text(
-                                  data.message.isEmpty
-                                      ? '你的意识在无边的黑暗中逐渐涣散……'
-                                      : data.message,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: NovelPalette.text.withOpacity(.88),
-                                    fontSize: compact ? 14.5 : 15.5,
-                                    height: 1.82,
-                                    fontWeight: FontWeight.w500,
-                                    letterSpacing: compact ? .8 : 1.2,
-                                    shadows: const <Shadow>[
-                                      Shadow(
-                                        color: Colors.black,
-                                        blurRadius: 10,
-                                        offset: Offset(0, 2),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                SizedBox(height: compact ? 20 : 23),
-                                Text(
-                                  '死亡次数 ${data.deathCount}   /   法则损耗 ${data.scoreDeduct}',
-                                  style: TextStyle(
-                                    color: Colors.white.withOpacity(.34),
-                                    fontSize: compact ? 9.8 : 10.5,
-                                    letterSpacing: compact ? 1.1 : 1.5,
-                                  ),
-                                ),
-                                SizedBox(height: compact ? 48 : 58),
-
-                                // 唯一的高亮操作：白色实体按钮像黑暗中的出口。
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    minWidth: compact ? 210 : 238,
-                                    minHeight: compact ? 46 : 50,
-                                  ),
-                                  child: Material(
-                                    color: Colors.white.withOpacity(.95),
-                                    child: InkWell(
-                                      onTap: () {
-                                        Navigator.of(dialogContext).pop();
-                                        if (!previewOnly) {
-                                          controller.acceptFateRevert();
-                                        }
-                                      },
-                                      splashColor: Colors.black.withOpacity(.08),
-                                      highlightColor: Colors.black.withOpacity(.035),
-                                      child: Padding(
-                                        padding: EdgeInsets.symmetric(
-                                          horizontal: compact ? 26 : 32,
-                                          vertical: compact ? 13 : 14,
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          mainAxisAlignment: MainAxisAlignment.center,
-                                          children: <Widget>[
-                                            Icon(
-                                              Icons.remove_red_eye_outlined,
-                                              size: compact ? 15 : 16,
-                                              color: Colors.black.withOpacity(.78),
-                                            ),
-                                            SizedBox(width: compact ? 11 : 14),
-                                            Text(
-                                              '睁 开 双 眼',
-                                              style: TextStyle(
-                                                color: Colors.black.withOpacity(.88),
-                                                fontSize: compact ? 12.5 : 13.5,
-                                                fontWeight: FontWeight.w700,
-                                                letterSpacing: compact ? 3.2 : 4.0,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-      );
-    },
+    barrierLabel: '你死了',
+    barrierColor: Colors.black87,
+    transitionDuration: const Duration(milliseconds: 650),
+    pageBuilder: (dialogContext, _, __) => PopScope(
+      canPop: false,
+      child: NovelDeathView(
+        scoreDeduct: data.scoreDeduct,
+        onContinue: () {
+          Navigator.of(dialogContext).pop();
+          if (!previewOnly) controller.acceptFateRevert();
+        },
+      ),
+    ),
     transitionBuilder: (context, animation, secondaryAnimation, child) {
       final curvedAnimation = CurvedAnimation(
         parent: animation,
@@ -1061,5 +898,65 @@ Future<void> showNovelFateRevertDialog(
         ),
       );
     },
+  );
+}
+
+
+class NovelDeathView extends StatelessWidget {
+  const NovelDeathView({
+    super.key,
+    required this.onContinue,
+    this.scoreDeduct = 0,
+    this.secondary,
+    this.canContinue = true,
+  });
+
+  final VoidCallback? onContinue;
+  final int scoreDeduct;
+  final Widget? secondary;
+  final bool canContinue;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: const Color(0xFF0C0D10),
+    child: SafeArea(
+      child: LayoutBuilder(builder: (context, bounds) {
+        final compact = bounds.maxHeight < 460;
+        return Column(children: [
+          Expanded(child: Center(child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('你死了', style: TextStyle(
+                color: Colors.white, fontSize: compact ? 26 : 32,
+                fontWeight: FontWeight.w300, letterSpacing: 6,
+              )),
+              if (scoreDeduct > 0) ...[
+                const SizedBox(height: 14),
+                Text('法则损耗 −$scoreDeduct', style: const TextStyle(
+                  color: Colors.white60, fontSize: 12, letterSpacing: 1,
+                )),
+              ],
+            ]),
+          ))),
+          if (canContinue)
+            TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Colors.white,
+                minimumSize: const Size(164, 50),
+                textStyle: const TextStyle(fontSize: 16, letterSpacing: 3),
+              ),
+              onPressed: onContinue,
+              child: const Text('继续睁眼'),
+            ),
+          if (secondary != null)
+            TextButtonTheme(
+              data: TextButtonThemeData(style: TextButton.styleFrom(
+                foregroundColor: Colors.white60, textStyle: const TextStyle(fontSize: 12),
+              )),
+              child: secondary!,
+            ),
+          SizedBox(height: compact ? 10 : 44),
+        ]);
+      }),
+    ),
   );
 }

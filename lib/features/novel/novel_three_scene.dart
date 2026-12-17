@@ -281,7 +281,17 @@ class ThreeScene extends StatefulWidget {
   final VoidCallback? onEditorExit;
   final ValueChanged<Set<String>>? onNpcReady;
   final ValueChanged<Map<String, dynamic>>? onLayout;
-  final void Function(Offset, int, List<double>)? onWalk;
+  final void Function(Offset, int, List<double>, double?)? onWalk;
+  // Browser and native WebView must agree on the camera tuple and actor yaw.
+  void receiveWalk(List values) {
+    if (values.length < 6) return;
+    onWalk?.call(
+      Offset((values[0] as num).toDouble(), (values[1] as num).toDouble()),
+      values[2] as int,
+      values.skip(3).take(3).map((v) => (v as num).toDouble()).toList(),
+      values.length > 6 ? (values[6] as num?)?.toDouble() : null,
+    );
+  }
   final ui.Image image;
   final String params;
   final List buildings;
@@ -336,15 +346,7 @@ class _ThreeSceneState extends State<ThreeScene> {
               return;
             }
             if (data['walk'] is List) {
-              final values = data['walk'] as List;
-              widget.onWalk?.call(
-                Offset(
-                  (values[0] as num).toDouble(),
-                  (values[1] as num).toDouble(),
-                ),
-                values[2] as int,
-                values.skip(3).map((v) => (v as num).toDouble()).toList(),
-              );
+              widget.receiveWalk(data['walk'] as List);
               return;
             }
             if (data['editorExit'] == true) {

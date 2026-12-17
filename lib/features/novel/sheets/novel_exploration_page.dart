@@ -60,6 +60,8 @@ class _SceneNpc {
   String facing;
   Offset? target;
   String motionKey = '';
+  bool followingPath = false;
+  double followSpeed = 0;
   final List<Offset> motionPath = <Offset>[];
   // 路人专用：dir 为横穿方向（+1 向右 / -1 向左），pauseAtX 为路上随机停步点。
   double dir = 1.0;
@@ -160,6 +162,7 @@ class NovelExplorationPage extends StatefulWidget {
     this.speechEnabled = true,
     this.keyboardMovementEnabled = true,
     this.textInputFocusNode,
+    this.nearbySpeech = false,
     this.movementEnabled = true,
   });
 
@@ -184,6 +187,7 @@ class NovelExplorationPage extends StatefulWidget {
   final bool speechEnabled;
   final bool keyboardMovementEnabled;
   final FocusNode? textInputFocusNode;
+  final bool nearbySpeech;
   final bool movementEnabled;
 
   @override
@@ -1581,7 +1585,7 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
       unawaited(_pickUpDroppedItem(stringValue(entity['ground_item_id'])));
       return;
     }
-    if (const {'scene_character','player_action','npc_action','item_drop','item_reference','ground_pickup'}.contains(entity['kind'])) {
+    if (const {'scene_character','player_action','npc_action','dismiss_npc','item_drop','item_reference','ground_pickup'}.contains(entity['kind'])) {
       (widget.onCharacterTap ?? widget.onEntityTap)?.call(entity);
       return;
     }
@@ -2281,6 +2285,8 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
             ignoring: false, // 保证底下的移动和画布正常，但允许事件向上冒泡
             child: _SceneAssetCanvas(
               assetPackage: package!,
+              crowdGame: widget.controller,
+              crowdWeather: weatherEffect.name,
               sceneName: widget.controller?.sceneMap.currentScene.name ?? widget.initialSceneName,
               floorImage: images!.floor,
               nightFloorImage: images.nightFloor,
@@ -2294,9 +2300,11 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
                 }
               },
               speechEnabled: widget.speechEnabled && !_sceneActionRunning,
+              renderExploration: widget.movementEnabled,
               movementEnabled: widget.movementEnabled && (widget.controller?.protagonistHp ?? 100) > 0 && widget.controller?.isSurvivalActionBusy != true,
               movementSpeedMultiplier: widget.controller?.survivalMovementMultiplier ?? 1.0,
               textInputFocusNode: widget.textInputFocusNode,
+              nearbySpeech: widget.nearbySpeech,
               keyboardMovementEnabled: widget.movementEnabled && widget.keyboardMovementEnabled && (!widget.asLayer || widget.canExitStory),
               atlasImage: images.atlas,
               stripImage: images.strip,
@@ -2662,37 +2670,10 @@ Rect _atlasCellRect(int index, int width, int height, int cols, int rows) {
   return Rect.fromLTRB(x0.toDouble(), y0.toDouble(), x1.toDouble(), y1.toDouble());
 }
 
-class _NpcVitalsCard extends StatelessWidget {
-  const _NpcVitalsCard(this.vitals);
-  final JsonMap vitals;
-
-  @override
-  Widget build(BuildContext context) {
-    final recent = asJsonList(vitals['recent_items']);
-    return Container(
-      width: 144,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      margin: const EdgeInsets.only(bottom: 7),
-      decoration: BoxDecoration(color: const Color(0xe6212c2e), borderRadius: BorderRadius.circular(12)),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          for (final stat in const {'stamina':'体力','satiety':'饱腹','hydration':'水分'}.entries)
-            Text('${stat.value}\n${doubleValue(vitals[stat.key]).round()}%',
-              textAlign: TextAlign.center, style: TextStyle(fontSize: 12, height: 1.3,
-                color: doubleValue(vitals[stat.key]) < 20 ? const Color(0xffffcd93) : Colors.white)),
-        ]),
-        if (vitals['rest_until'] != null)
-          Text("休息至 ${vitals['rest_until']}", style: const TextStyle(color: Colors.white, fontSize: 12)),
-        if (recent.isNotEmpty)
-          Text('上次吃喝 · ${recent.join('、')}',maxLines:1,overflow:TextOverflow.ellipsis,
-              style:const TextStyle(color:Colors.white70,fontSize:11)),
-      ]),
-    );
-  }
-}
-
 class _SceneAssetCanvas extends StatefulWidget {
   const _SceneAssetCanvas({
+    required this.crowdGame,
+    required this.crowdWeather,
     required this.assetPackage,
     required this.sceneName,
     required this.floorImage,
@@ -2706,7 +2687,9 @@ class _SceneAssetCanvas extends StatefulWidget {
     required this.speechEnabled,
     required this.keyboardMovementEnabled,
     this.textInputFocusNode,
+    this.nearbySpeech = false,
     required this.movementEnabled,
+    required this.renderExploration,
     this.movementSpeedMultiplier = 1.0,
     required this.atlasImage,
     required this.stripImage,
@@ -2743,6 +2726,8 @@ class _SceneAssetCanvas extends StatefulWidget {
   final ValueChanged<JsonMap>? onMotionFinished;
   final JsonMap assetPackage;
   final String sceneName;
+  final NovelGameController? crowdGame;
+  final String crowdWeather;
   final dynamic floorImage;
   final dynamic nightFloorImage;
   final double nightMix;
@@ -2755,7 +2740,9 @@ class _SceneAssetCanvas extends StatefulWidget {
   final bool speechEnabled;
   final bool keyboardMovementEnabled;
   final FocusNode? textInputFocusNode;
+  final bool nearbySpeech;
   final bool movementEnabled;
+  final bool renderExploration;
   final double movementSpeedMultiplier;
   final dynamic atlasImage;
   final dynamic stripImage;
@@ -2975,13 +2962,21 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
   bool _sceneConversationWasActive = false;
   Rect? _visibleSceneRect;
 
+  bool _following(String id) => stringValue(asJsonMap(widget.npcVitals[id])['follow_id']).isNotEmpty;
+  double _followRestDelay = 0;
+  bool _resting(String id) {
+    final vitals = asJsonMap(widget.npcVitals[id]);
+    return vitals['rest_until'] != null &&
+        (vitals['follow_id'] != 'player' || _followRestDelay <= 0);
+  }
+
   void _syncSceneCharacters() {
     final sceneId = _sceneString(widget.assetPackage['scene_id']);
     final actors = widget.sceneCharacters.where((actor) =>
         _sceneString(actor['id']).isNotEmpty &&
         _sceneString(actor['name']).isNotEmpty).toList()
       ..sort((a, b) => _sceneString(a['id']).compareTo(_sceneString(b['id'])));
-    final key = '$sceneId|${widget.assetPackage['asset_revision_id']}|${_gridWidth}x$_gridHeight|${jsonEncode(actors)}|${novelDevCharacterPosePreview.value}';
+    final key = '$sceneId|${widget.assetPackage['asset_revision_id']}|${_gridWidth}x$_gridHeight|${jsonEncode(actors)}|${actors.map((a) => stringValue(a['id'])).map((id) => (_resting(id), _following(id))).join()}|${novelDevCharacterPosePreview.value}';
     if (key == _sceneCharactersKey) return;
     final sameScene = _sceneCharactersKey.startsWith('$sceneId|');
     _sceneCharactersKey = key;
@@ -3005,6 +3000,12 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
       final summon = preview != null && (oldMatches.isEmpty ||
           _sceneMap(npc.actor?['scene_behavior'])['preview_token'] != preview);
       npc.actor = actor;
+      if (_resting(id) && npc.followingPath) {
+        npc.target = null;
+        npc.motionPath.clear();
+        npc.followingPath = false;
+        npc.walkStrength = 0;
+      }
       if (npc.departing) {
         npc.target = null; npc.motionPath.clear(); npc.motionKey = '';
       }
@@ -3019,6 +3020,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
           _sceneNum(motion['y'], .5).clamp(0.0, 1.0) * _gridHeight));
         if (npc.motionKey != motionKey) {
           npc.motionKey = motionKey;
+          npc.followingPath = false;
           npc.motionPath.clear();
           if (_sceneString(motion['status']) != 'pending') {
             if (oldMatches.isEmpty) npc.position = target;
@@ -3071,6 +3073,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     for (final npc in previous) {
       if (sameScene && npc.image != null) {
         if (!npc.departing) {
+          npc.followingPath = false;
           npc.departing = true;
           npc.line = null; npc.lineLeft = 0;
           final goLeft = npc.position.dx <= _gridWidth / 2;
@@ -3108,17 +3111,32 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
 
   Future<void> _loadScenePose(_SceneNpc npc, int epoch) async {
     final state = _sceneMap(npc.actor?['scene_behavior']);
+    // Old dialogue or map snapshots may carry a stale pose between follow legs.
+    final stored = _sceneString(state['pose'], 'stand');
+    final idle = _resting(npc.id) ? 'crouch'
+        : _following(npc.id) && (stored == 'crouch' || stored == 'sit') ? 'stand' : stored;
     final wanted = npc.target != null || npc.departing ? 'stand' :
-        novelDevCharacterPosePreview.value ?? _sceneString(state['pose'], 'stand');
+        novelDevCharacterPosePreview.value ?? idle;
     final pose = const {'sit', 'crouch', 'sleep'}.contains(wanted) ? wanted : 'stand';
     final version = ++npc.poseLoadVersion;
     if (pose == 'stand') {
       if (npc.pose != 'stand') setState(() => _activateScenePose(npc, 'stand', null, ''));
       return;
     }
-    final asset = _sceneMap(_sceneMap(npc.actor?['pose_assets'])[pose]);
-    final url = _sceneString(asset['url']);
-    if (url.isEmpty || (npc.pose == pose && npc.poseUrl == url)) return;
+    final assets = _sceneMap(npc.actor?['pose_assets']);
+    var url = _sceneString(_sceneMap(assets[pose])['url']);
+    if (url.isEmpty && pose == 'crouch') url = _sceneString(_sceneMap(assets['sit'])['url']);
+    if (npc.pose == pose && npc.poseUrl == url) return;
+    void fallback() {
+      if (pose == 'crouch' && npc.pose != pose && mounted &&
+          epoch == _sceneCharactersEpoch && version == npc.poseLoadVersion) {
+        setState(() => _activateScenePose(npc, pose, null, ''));
+      }
+    }
+    if (url.isEmpty) {
+      fallback();
+      return;
+    }
     try {
       final image = await _loadCharacterUiImage(url);
       if (!mounted || epoch != _sceneCharactersEpoch || version != npc.poseLoadVersion) {
@@ -3127,7 +3145,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
       }
       setState(() => _activateScenePose(npc, pose, image, url));
     } catch (_) {
-      // Keep the current usable sprite when optional media is unavailable.
+      fallback();
     }
   }
 
@@ -3434,7 +3452,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
   @override
   void didUpdateWidget(covariant _SceneAssetCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if(oldWidget.movementEnabled!=widget.movementEnabled){
+    if(oldWidget.renderExploration!=widget.renderExploration){
       WidgetsBinding.instance.addPostFrameCallback((_){
         if(mounted)widget.onNativeEnvironment?.call(_threeActive&&!_threeFailed&&_threeGround!=null);
       });
@@ -3558,30 +3576,33 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     final matches = _sceneCharacters.where((n) => n.id == '${request['target_id']}');
     if (matches.isEmpty) { finish('cancelled'); return true; }
     final npc = matches.first;
-    final snapshot = <String,dynamic>{'player': {'x':_player.dx/_gridWidth,'y':_player.dy/_gridHeight},
+    final (scale,forward)=_voiceGeometry(_sceneMetrics());
+    final snapshot = <String,dynamic>{'player': {'x':_player.dx/_gridWidth,'y':_player.dy/_gridHeight,
+      'voice':[scale.dx,scale.dy,forward.dx,forward.dy]},
       'actors':[{'id':npc.id,'x':npc.position.dx/_gridWidth,'y':npc.position.dy/_gridHeight}],
       'sound_blockers':[for (final o in _objects) if (_sceneString(o['movement'])=='blocked')
         {'x':_sceneNum(o['x'])/_gridWidth,'y':_sceneNum(o['y'])/_gridHeight,
          'w':_sceneNum(o['width'],1)/_gridWidth,'h':_sceneNum(o['height'],1)/_gridHeight}]};
-    final distance = Offset((_player.dx-npc.position.dx)/_gridWidth,
-        (_player.dy-npc.position.dy)/_gridHeight).distance;
-    if (distance >= .11 && distance <= .14 && novelCanPrivateTalk(snapshot,npc.id)) {
+    if (novelCanPrivateTalk(snapshot,npc.id)) {
       finish('arrived'); return true;
     }
     if (!widget.movementEnabled || widget.isStoryActive || _waterPaused) {
       finish('cancelled'); return true;
     }
     if (_approachNonce != request['nonce'] || _approachDestination == null ||
-        (_approachDestination!-npc.position).distance > .4) {
+        (_approachDestination!-npc.position).distance > .4 || _approachPath.isEmpty) {
       _approachNonce = request['nonce'];
       _approachDestination = npc.position;
       _approachPath.clear();
       final dx=(_player.dx-npc.position.dx)/_gridWidth;
       final dy=(_player.dy-npc.position.dy)/_gridHeight;
       final length=math.sqrt(dx*dx+dy*dy);
+      final bodyDistance=Offset(dx*scale.dx,dy*scale.dy).distance;
+      final gap=math.min(.13,bodyDistance>0 ? length/bodyDistance : .13);
       final end = _nearestWalkable(npc.position + Offset(
-          (length>.001 ? dx/length : 1)*.13*_gridWidth,
-          (length>.001 ? dy/length : 0)*.13*_gridHeight));
+          (length>.001 ? dx/length : 1)*gap*_gridWidth,
+          (length>.001 ? dy/length : 0)*gap*_gridHeight));
+      if ((end-_player).distance < .001) { finish('cancelled'); return true; }
       _approachPath.addAll(novelSceneFindPath(_player,end,
         width:_gridWidth,height:_gridHeight,canStand:_canStand));
     }
@@ -3608,7 +3629,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
   }
 
   void _finishSceneMotion(_SceneNpc npc, {required bool arrived}) {
-    if (npc.departing) return;
+    if (npc.departing || npc.followingPath) return;
     final motion = _sceneMap(_sceneMap(npc.actor?['scene_behavior'])['movement']);
     if (motion['source_turn'] == null) return;
     widget.onMotionFinished?.call(<String, dynamic>{
@@ -3619,7 +3640,106 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     });
   }
 
+  List<Offset> _hearingPoints = const [];
+  Object? _lastHearingKey;
+  List<int> _voiceRays = const [];
+  (Offset,Offset) _voiceGeometry(_IsoMetrics metrics) {
+    final ground=_threeGround;
+    if (_threeActive && !_threeFailed && ground!=null) {
+      final yaw=_walkerYaw;
+      final forward=yaw==null ? novelFacingVector(_facing) : Offset(math.sin(yaw),math.cos(yaw));
+      return (novelHearingScale(ground.width,ground.length,8.90*1.05),forward);
+    }
+    final image=widget.playerImage;
+    final height=image==null || widget.isFallbackPlayer ? 112.0 : novelSceneStandingSize(
+        canvasSize:metrics.canvasSize,imageSize:Size(image.width.toDouble(),image.height.toDouble()),
+        groundWidth:metrics.groundWidth,sideScroll:metrics.sideScroll,
+        stage:_sceneMap(_displayFloor['stage'])).height;
+    if (metrics.sideScroll) {
+      return (novelHearingScale(metrics.groundWidth,metrics.groundHeight,height),novelFacingVector(_facing));
+    }
+    final tile=metrics.tileWidth/math.sqrt2;
+    final dir=novelFacingVector(_facing);
+    return (novelHearingScale(_gridWidth*tile,_gridHeight*tile,height),
+        Offset(dir.dx+dir.dy,dir.dy-dir.dx)/math.sqrt2);
+  }
+
+  List<Offset> _hearingBoundary(_IsoMetrics metrics) {
+    if (!widget.nearbySpeech || widget.textInputFocusNode?.hasFocus!=true) return const [];
+    final (scale,forward)=_voiceGeometry(metrics);
+    final key=(_player,forward,scale,widget.assetPackage,_gridWidth,_gridHeight);
+    if (key!=_lastHearingKey) {
+      _lastHearingKey=key;
+      final obstacles=_objects.where((o)=>_sceneString(o['movement'])=='blocked').take(100);
+      _hearingPoints=novelHearingOutline(
+        Offset(_player.dx/_gridWidth,_player.dy/_gridHeight),forward,scale,
+        [for(final o in obstacles) Rect.fromLTWH(_sceneNum(o['x'])/_gridWidth,
+          _sceneNum(o['y'])/_gridHeight,_sceneNum(o['width'],1)/_gridWidth,
+          _sceneNum(o['height'],1)/_gridHeight)]);
+      final ground=_threeGround;
+      if (ground!=null && metrics.three!=null) {
+        _voiceRays=[for(final uv in _hearingPoints) ...[
+          ((uv.dx-_player.dx/_gridWidth)*ground.width*100).round(),
+          ((uv.dy-_player.dy/_gridHeight)*ground.length*100).round(),
+        ]];
+      }
+    }
+    return _hearingPoints;
+  }
+
+  double _followClock = 0;
+  void _updateFollowers(double dt) {
+    _followClock -= dt;
+    if (_followClock > 0 || widget.isStoryActive || _waterPaused) return;
+    _followClock = .36;
+    final slots = <String,int>{};
+    for (final npc in _sceneCharacters) {
+      if (npc.departing) continue;
+      final id = stringValue(asJsonMap(widget.npcVitals[npc.id])['follow_id']);
+      final leader = id.isEmpty || id == 'player' ? null :
+          _sceneCharacters.where((n)=>n.id==id && !n.departing).firstOrNull;
+      final position = id=='player' ? _player : leader?.position;
+      final gap = position==null ? 0.0 : (position-npc.position).distance;
+      final slot = slots[id] ?? 0;
+      slots[id] = slot+1;
+      if (position==null || _resting(npc.id) || npc.pose=='sleep' ||
+          (gap>=.72 && gap <= (npc.followingPath ? 1.35 : 1.85)+(slot~/2)*.95)) {
+        if (npc.followingPath) {
+          npc.target=null;
+          npc.motionPath.clear();
+          npc.walkStrength=0;
+          npc.followingPath=false;
+        }
+        continue;
+      }
+      // Never replace an acknowledged server move (pickup, visit, etc.).
+      if (!npc.followingPath && npc.target!=null) continue;
+      final desired=novelFollowSlot(position,novelFacingVector(leader?.facing ?? _facing),slot);
+      final destination=_nearestWalkable(desired);
+      npc.followSpeed=math.max(_sceneNpcMoveSpeedPx,_maxMoveSpeedPx)*(gap>4 ? 1.65 : 1.08);
+      if (npc.target!=null && (npc.target!-destination).distance<.55) continue;
+      final path=novelSceneFindPath(npc.position,destination,width:_gridWidth,height:_gridHeight,canStand:_canStand);
+      npc.motionPath..clear()..addAll(path);
+      if (path.isNotEmpty && !npc.followingPath) npc.poseLoadVersion++;
+      npc.followingPath=path.isNotEmpty;
+      npc.target=path.isEmpty ? null : destination;
+    }
+  }
+
   bool _tickSceneCharacters(double dt) {
+    // Local motion leads the world clock snapshot. Don't replay a stale rest
+    // between path segments or when the player briefly releases the stick.
+    final delaying = _followRestDelay > 0;
+    final moving = _driveVelocityPx.distance > .5 || _walkStrength > .03;
+    _followRestDelay = moving ? 1.2 : math.max(0.0, _followRestDelay - dt);
+    if (delaying != (_followRestDelay > 0) && _sceneCharacters.any((npc) {
+      final vitals = asJsonMap(widget.npcVitals[npc.id]);
+      return vitals['follow_id'] == 'player' && vitals['rest_until'] != null;
+    })) {
+      _syncSceneCharacters();
+      _followClock = 0;
+    }
+    _updateFollowers(dt);
     var changed = _characterSpeech.active != null;
     final metrics = _sceneMetrics();
     final completedDepartures = <_SceneNpc>[];
@@ -3638,7 +3758,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
       }
       if (npc.target != null) {
         final movement = _sceneMap(_sceneMap(npc.actor?['scene_behavior'])['movement']);
-        final conversationMove = movement['kind'] != 'pickup' && movement['visit'] == null &&
+        final conversationMove = !npc.followingPath && movement['kind'] != 'pickup' && movement['visit'] == null &&
             (npc.motionKey.startsWith('dialogue|') || _sceneInt(movement['source_turn']) < 0);
         final currentGap = (metrics.project(npc.position.dx,npc.position.dy)-playerPoint).distance;
         final destinationGap = (metrics.project(npc.target!.dx,npc.target!.dy)-playerPoint).distance;
@@ -3658,14 +3778,15 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
           final delta = next - npc.position;
           final pixels = (metrics.project(next.dx, next.dy) -
               metrics.project(npc.position.dx, npc.position.dy)).distance;
-          final fraction = pixels <= .01 ? 1.0 : math.min(1.0, _sceneNpcMoveSpeedPx * dt / pixels);
+          final speed=npc.followingPath ? npc.followSpeed : _sceneNpcMoveSpeedPx;
+          final fraction = pixels <= .01 ? 1.0 : math.min(1.0, speed * dt / pixels);
           final candidate = npc.position + delta * fraction;
           if (_canStand(candidate)) {
             npc.position = candidate;
             npc.facing = delta.dx.abs() > delta.dy.abs()
                 ? (delta.dx >= 0 ? 'E' : 'W') : (delta.dy >= 0 ? 'S' : 'N');
             npc.walkStrength = .75;
-            npc.walkPhase = (npc.walkPhase + math.min(pixels, _sceneNpcMoveSpeedPx * dt) * .10) % (math.pi * 2);
+            npc.walkPhase = (npc.walkPhase + math.min(pixels, speed * dt) * .10) % (math.pi * 2);
             if (fraction >= 1.0) npc.motionPath.removeAt(0);
           } else {
             npc.motionPath.clear();
@@ -3675,6 +3796,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
         if (npc.motionPath.isEmpty) {
           _finishSceneMotion(npc, arrived: (npc.position-npc.target!).distance < .1);
           npc.target = null;
+          npc.followingPath = false;
           npc.walkStrength = 0;
           unawaited(_loadScenePose(npc, _sceneCharactersEpoch));
         }
@@ -3736,6 +3858,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
         if (npc.motionKey != motionKey) {
           npc.motionKey = motionKey;
           if (reply['approach'] == true || reply['movement'] is Map) {
+            npc.followingPath=false;
             final movement = _sceneMap(reply['movement']);
             final destination = _nearestWalkable(Offset(
               _sceneNum(movement['x'], _player.dx/_gridWidth)*_gridWidth,
@@ -3756,11 +3879,15 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
       npc.lineAge = active?.actorId == npc.id ? active!.age : 0;
       npc.lineLeft = active?.actorId == npc.id ? active!.remaining : 0;
     }
+    final (voiceScale,voiceForward)=_voiceGeometry(metrics);
     widget.onSpatialSnapshot?.call(<String, dynamic>{
       'scene_id': _sceneString(widget.assetPackage['scene_id']),
       'captured_at_ms': DateTime.now().millisecondsSinceEpoch,
       if(_actualSceneLayout.isNotEmpty)'layout':_actualSceneLayout,
+      if (_storefrontActors.isNotEmpty) 'storefront_actors': _liveStorefrontActors,
       'player': <String, dynamic>{'x': _player.dx / _gridWidth, 'y': _player.dy / _gridHeight,
+        'facing': _facing,
+        'voice': [voiceScale.dx,voiceScale.dy,voiceForward.dx,voiceForward.dy],
         'moving': _driveVelocityPx.distance > .5 || _walkStrength > .03},
       'sound_blockers': [for (final object in _objects)
         if (_sceneString(object['movement']) == 'blocked') <String,dynamic>{
@@ -3823,6 +3950,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     final spawn = _sceneMap(widget.assetPackage['player_spawn']);
     final x = _sceneNum(spawn['x'], _gridWidth / 2).floor();
     final y = _sceneNum(spawn['y'], _gridHeight / 2).floor();
+    _walkerYaw = null;
     _facing = _normalizeFacing(_sceneString(spawn['facing'], 'S'));
     _renderedCamera=null;
     _tileWarp++;
@@ -4018,6 +4146,79 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
   List<double>? _renderedCamera;
   bool _threeSceneReady = false;
   String _doorContact = '';
+  String _staffScene = '';
+  List<JsonMap> _storefrontActors = const [];
+  List<JsonMap> get _liveStorefrontActors {
+    if (!_threeActive || !_threeSceneReady || _editingThree || _threeFailed ||
+        _staffScene != _crowdIdentity || _storefrontActors.isEmpty) return const [];
+    return [
+      for (final post in _storefrontActors)
+        if (!_sceneCharacters.any((n) => n.id == post['id']) &&
+            widget.doors.any((d) => _sceneMap(d['staff'])['id'] == post['id'] && _openForBusiness(d)))
+          post,
+    ];
+  }
+  final _staffRolls = <String, double>{};
+
+  JsonMap _businessFor(JsonMap door) {
+    if (_crowdKey == _crowdIdentity) {
+      final updates = _crowd?['business_updates'];
+      if (updates is Map && updates[door['building']] is Map) {
+        return _sceneMap(updates[door['building']]);
+      }
+    }
+    return _sceneMap(door['business']);
+  }
+
+  bool _openForBusiness(JsonMap door) {
+    if (door['leaving'] == true) return true;
+    final minute = widget.crowdGame?.storyClock.minuteOfDay;
+    final schedule = _businessFor(door);
+    if (minute == null || schedule.isEmpty) return true;
+    final start = _sceneInt(schedule['start']);
+    final end = _sceneInt(schedule['end'], 1440);
+    return start < end
+        ? minute >= start && minute < end
+        : minute >= start || minute < end;
+  }
+
+  // Roll once per visit, independent of frame updates and camera changes.
+  JsonMap _shopParams() {
+    if (_staffScene != _crowdIdentity) {
+      _storefrontActors = const [];
+      _staffScene = _crowdIdentity;
+      _staffRolls.clear();
+    }
+    final shops = <String, dynamic>{};
+    final present = _sceneCharacters.map((npc) => npc.id).toSet();
+    final staffByBuilding = {
+      for (final door in widget.doors)
+        if (door['staff'] is Map)
+          _sceneString(door['building']): _sceneMap(door['staff']),
+    };
+    for (final door in widget.doors) {
+      final id = _sceneString(door['building']);
+      if (door['leaving'] == true || id.isEmpty || shops.containsKey(id)) continue;
+      final schedule = _businessFor(door);
+      final open = _openForBusiness(door);
+      final roll = _staffRolls.putIfAbsent(id, _sceneRandom.nextDouble);
+      final chance = _sceneInt(schedule['chance'], 35).clamp(0, 100);
+      final staff = staffByBuilding[id];
+      final actorId = _sceneString(staff?['id']);
+      final portrait = _sceneString(staff?['portrait_url']);
+      final staffed = open && roll * 100 < chance && actorId.isNotEmpty &&
+          portrait.isNotEmpty && !present.contains(actorId);
+      shops[id] = {
+        'closed': !open,
+        'retail': schedule.isNotEmpty,
+        'call': staffed ? _sceneString(schedule['call']) : '',
+        if (staffed && schedule['lines'] is List) 'lines': schedule['lines'],
+        if (staffed) 'staff': {'id': actorId, 'url': portrait},
+      };
+    }
+    return shops;
+  }
+
   List<JsonMap> get _doorOptions {
     if (!widget.movementEnabled || _editingThree || _customThreeSource != null) return const [];
     var contact = _doorContact;
@@ -4028,7 +4229,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
           .firstOrNull?['building_scene_id']);
     }
     return widget.doors.where((door) => door['leaving'] == true ||
-        (contact.isNotEmpty && door['building'] == contact)).toList();
+        (contact.isNotEmpty && door['building'] == contact && _openForBusiness(door))).toList();
   }
 
   JsonMap _actualSceneLayout={};
@@ -4036,13 +4237,15 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
   Offset _tileIntent = Offset.zero;
   int _tileWarp=0;
   bool _tileRunning=false;
-  void _onTileWalk(Offset uv,int warp,List<double> focus) {
+  double? _walkerYaw;
+  void _onTileWalk(Offset uv,int warp,List<double> focus,double? walkerYaw) {
     if(!mounted||warp!=_tileWarp||_editingThree||!_threeActive||widget.playerPose!='stand'||!uv.isFinite)return;
     final next=Offset(uv.dx*_gridWidth,uv.dy*_gridHeight);
     final delta=next-_player;
     if(focus.length!=3 || !focus.every((n)=>n.isFinite))return;
     setState((){
       _renderedCamera=focus;
+      if (walkerYaw!=null && walkerYaw.isFinite) _walkerYaw=walkerYaw;
       if(delta.distanceSquared<1e-12)return;
       _player=next;
       _facing=delta.dx.abs()>=delta.dy.abs()?(delta.dx<0?'W':'E'):(delta.dy<0?'N':'S');
@@ -4062,7 +4265,50 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     if (mounted && _editingThree) setState(() => _editingThree = false);
   }
   int _threeVersion=0;
-  bool get _threeActive=>widget.movementEnabled && tileControls.arcade && supportsThreeScene && _sourceFloor['mode']=='side_scroll_backdrop';
+  String _crowdKey = '';
+  JsonMap? _crowd;
+
+  String get _crowdIdentity {
+    final game = widget.crowdGame;
+    if (game == null || game.sceneMap.currentSceneId.isEmpty) return '';
+    return '${game.sessionId}/${game.sceneMap.currentSceneId}';
+  }
+
+  Future<void> _requestCrowd() async {
+    final game = widget.crowdGame;
+    final key = _crowdIdentity;
+    if (!mounted || game == null || key.isEmpty || _crowdKey == key) return;
+    _crowdKey = key;
+    _crowd = null;
+    try {
+      final result = await game.backend.sendSceneTalk({
+        'session_id': int.parse(game.sessionId),
+        'scene_id': game.sceneMap.currentSceneId,
+        'event': 'crowd',
+      });
+      if (mounted && _crowdIdentity == key && _crowdKey == key) {
+        setState(() => _crowd = result);
+      }
+    } catch (error) {
+      debugPrint('Ambient pedestrians unavailable: ${error.runtimeType}');
+    }
+  }
+
+  JsonMap? _crowdParams() {
+    final game = widget.crowdGame;
+    if (game == null || _crowdKey != _crowdIdentity ||
+        game.forcedBattlePending || game.showEnding) return null;
+    return {
+      ...?_crowd,
+      'key': _crowdKey,
+      'minute': game.storyClock.minuteOfDay,
+      'period': widget.environmentPeriod,
+      'weather': widget.crowdWeather,
+      'quiet': game.isSceneTalking || game.isSceneConversationPlaying ||
+          game.isGenerating || !widget.movementEnabled,
+    };
+  }
+  bool get _threeActive=>widget.renderExploration && tileControls.arcade && supportsThreeScene && _sourceFloor['mode']=='side_scroll_backdrop';
   TileGround? _tileGround;
   TileSurface? _tileSurface;
   int _tileEpoch=0;
@@ -4082,7 +4328,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     if (!_threeActive || _threeGround==null || _threeFailed) return floor;
     // Tile's realistic walker: shoulder rig at 4.4, hat top at 4.504.
     final ratio=8.90*1.05*math.cos(_tilePitch)*_tileZoom/48;
-    return {...floor,'stage':{..._sceneMap(floor['stage']),'character_height_ratio':ratio,'tile_portrait_height':ratio*1.2}};
+    return {...floor,'stage':{..._sceneMap(floor['stage']),'character_height_ratio':ratio,'tile_portrait_height':ratio*1.38}};
   }
   double get _groundStart {
     if(_sourceFloor['projection']=='top_down')return 0;
@@ -4107,6 +4353,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     _threeSceneReady = false;
     _doorContact = '';
     _actualSceneLayout={};
+    _storefrontActors=const [];
     _threeVersion++;
     _threeGround=null;
     _threeFailed=_editingThree=false;
@@ -4257,6 +4504,10 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     if (!hasInput) {
       _stopMotionImmediately();
       return;
+    }
+    // Both renderers share local movement input. Auto-approach runs separately.
+    if (novelSceneShowActorActions(novelSceneApproach.value)) {
+      widget.onEntityTap({'kind': 'dismiss_npc'});
     }
     if (ground != null) {
       if(widget.playerPose!='stand'){_stopMotionImmediately();return;}
@@ -4469,6 +4720,10 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     for (final object in _objects) {
       if (_sceneString(object['category']).toLowerCase() != 'building') continue;
       if (object['interactive'] == false) continue;
+      final buildingId = _tileBuildings.where((b) =>
+          _sceneString(b['id']) == _objectId(object)).firstOrNull?['building_scene_id'];
+      if (buildingId != null && widget.doors.any((d) =>
+          d['building'] == buildingId && !_openForBusiness(d))) continue;
 
       final x = _sceneNum(object['x']);
       final width = math.max(1.0, _sceneNum(object['width'], 1));
@@ -4687,12 +4942,8 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
           final label = widget.actorActivities[id];
           final vitals = asJsonMap(widget.npcVitals[id]);
           if (label == null && (vitals.isEmpty || speaking || talking || _overview)) return;
-          final status = label ?? [
-            if (vitals['rest_until'] != null) '休息中',
-            if (doubleValue(vitals['hydration'],100) < 20) '缺水',
-            if (doubleValue(vitals['satiety'],100) < 20) '饥饿',
-            if (doubleValue(vitals['stamina'],100) < 20) '疲劳',
-          ].join(' · ');
+          // Rest is shown in the inspector. Keep speech and item use visible.
+          final status = label ?? stringValue(vitals['activity']);
           if (status.isEmpty) return;
           final width = math.min(220.0, 16.0 + status.length * 12);
           final x = head.dx * scale + camera.dx;
@@ -4723,7 +4974,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
           final stage = _sceneMap(_displayFloor['stage']);
           final h = npc.isAvatar ? metrics.tileWidth*.9 :
               metrics.canvasSize.height * _sceneNum(stage['tile_portrait_height'],novelSceneCharacterHeightRatio(stage));
-          badge(npc.id, foot - Offset(0,h), talking:npc.lineLeft > 0);
+          badge(npc.id, foot - Offset(0,npc.pose == 'crouch' ? h*.65 : h), talking:npc.lineLeft > 0);
         }
         return Stack(
           fit: StackFit.expand,
@@ -4741,14 +4992,21 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
                 ),
               ),
             if (actionNpcs.isNotEmpty && widget.interactionEnabled)
-              Positioned(left:(onScreen(actionNpcs.first.position).dx+28).clamp(8.0,math.max(8.0,viewport.width-154)),
-                top:(onScreen(actionNpcs.first.position).dy-150).clamp(8.0,math.max(8.0,viewport.height-164)),
-                child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
-                  if (widget.npcVitals[actionNpcs.first.id] is Map)
-                    _NpcVitalsCard(asJsonMap(widget.npcVitals[actionNpcs.first.id])),
-                  NovelNpcActionButtons(onSelected:(action) => widget.onEntityTap(
-                    {'kind':'npc_action','action':action,'character_id':actionNpcs.first.id})),
-                ])),
+              Positioned.fill(
+                child: NovelNpcInspector(
+                  key: ValueKey(actionTargetId),
+                  anchor: onScreen(actionNpcs.first.position),
+                  player: onScreen(_player),
+                  name: actionNpcs.first.name,
+                  role: _sceneString(actionNpcs.first.actor?['role']),
+                  activity: widget.actorActivities[actionTargetId] ?? '',
+                  vitals: asJsonMap(widget.npcVitals[actionTargetId]),
+                  onDismiss: () => widget.onEntityTap({'kind': 'dismiss_npc'}),
+                  onSelected: (action) => widget.onEntityTap({
+                    'kind': 'npc_action', 'action': action, 'character_id': actionTargetId,
+                  }),
+                ),
+              ),
 
             if (searchEffect != null)
               Positioned(
@@ -4884,6 +5142,9 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     _syncGroundItemImages();
     final metrics = _sceneMetrics();
     final useThree=metrics.sideScroll && _threeActive && !_threeFailed;
+    if (useThree && _threeSceneReady && _crowdIdentity != _crowdKey) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_requestCrowd()));
+    }
     final orbit=useThree && tileControls.freeOrbit;
     final uv=Offset(_player.dx/_gridWidth,_player.dy/_gridHeight);
     // Interpolate in visible world units so the walker stays in frame at the edges.
@@ -4900,6 +5161,8 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
       metrics.three=ThreeProjection(ground,uv,metrics.canvasSize,_tileZoom,_tilePitch,
         aspect:aspect,target:focus,yaw:orbit?_orbitYaw:0);
     }
+    final hearing = _editingThree ? const <Offset>[] : _hearingBoundary(metrics);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final objects = _objects;
     final floorSpec = _displayFloor;
     final nearbyBuilding = _nearbyBuilding();
@@ -4969,6 +5232,13 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
                 onLayout:(value){
                   if (value['sceneReady'] == true) {
                     if(mounted)setState(()=>_threeSceneReady=true);
+                    unawaited(_requestCrowd());
+                    return;
+                  }
+                  if (value.containsKey('storefrontActors')) {
+                    if (!mounted || value['staffScene'] != _crowdIdentity) return;
+                    setState(() => _storefrontActors =
+                        _sceneList(value['storefrontActors']).map(_sceneMap).toList());
                     return;
                   }
                   if (value.containsKey('doorContact')) {
@@ -4989,7 +5259,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
                 },
                 params:jsonEncode([uv.dx,uv.dy,_tileZoom,_tilePitch,tileControls.style,(tileControls.relief*100).round(),tileControls.highDefinition,_customThreeSource==null && _sourceFloor["repeat_paving"]==true,metrics.three?.target,
                   widget.playerPose=='stand' ? [
-                    _tileIntent.dx,_tileIntent.dy,
+                    widget.movementEnabled ? _tileIntent.dx : 0,widget.movementEnabled ? _tileIntent.dy : 0,
                     (_tileRunning?24.0:13.0)*tileControls.speed*widget.movementSpeedMultiplier.clamp(0.0,1.0)*_tileIntent.distance,
                     1.8*(.5-_playerRadius/_gridWidth),1.6*(.5-_playerRadius/_gridHeight),_tileRunning,
                   ] : null,_tileWarp,
@@ -4997,7 +5267,10 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
                     if(!npc.isAvatar && npc.pose=='stand' && npc.poseTransition>=1 && npc.loadedPortraitUrl.isNotEmpty)
                       {'id':npc.id,'url':npc.loadedPortraitUrl,'u':npc.position.dx/_gridWidth,
                         'v':npc.position.dy/_gridHeight,'facing':npc.facing,'opacity':npc.departureOpacity}],
-                  {'weather':widget.environmentWeather,'night':widget.environmentNightMix,'period':widget.environmentPeriod},orbit?_orbitYaw:null,overviewMix,widget.sceneName
+                  {'weather':widget.environmentWeather,'night':widget.environmentNightMix,'period':widget.environmentPeriod},orbit?_orbitYaw:null,overviewMix,widget.sceneName,
+                  hearing.isNotEmpty && metrics.three!=null ? [_voiceRays,reduceMotion] : null,
+                  _crowdParams(),
+                  _shopParams(),
                 ]),
                 onGround:(value){if(mounted){setState(()=>_threeGround=value);widget.onNativeEnvironment?.call(true);}},
                 onError:(_){if(mounted){setState((){_threeFailed=true;_editingThree=false;_threeGround=null;});widget.onNativeEnvironment?.call(false);}})))),
@@ -5085,6 +5358,9 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
                                   objects: objects,
                                   floorImage: widget.floorImage,
                                   threeBackground:useThree,
+                                  hearingOutline: useThree ? const [] : hearing,
+                                  voiceMotion: !reduceMotion,
+                                  hearingScale: cameraScale,
                                   nativeNpcIds:useThree?_nativeNpcIds:const {},
                                   nightFloorImage: widget.nightFloorImage,
                                   nightMix: nightMix,
@@ -5114,6 +5390,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
                                   groundItems: _paintedGroundItems,
                                   groundItemImages: Map<String,dynamic>.of(_groundItemImages),
                                   npcs: <_SceneNpc>[..._sceneCharacters, ..._npcs],
+                                  storefrontActors: _liveStorefrontActors,
 
                                 ),
                                 ),
@@ -5520,10 +5797,16 @@ class _IsoMetrics {
   }
 }
 class _SceneAssetPainter extends CustomPainter {
+  final List<Offset> hearingOutline;
+  final double hearingScale;
+  final bool voiceMotion;
   final bool threeBackground;
   final Set<String> nativeNpcIds;
   _SceneAssetPainter({
     this.threeBackground=false,
+    this.hearingOutline=const [],
+    this.hearingScale=1,
+    this.voiceMotion=true,
     this.nativeNpcIds=const {},
     required this.sceneId,
     required this.gridWidth,
@@ -5558,12 +5841,14 @@ class _SceneAssetPainter extends CustomPainter {
     this.groundItems = const <JsonMap>[],
     this.groundItemImages = const <String,dynamic>{},
     this.npcs = const <_SceneNpc>[],
+    this.storefrontActors = const <JsonMap>[],
   });
 
   final String sceneId;
   final List<JsonMap> groundItems;
   final Map<String,dynamic> groundItemImages;
   final List<_SceneNpc> npcs;
+  final List<JsonMap> storefrontActors;
   final int gridWidth;
   final int gridHeight;
   final List<JsonMap> objects;
@@ -5640,7 +5925,8 @@ class _SceneAssetPainter extends CustomPainter {
     
     } // Native Three.js owns its exposure; do not darken it a second time.
     if (showFootprints) _drawFootprints(canvas);
-    
+    if (hearingOutline.isNotEmpty) _drawVoiceWave(canvas);
+
     if (nightMix > 0) {
       canvas.saveLayer(Offset.zero & size, Paint()..colorFilter = ColorFilter.mode(
         Color.lerp(Colors.white, const Color(0xFF8496B5), nightMix)!, BlendMode.modulate,
@@ -5653,6 +5939,40 @@ class _SceneAssetPainter extends CustomPainter {
     
     final highlighted = nearbyBuilding;
     if (!threeBackground && highlighted != null) _drawBuildingHighlight(canvas, highlighted);
+  }
+
+  void _drawVoiceWave(Canvas canvas) {
+    final center=metrics.project(player.dx,player.dy,.015);
+    final points=[for(final uv in hearingOutline)
+      metrics.project(uv.dx*gridWidth,uv.dy*gridHeight,.015)];
+    if (!points.every((p)=>p.isFinite)) return;
+    final path=Path()..addPolygon(points,true);
+    final scale=1/hearingScale;
+    canvas.save();
+    canvas.clipPath(path);
+    final rings=hearingScale<.55 ? 3 : hearingScale<.8 ? 2 : 1;
+    final phase=voiceMotion ? idlePhase/(2*math.pi) : .71;
+    const light=Color(0xFFDBFFF6);
+    Path ring(double radius)=>Path()..addPolygon([for(final p in points) center+(p-center)*radius],true);
+    void band(double radius,double alpha,double width) {
+      canvas.drawPath(ring(radius),Paint()..style=PaintingStyle.stroke..strokeJoin=StrokeJoin.round
+        ..color=light.withValues(alpha:alpha)
+        ..strokeWidth=width*scale
+        ..maskFilter=MaskFilter.blur(BlurStyle.normal,width*.42*scale));
+    }
+    const pulse=1/3.675;
+    canvas.drawPath(ring(.93*pulse),Paint()..color=light.withValues(alpha:.07));
+    band(.90*pulse,.29,7);
+    final fade=(phase/.28).clamp(0.0,1.0)*((1-phase)/.18).clamp(0.0,1.0);
+    band(phase*pulse,.28*fade,8);
+    final opacity=rings==1 ? .045 : .085;
+    band(.975,opacity,4);
+    for (var i=0; i<rings; i++) {
+      final r=(phase+i)/rings;
+      final echo=((r-.28)/.22).clamp(0.0,1.0)*((.97-r)/.25).clamp(0.0,1.0);
+      if (echo>0) band(r,opacity*.72*echo,5);
+    }
+    canvas.restore();
   }
 
   /// Compact text-only name for the building nearest to the player.
@@ -6622,7 +6942,13 @@ class _SceneAssetPainter extends CustomPainter {
   Paint _characterAmbientPaint() {
     // Very subtle ground bounce; existing nightMix layer supplies night exposure.
     final tint = Color.lerp(novelSceneAmbientTint(floorImage), const Color(0xFFF1F4F9), nightMix * .25)!;
-    return Paint()..colorFilter = ColorFilter.mode(tint, BlendMode.modulate);
+    // Apply gentle contrast in the existing layer, retaining the ambient tint and alpha.
+    return Paint()..colorFilter = ColorFilter.matrix(<double>[
+      tint.r * 1.07, 0, 0, 0, -8,
+      0, tint.g * 1.07, 0, 0, -8,
+      0, 0, tint.b * 1.07, 0, -8,
+      0, 0, 0, 1, 0,
+    ]);
   }
 
   void _drawNpc(Canvas canvas, _SceneNpc npc) {
@@ -6651,6 +6977,25 @@ class _SceneAssetPainter extends CustomPainter {
         canvas.drawImageRect(sprite, Rect.fromLTWH(0, 0, sprite.width.toDouble(), sprite.height.toDouble()),
             rect, Paint()..filterQuality = FilterQuality.high);
         canvas.restore();
+        canvas.restore();
+      } else if (pose == 'crouch' && npc.image != null && !npc.isAvatar) {
+        // Missing pose art: a low, softly faded bust keeps the face at rest
+        // height without stretching the standing portrait or inventing legs.
+        final p = metrics.project(npc.position.dx, npc.position.dy, .03);
+        final image = npc.image;
+        final size = Size(image.width.toDouble(),image.height.toDouble());
+        final body = novelSceneStandingSize(canvasSize: metrics.canvasSize,
+            imageSize: size, groundWidth: metrics.groundWidth, sideScroll: metrics.sideScroll,
+            stage: _sceneMap(floorSpec['stage']));
+        final rect = Rect.fromLTWH(p.dx-body.width/2,p.dy-body.height*.65,body.width,body.height*.65);
+        paintNovelSceneGroundShadow(canvas,p,rect.size);
+        canvas.saveLayer(rect.inflate(2),_characterAmbientPaint());
+        if (npc.facing == 'W') { canvas.translate(2*p.dx,0); canvas.scale(-1,1); }
+        canvas.drawImageRect(image,Rect.fromLTWH(0,0,size.width,size.height*.65),rect,
+            Paint()..filterQuality=FilterQuality.high);
+        canvas.drawRect(rect,Paint()..blendMode=BlendMode.dstIn..shader=const LinearGradient(
+            begin:Alignment.topCenter,end:Alignment.bottomCenter,
+            colors:[Colors.white,Colors.transparent],stops:[.78,1]).createShader(rect));
         canvas.restore();
       } else {
         _drawCharacter(
@@ -6693,6 +7038,7 @@ class _SceneAssetPainter extends CustomPainter {
           imageSize: Size(sw, sh), groundWidth: metrics.groundWidth,
           sideScroll: metrics.sideScroll, stage: _sceneMap(floorSpec['stage'])).width;
       headY = p.dy - drawWidth * sh / sw * novelSceneCharacterFootAnchor(playerImage);
+      if (npc.pose == 'crouch' && npc.poseImage == null) headY = p.dy - drawWidth * sh / sw * .65;
       if (npc.pose != 'stand' && npc.poseImage != null) {
         headY = novelScenePoseRect(ground: p, standingSize: Size(sw, sh),
             spriteSize: Size(npc.poseImage.width.toDouble(), npc.poseImage.height.toDouble()),
@@ -6710,7 +7056,20 @@ class _SceneAssetPainter extends CustomPainter {
     final playerBubble = _SceneNpc(id: 'player-dialogue', name: '', fixed: false, position: player)
       ..line = live ? dialogue['player_text'] as String? : null
       ..lineAge = 1 ..lineLeft = 2 ..image = playerImage;
-    for (final npc in [...npcs, playerBubble]) {
+    // The native renderer already draws these portraits. Add only the active
+    // dialogue anchor, using the same page clock as ordinary scene speakers.
+    final staffBubbles = <_SceneNpc>[];
+    if (live) {
+      for (final post in storefrontActors) {
+        final id = _sceneString(post['id']);
+        final reply = asJsonList(dialogue['replies']).map(_sceneMap)
+            .where((r) => _sceneString(r['id']) == id).firstOrNull;
+        if (reply == null) continue;
+        staffBubbles.add(_SceneNpc(id: id, name: _sceneString(reply['name']), fixed: false,
+            position: Offset(_sceneNum(post['x']) * gridWidth, _sceneNum(post['y']) * gridHeight)));
+      }
+    }
+    for (final npc in [...npcs, ...staffBubbles, playerBubble]) {
       final mine = npc.id == 'player-dialogue';
       final isDialogue = mine ||
         (live && asJsonList(dialogue['replies']).any((r) => '${r['id']}' == npc.id));
@@ -6727,13 +7086,17 @@ class _SceneAssetPainter extends CustomPainter {
       if(text.trim().isEmpty)continue;
       final pageAge=playback?.age ?? (elapsedMs%novelSceneBubblePageMilliseconds)/1000.0;
       final fadeIn = (pageAge / .18).clamp(0.0, 1.0).toDouble();
-      final fadeOut = ((novelSceneBubblePageMilliseconds/1000.0 - pageAge) / .20).clamp(0.0, 1.0).toDouble();
+      final durationMs = mine ? novelScenePlayerBubbleMilliseconds : novelSceneBubblePageMilliseconds;
+      final fadeOut = ((durationMs/1000.0 - pageAge) / .20).clamp(0.0, 1.0).toDouble();
       final alpha = math.min(fadeIn, fadeOut);
       if (alpha <= 0) continue;
 
       final p = metrics.project(npc.position.dx, npc.position.dy, .03);
       // 商人头顶有名牌，气泡再抬高一截。
-      final tailTipY = _npcHeadY(npc) - (npc.fixed ? 26.0 : 8.0) -
+      final head = staffBubbles.contains(npc)
+          ? p.dy - metrics.canvasSize.height * _sceneNum(_sceneMap(floorSpec['stage'])['tile_portrait_height'], .2)
+          : _npcHeadY(npc);
+      final tailTipY = head - (npc.fixed ? 26.0 : 8.0) -
           (1.0 - fadeIn) * 6.0;
 
       // Convert readable screen pixels back to the scaled scene canvas.
@@ -6785,7 +7148,7 @@ class _SceneAssetPainter extends CustomPainter {
       canvas.drawRRect(body, fill);
       canvas.drawPath(tailPath, fill);
       {
-        final visible=novelSceneTypewriterText(text,pageAge);
+        final visible = mine ? text : novelSceneTypewriterText(text,pageAge);
         final originalStyle=(tp.text as TextSpan).style;
         tp.text=TextSpan(style:originalStyle,children:[
           TextSpan(text:visible),
@@ -6947,9 +7310,10 @@ class _SceneAssetPainter extends CustomPainter {
       return true;
     }
     // NPC 列表同样是原地修改的，存在时每次 setState 都要重绘。
+    if (storefrontActors.isNotEmpty || oldDelegate.storefrontActors.isNotEmpty) return true;
     if (npcs.isNotEmpty || oldDelegate.npcs.isNotEmpty) return true;
     if (groundItems.isNotEmpty || oldDelegate.groundItems.isNotEmpty) return true;
-    return oldDelegate.threeBackground!=threeBackground || oldDelegate.metrics.three!=metrics.three || oldDelegate.metrics.surface!=metrics.surface || oldDelegate.playerPoseMix != playerPoseMix ||
+    return oldDelegate.voiceMotion!=voiceMotion || oldDelegate.hearingOutline!=hearingOutline || oldDelegate.threeBackground!=threeBackground || oldDelegate.metrics.three!=metrics.three || oldDelegate.metrics.surface!=metrics.surface || oldDelegate.playerPoseMix != playerPoseMix ||
         oldDelegate.previousPlayerPose != previousPlayerPose ||
         !identical(oldDelegate.previousPlayerPoseImage,previousPlayerPoseImage) ||
         oldDelegate.playerPose != playerPose ||

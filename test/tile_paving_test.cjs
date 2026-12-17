@@ -36,6 +36,15 @@ test('arcade paving follows pitch across edit, camera changes and replacement', 
     tile.update(scene);
     assert.equal(ctx.window.tileSkyline,theme);
   }
+  const valley=ctx.window.tileHorizonSeed;
+  const moved=args.slice();
+  moved[0]=.73;moved[15]='山谷';tile.update(moved);
+  assert.equal(ctx.window.tileHorizonSeed,valley);
+  const forest=moved.slice();forest[15]='松林';tile.update(forest);
+  assert.notEqual(ctx.window.tileHorizonSeed,valley);
+  // A fresh update must select the same landscape when returning.
+  tile.update(moved);
+  assert.equal(ctx.window.tileHorizonSeed,valley);
   const play=repeat();
   assert.equal(play,1/Math.sin(.41));
   tile.edit(true);

@@ -153,6 +153,9 @@ class _PondState extends State<NpcPondPreview> with WidgetsBindingObserver {
         'version': data['version'] ?? '',
         'actor': id,
         if (action == 'step') 'minutes': delta,
+        if (action == 'step' && nearby.contains(id) &&
+            (keyboard.hasFocus || text.isNotEmpty))
+          'composing': true,
         if (action == 'talk') 'message': text,
       });
       if (!mounted) return;

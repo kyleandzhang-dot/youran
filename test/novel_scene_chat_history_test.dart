@@ -22,7 +22,7 @@ void main() {
       history.ingest(reply);
       history.ingest(reply);
       expect(history.value, isEmpty);
-      await tester.pump(const Duration(milliseconds: 5999));
+      await tester.pump(const Duration(milliseconds: 1999));
       expect(history.value, isEmpty);
       await tester.pump(const Duration(milliseconds: 1));
       expect(history.value.map((e) => e.text), ['你好']);

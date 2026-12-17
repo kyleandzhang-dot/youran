@@ -7,7 +7,9 @@ import 'novel_scene_bubble_paging.dart';
 import 'npc_lab_details.dart';
 
 class NpcLaboratory extends StatefulWidget {
-  const NpcLaboratory({super.key, required this.request});
+  const NpcLaboratory({super.key, required this.request, this.initialModel = '2B', this.onLocalModel});
+  final String initialModel;
+  final ValueChanged<String>? onLocalModel;
   final Future<JsonMap> Function(JsonMap) request;
   @override
   State<NpcLaboratory> createState() => _LabState();
@@ -258,7 +260,10 @@ class _LabState extends State<NpcLaboratory> with WidgetsBindingObserver {
             result['local_enabled'] == true &&
             options != null &&
             options.isNotEmpty;
-        if (local) localModel = options!.first as String;
+        if (local) {
+          localModel = options!.contains(widget.initialModel)
+              ? widget.initialModel : options.first as String;
+        }
         personal = false;
         verified = false;
         vision = false;
@@ -309,6 +314,7 @@ class _LabState extends State<NpcLaboratory> with WidgetsBindingObserver {
       '${(n ~/ 60 % 24).toString().padLeft(2, "0")}:${(n % 60).toString().padLeft(2, "0")}';
   void selectModel(String model) {
     if (playing) toggle();
+    if (model != 'personal') widget.onLocalModel?.call(model);
     setState(() {
       personal = model == 'personal';
       local = !personal;
@@ -738,7 +744,7 @@ class _LabState extends State<NpcLaboratory> with WidgetsBindingObserver {
                             : busy
                             ? '同步存档中…'
                             : local
-                            ? '本地 Qwen3.5-$localModel · 文字感知 · 不调用个人模型'
+                            ? '本地 Qwen3.5-$localModel · 同步至正式探索 · 文字感知'
                             : personal
                             ? '自动运行按角色调用个人模型，持续计费'
                             : '请选择模型，当前未发起调用',

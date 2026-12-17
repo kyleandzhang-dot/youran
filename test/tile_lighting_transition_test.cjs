@@ -34,3 +34,18 @@ test('initial nighttime scene starts at the saved time, without a daytime flash'
  const c=runtime();run(c,'environment({night:1})');assert.equal(c.samples[0].night,1);
  run(c,'environment({night:1})');assert.equal(c.samples.length,1);
 });
+test('camera translation only changes local parallax, breeze advances while stationary',()=>{
+ const block=html.slice(html.indexOf('  const seconds=performance.now()*.001',html.indexOf('const panorama=window.Yoran')),html.indexOf('  const theme=window.tileSkyline'));
+ let ms=1000;
+ const vector=()=>({w:0,set(x,y,z,w){Object.assign(this,{x,y,z,w})}});
+ const uniforms={parallax:{value:vector()},vista:{value:vector()},breeze:{value:0}};
+ const ctx={uniforms,performance:{now:()=>ms},target:{x:0,z:0},yaw:0,air:{value:.38},window:{tileHorizonSeed:.4},lighting:[2],skyMode:0,cos:Math.cos,sin:Math.sin,clamp:(v,a,b)=>Math.max(a,Math.min(v,b))};
+ const step=()=>vm.runInNewContext('{'+block+'}',ctx);
+ step();
+ const travel=uniforms.parallax.value,direction=uniforms.vista.value.x,wind=travel.w;
+ ms+=50;step();assert.ok(travel.w>wind);
+ ctx.target.x=18;step();assert.equal(travel.x,18);
+ assert.equal(uniforms.vista.value.x,direction);
+ ctx.yaw=Math.PI/2;step();assert.ok(Math.abs(travel.x)<1e-6);
+ assert.equal(uniforms.vista.value.x,-.25);
+});

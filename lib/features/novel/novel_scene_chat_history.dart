@@ -60,9 +60,7 @@ class NovelSceneChatHistory extends ValueNotifier<List<NovelSceneChatEntry>> {
       'player',
       '你',
       player,
-      at +
-          novelSceneBubblePages(player, private: private).length *
-              novelSceneBubblePageMilliseconds,
+      at + novelScenePlayerBubbleDuration(dialogue),
     );
     var end = at + novelSceneReplyStartMilliseconds(dialogue);
     final replies = dialogue['replies'] as List? ?? const [];

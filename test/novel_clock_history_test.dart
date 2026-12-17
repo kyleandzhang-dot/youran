@@ -10,7 +10,7 @@ import 'package:youran_ai/features/novel/novel_settings_service.dart';
 const current={'enabled':true,'day_index':4,'minute_of_day':687,'time_precision':'clock'};
 class _Backend implements NovelBackend {
   @override
-  Future<JsonMap> tickWorld(String sessionId,{required bool active,bool moving=false,String action='tick',String? requestId}) async => {'story_clock':current};
+  Future<JsonMap> tickWorld(String sessionId,{required bool active,bool moving=false,String action='tick',String? requestId, JsonMap? companions}) async => {'story_clock':current};
   @override
   Future<JsonMap> fetchSceneMap(String sessionId) async => {'story_clock':current};
   @override

@@ -1,0 +1,588 @@
+// Decorative pedestrians live only in the renderer. No character IDs or hearing events.
+window.YoranCrowd = (() => {
+  const pick = list => list[Math.floor(Math.random()*list.length)];
+  const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
+  // Measure only rendered frames. Idle views are intentionally paced near
+  // 30 fps, so they must not trigger the same thresholds as camera movement.
+  function performanceBudget(touch,hd){
+    const floor=hd?0:2;
+    let tier=Math.max(floor,touch?1:0),slow=0,fast=0,cooldown=0;
+    const modes=[20,15,8,4].map((limit,i)=>({
+      limit,cast:i<2,shadowMs:touch?125:66,
+      interval:touch||i>=2?1/30:0,detailRadius:[Infinity,48,30,18][i]
+    }));
+    return (elapsed,active)=>{
+      if(!(elapsed>0)||elapsed>250){slow=fast=0;return modes[tier]}
+      cooldown=Math.max(0,cooldown-elapsed);
+      if(cooldown)return modes[tier];
+      slow=elapsed>(active?38:53)?slow+1:Math.max(0,slow-1);
+      fast=(active||tier>1)&&elapsed<(active?25:37)?fast+elapsed:0;
+      // Require a sustained moving-camera sample before enabling all 20.
+      if(slow>=10&&tier<3){
+        tier++;cooldown=1600;
+      }else if(fast>=5000&&tier>floor&&(tier>1||active&&elapsed<25)){
+        tier--;cooldown=5000;
+      }else return modes[tier];
+      fast=slow=0;
+      return modes[tier];
+    };
+  }
+  function population(spec, minute, weather, period) {
+    const hour = Number.isFinite(minute) ? minute/60 :
+      ({night:2,midnight:2,dawn:5,morning:9,evening:19,dusk:18}[period] ?? 13);
+    const day = hour<5 ? .05 : hour<7 ? .25 : hour<9 ? .65 : hour<18 ? 1 : hour<21 ? .64 : .22;
+    const night = hour<2 ? .55 : hour<6 ? .08 : hour<16 ? .15 : hour<18 ? .55 : 1;
+    const density = spec.hours==='night' ? night : spec.hours==='all' ? Math.max(day,.38) : day;
+    const weatherScale = spec.indoor ? 1 : /heavy|thunder|blizzard|sandstorm/i.test(weather) ? .27 : /rain|snow/i.test(weather) ? .63 : 1;
+    return Math.min(20,Math.max(0,Math.round(spec.count*density*weatherScale)));
+  }
+
+  // Compact navigation graph, built once after the buildings arrive. Check the
+  // path between nodes too, so a narrow wall cannot be crossed diagonally.
+  function fits(world,x,z){
+    const r=1.23,free=world.free;
+    return Math.abs(x)+r<=world.width/2&&Math.abs(z)+r<=world.depth/2&&
+      free(x,z)&&free(x+r,z)&&free(x-r,z)&&free(x,z+r)&&free(x,z-r);
+  }
+  function clear(world,a,b){
+    const steps=Math.ceil(distance(a,b)/.85);
+    let y=world.height(a.x,a.z);
+    for(let k=1;k<=steps;k++){
+      const x=a.x+(b.x-a.x)*k/steps,z=a.z+(b.z-a.z)*k/steps;
+      if(!fits(world,x,z))return false;
+      const next=world.height(x,z);
+      if(Math.abs(next-y)>2.1)return false;
+      y=next;
+    }
+    return true;
+  }
+  function streets(world) {
+    const {width,depth,free,height,doors} = world;
+    const nx=Math.max(2,Math.floor(width/3.6)), nz=Math.max(2,Math.floor(depth/3.6));
+    const cells=[], nodes=[];
+    for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
+      const x=((i+.5)/nx-.5)*width,z=((j+.5)/nz-.5)*depth;
+      if(!fits(world,x,z))continue;
+      const p={x,z,y:height(x,z),next:[],edge:i===0||j===0||i===nx-1||j===nz-1};
+      nodes.push(p);cells[j*nx+i]=p;
+      for(const [di,dj] of [[-1,0],[0,-1],[-1,-1],[1,-1]]){
+        if(i+di<0||i+di>=nx)continue;
+        const q=cells[(j+dj)*nx+i+di];
+        if(!q||Math.abs(p.y-q.y)>2.1)continue;
+        if(clear(world,p,q)){p.next.push(q);q.next.push(p)}
+      }
+    }
+    const usable=nodes.filter(p=>p.next.length);
+    // Each connected street has its own two ends. Never route across a canal.
+    for(const start of usable){
+      if(start.street)continue;
+      const street={cells:[start]};
+      start.street=street;
+      for(const cell of street.cells)for(const n of cell.next){
+        if(!n.street){n.street=street;street.cells.push(n)}
+      }
+      const span=axis=>{
+        const values=street.cells.map(q=>q[axis]);
+        return Math.max(...values)-Math.min(...values);
+      };
+      street.axis=span('x')>=span('z')?'x':'z';
+      street.cross=street.axis==='x'?'z':'x';
+      street.cells.sort((a,b)=>a[street.axis]-b[street.axis]);
+      street.lo=street.cells[0][street.axis];street.hi=street.cells.at(-1)[street.axis];
+      const sides=street.cells.map(q=>q[street.cross]).sort((a,b)=>a-b);
+      street.middle=sides[Math.floor(sides.length/2)];
+      street.spread=Math.min(10,(sides.at(-1)-sides[0])*.36);
+    }
+    const shops=[];
+    for(const door of doors){
+      // Approach from the street side of the threshold, never through a side wall.
+      const nx=door.nx??0,nz=door.nz??1;
+      const entry={x:door.x+nx*2.8,z:door.z+nz*2.8,door,next:[]};
+      if(!fits(world,entry.x,entry.z)||!free(door.x,door.z)||
+        !free(door.x+nx*1.4,door.z+nz*1.4)||Math.abs(height(door.x,door.z)-height(entry.x,entry.z))>2.1)continue;
+      const q=usable.filter(n=>distance(n,entry)<5&&clear(world,n,entry))
+        .sort((a,b)=>distance(a,entry)-distance(b,entry))[0];
+      if(!q||shops.some(n=>distance(n,entry)<4))continue;
+      entry.street=q.street;entry.next.push(q);q.next.push(entry);shops.push(entry);
+    }
+    const edges=usable.filter(p=>{
+      const a=p.street.axis,half=(a==='x'?width:depth)/2;
+      return half-Math.abs(p[a])<4&&p.street.hi-p.street.lo>12;
+    });
+    for(const p of edges)p.portal=true;
+    return {nodes:usable,shops,edges};
+  }
+  function route(start,goal,allowed=()=>true) {
+    const from=new Map([[start,null]]), queue=[start];
+    for(let i=0;i<queue.length;i++){
+      const p=queue[i];
+      if(p===goal){
+        const path=[];
+        for(let q=p;q!==start;q=from.get(q))path.push(q);
+        return path.reverse();
+      }
+      for(const q of p.next)if(!from.has(q)&&allowed(q)){from.set(q,p);queue.push(q)}
+    }
+    return [];
+  }
+
+  function create(T,scene,layer,world) {
+    const {nodes,shops,edges}=streets(world);
+    const people=[], recent=[],inside=[];
+    // Use the same screen-door fade in the colour and shadow passes. Opaque
+    // instances still depth-test normally, with no sorting of limbs or people.
+    function fading(material){
+      material.onBeforeCompile=shader=>{
+        shader.vertexShader='attribute float crowdFade; varying float visibility;\n'+
+          shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvisibility=crowdFade;');
+        shader.fragmentShader='varying float visibility;\n'+shader.fragmentShader.replace('void main() {',`void main() {
+          if(visibility<1. && visibility<=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))) discard;`);
+      };
+      return material;
+    }
+    const depth=fading(new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking}));
+    let opacity=1;
+    // Shared low-poly body parts. All pedestrians together use three draw calls.
+    const group=new T.Group(); group.name='Ambient pedestrians';scene.add(group);
+    function batch(geo,mat,capacity){
+      geo.setAttribute('crowdFade',new T.InstancedBufferAttribute(new Float32Array(capacity),1));
+      const mesh=new T.InstancedMesh(geo,fading(mat),capacity);
+      if(!mat.transparent){
+        mesh.castShadow=mesh.receiveShadow=true;
+        mesh.customDepthMaterial=depth;
+      }
+      mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      mesh.count=0;group.add(mesh);return mesh;
+    }
+    const body=batch(new T.SphereGeometry(1,9,7),new T.MeshLambertMaterial(),20*32);
+    const trim=batch(new T.CylinderGeometry(.78,1,1,10),new T.MeshLambertMaterial(),20*8);
+    const shade=batch(new T.CircleGeometry(1,12),new T.MeshBasicMaterial({transparent:true,opacity:.14,depthWrite:false}),20);
+    const joint=new T.Object3D(),root=new T.Object3D(),color=new T.Color(),point=new T.Vector3();
+    const bubble=document.createElement('div');
+    // Mirror _drawNpcBubbles in the Three.js overlay, keeping the full line
+    // in layout while revealing characters so the tail stays above the head.
+    bubble.style.cssText='position:absolute;display:none;transform:translate(-50%,-100%);margin-top:-16px;padding:8.4px 12px;color:#22262b;background:white;border-radius:12px;box-shadow:0 1.5px 6px #00000038;font:600 14.4px/1.3 system-ui;max-width:min(163px,65vw);width:max-content;overflow-wrap:anywhere;pointer-events:none';
+    const tail=document.createElement('div'),line=document.createElement('span'),rest=document.createElement('span');
+    tail.style.cssText='position:absolute;left:50%;top:calc(100% - .5px);transform:translateX(-50%);border:6px solid transparent;border-top:9px solid white';
+    rest.style.visibility='hidden';
+    bubble.append(line,rest,tail);
+    layer.appendChild(bubble);
+    function part(mesh,c,x,y,z,w,h,d,angle=0,tilt=0){
+      joint.position.set(x,y,z);joint.scale.set(w,h,d);joint.rotation.set(angle,0,tilt);
+      joint.updateMatrix();joint.matrix.premultiply(root.matrix);
+      mesh.geometry.attributes.crowdFade.setX(mesh.count,opacity);
+      mesh.setColorAt(mesh.count,color.set(c));mesh.setMatrixAt(mesh.count++,joint.matrix);
+    }
+    function draw(p,simple){
+      const {x,z,angle,size,coat,hair,skin}=p;
+      const y=world.height(x,z), stride=Math.sin(p.step)*p.walk;
+      root.position.set(x,y+.06,z);opacity=p.fade;root.scale.setScalar(size);root.rotation.y=angle;root.updateMatrix();
+      part(shade,0x231f25,0,0,0,1.62,1.03,1,-Math.PI/2);
+      const b=.105*Math.abs(stride)+.025*Math.sin(time*2+p.step);
+      const look=p.type.look;
+      part(trim,coat,0,5.47+b,0,1.08,2.86,.72);
+      if(simple){
+        part(body,skin,0,7.65+b,.07,.78,.96,.77);
+        part(body,hair,0,8.15+b,-.11,.84,.66,.8);
+        for(const side of [-1,1]){
+          const swing=side*stride;
+          part(body,0x353544,side*.45,2.2,.72*swing,.42,2.25,.45,-.32*swing);
+          part(body,coat,side*1.11,5.49+b,-.56*swing,.34,1.32,.4,.43*swing,side*.09);
+        }
+        return;
+      }
+      part(body,coat,0,6.47+b,0,1.13,.63,.69);
+      part(trim,p.belt,0,4.82+b,0,1.08,.26,.74);
+      if(look==='robe')part(trim,coat,0,3.63+b,0,1.22,2.2,.88);
+      part(body,skin,0,7.65+b,.07,.78,.96,.77);
+      part(body,hair,0,8.15+b,-.11,.84,.66,.8);
+      part(body,hair,0,7.67+b,-.42,.78,.8,.51);
+      part(trim,p.scarf,0,6.96+b,0,.58,.3,.55);
+      if(look==='hat'){
+        part(trim,0xc39353,0,8.39+b,0,1.43,.18,1.39);
+        part(trim,0xbb8745,0,8.68+b,0,.81,.58,.8);
+      }
+      if(look==='pack'){
+        part(trim,p.belt,0,5.64+b,-.91,.87,2.23,.49);
+        part(body,p.scarf,0,6.55+b,-.99,1.02,.34,.4);
+      }
+      for(const side of [-1,1]){
+        const swing=side*stride;
+        part(body,0x322725,side*.29,7.69+b,.781,.071,.104,.062);
+        part(body,hair,side*.725,7.91+b,.09,.105,.35,.32);
+        const lift=Math.max(0,Math.cos(p.step)*side)*p.walk*.48;
+        part(body,0x353544,side*.45,3.25+b,.54*swing,.416,1.26,.44,-.43*swing);
+        part(body,0x333441,side*.45,1.54+lift,1.22*swing-.14,.34,1.24,.365,-.20*swing+.1);
+        part(body,0x31292a,side*.45,.38+lift,1.43*swing+.12,.39,.35,.68);
+        part(body,coat,side*1.11,5.49+b,-.56*swing,.34,1.32,.4,.43*swing,side*.09);
+        part(body,skin,side*1.2,4.12+b,-1.1*swing+.12,.27,.39,.29);
+      }
+      if(look==='bag'){
+        part(trim,0xd7ac72,1.53,3.1+b,-1.1*stride+.1,.62,1.24,.48);
+        part(body,0x89542e,1.48,3.88+b,-1.1*stride+.1,.125,.42,.11);
+      }
+    }
+    let time=0,nextTalk=3,speaker=null,until=0,nextSpawn=0;
+    let obstacles=[],initial=true;
+    function spawn(spec,player){
+      const available=q=>obstacles.every(o=>distance(q,o)>5)&&people.every(p=>distance(q,p)>5&&p.visit!==q);
+      const index=inside.findIndex(item=>!item.entry.door.closed&&item.at<=time&&available(item.entry)&&available(item.entry.door));
+      if(index>=0){
+        const {person,entry}=inside.splice(index,1)[0];
+        const d=entry.door;
+        Object.assign(person,{x:d.x,z:d.z,node:entry,visit:null,transition:'out',phase:0,
+          angle:Math.atan2(d.nx??0,d.nz??1),dir:Math.random()<.5?-1:1,fade:0,first:false,
+          path:[],vx:0,vz:0,blocked:0,walk:0,shopped:true});
+        people.push(person);return;
+      }
+      const type=pick(spec.types.flatMap(t=>Array(t.weight).fill(t)));
+      let dir=Math.random()<.5?-1:1;
+      const lane=.3+Math.random()*.7;
+      let start,best=Infinity;
+      // Populate an already busy street on first load. Later arrivals use its rim.
+      const arriving=!initial&&edges.length>0;
+      for(const q of arriving?edges:nodes){
+        if(arriving)dir=q[q.street.axis]<0?1:-1;
+        const s=q.street;
+        const score=Math.abs(q[s.cross]-s.middle-dir*lane*s.spread)+
+          (people.length<3?Math.max(0,distance(q,player)-28):0)+Math.random()*6;
+        if(score<best&&available(q)){
+          start=q;best=score;
+        }
+      }
+      if(!start)return;
+      if(arriving)dir=start[start.street.axis]<0?1:-1;
+      addPerson(type,start,arriving,dir,lane);
+    }
+    function addPerson(type,start,arriving,dir,lane){
+      const coat=new T.Color(type.color).offsetHSL((Math.random()-.5)*.045,0,(Math.random()-.5)*.105);
+      people.push({type,coat,origin:arriving?start:null,node:start,x:start.x,z:start.z,path:[],pause:0,dir,lane,vx:0,vz:0,first:true,side:0,
+        angle:Math.random()*6.28,step:Math.random()*6.28,walk:0,fade:0,blocked:0,lastTalk:-100,
+        speed:(type.motion==='pass'?5.7:3.8)+Math.random()*2,size:.85+Math.random()*.17,
+        skin:pick([0xf3c1a0,0xd79670,0xb87952]),hair:pick([0x292222,0x473630,0x252633,0x5a453b]),
+        scarf:pick([0xc8925e,0xb9593d,0xe3d6bc,0x324451]),belt:pick([0x5e4230,0x463937])});
+    }
+    // Greeters stay beside the doorway, leaving the threshold clear. They
+    // occupy a normal crowd slot and participate in pedestrian avoidance.
+    function postGreeter(entry){
+      const d=entry.door,nx=d.nx??0,nz=d.nz??1;
+      for(const side of [1,-1]){
+        const x=entry.x+side*4.6*nz,z=entry.z-side*4.6*nx;
+        const spot={x,z};
+        if(!fits(world,x,z)||!clear(world,entry,spot)||
+          [...people,...obstacles].some(q=>distance(spot,q)<4.5))continue;
+        // Only reserve a location. The bound character is drawn by the
+        // same portrait renderer as other scene actors, never as a walker.
+        people.push({post:entry,staff:d.staff,x,z,angle:Math.atan2(nx,nz),
+          walk:0,fade:0,lastTalk:-100});
+        return;
+      }
+    }
+    function plan(p){
+      const s=p.node.street,a=s.axis,b=s.cross;
+      if(p.dir*(p.dir>0?s.hi-p[a]:s.lo-p[a])<5)p.dir*=-1;
+      // Reserve shop approaches. A visitor resumes through traffic after a stop.
+      const visitor=p.type.motion!=='pass'&&!p.visit&&!p.shopped;
+      const stops=visitor?shops.filter(q=>!q.door.closed&&q.street===s&&
+        (q[a]-p[a])*p.dir>7&&people.every(o=>o===p||!o.visit||distance(o.visit,q)>5)):[];
+      const preferred=stops.filter(q=>{
+        const name=q.door.name||'',intent=[p.type.role,...(p.type.lines||[])].join('');
+        return /超市|杂货|菜场|果铺/.test(name)&&/买菜|采购|超市|主妇|菜价/.test(intent)||
+          /书店|书局/.test(name)&&/学生|读书|买书/.test(intent)||
+          /饭店|餐厅|食堂|面包/.test(name)&&/吃饭|午饭|面包|饿/.test(intent);
+      });
+      p.visit=stops.length&&Math.random()<(p.type.motion==='browse'?.9:.35)?
+        pick(preferred.length?preferred:stops):null;
+      const end=p.dir>0?s.hi:s.lo, lateral=s.middle+p.dir*p.lane*s.spread;
+      let goal=p.visit;
+      const exits=edges.filter(q=>q.street===s&&p.dir*q[a]>0&&p.dir*(q[a]-p[a])>4);
+      p.exit=false;
+      if(!goal){
+        let best=Infinity;
+        for(const q of exits.length?exits:s.cells){
+          if(q===p.node)continue;
+          const score=Math.abs(q[a]-end)*2+Math.abs(q[b]-lateral)+
+            (people.some(o=>o.path?.at(-1)===q)?4:0);
+          if(score<best){goal=q;best=score}
+        }
+      }
+      if(!goal)return;
+      p.exit=!!goal.portal&&!p.visit;
+      if(clear(world,p,goal))p.path=[goal];
+      else{
+        const start=s.cells.reduce((q,n)=>distance(p,n)<distance(p,q)&&clear(world,p,n)?n:q,p.node);
+        p.path=[start,...route(start,goal)];
+      }
+    }
+    function face(p,x,z,dt){
+      const turn=Math.atan2(x,z)-p.angle;
+      const delta=Math.atan2(Math.sin(turn),Math.cos(turn));
+      p.angle+=Math.max(-dt*3.8,Math.min(dt*3.8,delta*(1-Math.exp(-dt*9))));
+    }
+    const choices=[0,.32,-.32,.65,-.65,1,-1,1.45,-1.45,2,-2];
+    function move(p,dt){
+      p.walk*=Math.exp(-dt*9);
+      if(p.post){
+        const d=p.post.door,viewer=obstacles[0];
+        const nx=d.nx??0,nz=d.nz??1;
+        if(viewer&&distance(viewer,p)<14&&(viewer.x-p.x)*nx+(viewer.z-p.z)*nz>0)
+          face(p,viewer.x-p.x,viewer.z-p.z,dt);
+        else face(p,nx,nz,dt);
+        return;
+      }
+      if(p.visit?.door.closed){
+        if(p.transition==='in'){p.transition='out';p.phase=1-p.phase}
+        p.visit=null;p.path=[];p.pause=0;p.shopped=true;
+      }
+      if(p.transition){
+        const entering=p.transition==='in',entry=p.node,d=entry.door;
+        const dx=d.x-entry.x,dz=d.z-entry.z;
+        face(p,entering?dx:-dx,entering?dz:-dz,dt);
+        if(entering&&(p.pause-=dt)>0)return;
+        const step=Math.min(dt*1.15,1-p.phase);
+        const phase=p.phase+step,u=entering?phase:1-phase;
+        const next={x:entry.x+dx*u,z:entry.z+dz*u};
+        if(obstacles.some(o=>distance(o,next)<4.2&&distance(o,next)<distance(o,p))||
+           people.some(o=>o!==p&&distance(o,next)<3&&distance(o,next)<distance(o,p))){
+          if((p.blocked+=dt)>2){
+            if(entering){p.transition='out';p.phase=1-p.phase;p.visit=null;p.shopped=true}
+            else if(p.phase<.1)p.done=true;
+          }
+          return;
+        }
+        p.blocked=0;p.phase=phase;p.x=next.x;p.z=next.z;p.walk=.9;p.step+=step*3;
+        if(phase>=1){
+          if(entering){
+            p.done=true;
+            if(inside.length<20)inside.push({person:p,entry,at:time+7+Math.random()*12});
+          }else p.transition=null;
+        }
+        return;
+      }
+      if((p.pause-=dt)>0){
+        const d=p.visit?.door;
+        if(d)face(p,d.x-p.x,d.z-p.z,dt);
+        return;
+      }
+      if(!p.path.length)plan(p);
+      if(!p.path.length)return;
+      // Look past grid corners when the whole body can clear the shortcut.
+      if(p.path.length>1&&time>=(p.check||0)){
+        for(let i=p.path.length-1;i>0;i--){
+          if(clear(world,p,p.path[i])){p.path.splice(0,i);break}
+        }
+        p.check=time+.24;
+      }
+      const target=p.path[0],dist=distance(p,target);
+      if(dist<.65){
+        p.node=p.path.shift();
+        if(!p.path.length){
+          if(p.visit){
+            p.transition='in';p.phase=0;p.pause=.9+Math.random()*1.8;
+          }else if(p.exit)p.done=true;
+          else p.pause=.35+Math.random()*.65;
+          p.vx=p.vz=0;
+        }
+        return;
+      }
+      const dx=(target.x-p.x)/dist,dz=(target.z-p.z)/dist;
+      if(p.first){p.first=false;p.angle=Math.atan2(dx,dz)}
+      const speed=Math.min(p.speed,p.path.length===1?dist*2.3:Infinity);
+      const nearby=[];
+      for(const q of [...people,...obstacles]){
+        if(q===p)continue;
+        const x=q.x-p.x,z=q.z-p.z;
+        if(x*x+z*z<400)nearby.push({x,z,vx:q.vx||0,vz:q.vz||0,r:q.type?3.1:4.3});
+      }
+      // Predict closest approach over the next 1.2 seconds. Prefer following
+      // slower walkers and hold the chosen passing side until clear.
+      let best=Infinity,vx=0,vz=0,turn=0;
+      for(const angle of choices){
+        const c=Math.cos(angle),s=Math.sin(angle);
+        const ux=dx*c-dz*s,uz=dz*c+dx*s;
+        const pace=speed*Math.max(.12,Math.min(1,.38+ux*Math.sin(p.angle)+uz*Math.cos(p.angle)));
+        for(const factor of [1,.55,0]){
+          if(!factor&&angle)continue;
+          const x=ux*pace*factor,z=uz*pace*factor;
+          let cost=angle*angle+(2.6+3*p.blocked)*(1-factor)**2+.025*((x-p.vx)**2+(z-p.vz)**2);
+          if(angle*p.side<0)cost+=.55;
+          if(cost>=best)continue;
+          for(const q of nearby){
+            const rx=x-q.vx,rz=z-q.vz,dot=q.x*rx+q.z*rz;
+            if(dot<=0)continue;
+            const t=Math.min(1.2,dot/(rx*rx+rz*rz));
+            const gap=Math.hypot(q.x-rx*t,q.z-rz*t)-q.r;
+            if(gap<1.35)cost+=(1.35-gap)**2*(gap<0?7:1.2)/(t+.35);
+          }
+          if(cost>=best)continue;
+          const look=Math.min(.38,dist/Math.max(1,pace));
+          if(factor&&!clear(world,p,{x:p.x+x*look,z:p.z+z*look}))continue;
+          best=cost;vx=x;vz=z;turn=angle;
+        }
+        if(best<.1)break;
+      }
+      if(turn)p.side=Math.sign(turn);
+      else if(!nearby.length)p.side=0;
+      const k=1-Math.exp(-dt*7);
+      p.vx+=(vx-p.vx)*k;p.vz+=(vz-p.vz)*k;
+      const x=p.vx*dt,z=p.vz*dt;
+      if(!fits(world,p.x+x,p.z+z)||nearby.some(q=>
+        Math.hypot(q.x-x,q.z-z)<Math.min(q.r-.12,Math.hypot(q.x,q.z)))){
+        p.vx=p.vz=0;
+      }else{
+        p.x+=x;p.z+=z;
+      }
+      const v=Math.hypot(p.vx,p.vz);
+      if(v>.45)face(p,p.vx,p.vz,dt);
+      else face(p,dx,dz,dt);
+      p.step+=v*dt*1.05/p.size;
+      p.walk+=(1-Math.exp(-dt*9))*Math.min(1,v/3);
+      if(v>.45)p.blocked=0;
+      else if((p.blocked+=dt)>1.6){
+        // Rejoin a reachable lane around a queue or an occupied doorway.
+        const open=n=>nearby.every(q=>Math.hypot(n.x-p.x-q.x,n.z-p.z-q.z)>q.r+.45);
+        const cells=p.node.street.cells.filter(open);
+        const start=cells.reduce((q,n)=>(!q||distance(p,n)<distance(p,q))&&clear(world,p,n)?n:q,null);
+        const end=p.path.at(-1);
+        const goal=cells.reduce((q,n)=>!q||distance(n,end)<distance(q,end)?n:q,null);
+        const path=start&&route(start,goal,open);
+        if(path?.length){
+          p.path=[start,...path];p.check=time+2;
+          if(goal!==end){p.visit=null;p.exit=false}
+        }else{
+          p.path=[];p.visit=null;p.dir*=-1;
+        }
+        p.blocked=0;
+      }
+    }
+    function project(p,camera){
+      point.set(p.x,world.height(p.x,p.z)+(p.post?world.portraitHeight:9.6*p.size),p.z).project(camera);
+      return Math.abs(point.x)<.73&&Math.abs(point.y)<.77&&Math.abs(point.z)<1;
+    }
+    let speakerChars=[],nextGreeting=1.2;
+    function talk(spec,player,camera){
+      bubble.style.display='none';
+      if((speaker?.post&&(!world.staffReady(speaker.staff.id)||speaker.retire))||speaker?.fade<.7||spec.quiet||time>=until||!people.includes(speaker))speaker=null;
+      if(spec.quiet)return;
+      // A player arriving between ambient lines should still hear the nearby
+      // greeter. Share one bubble and never interrupt a line in progress.
+      if(!speaker&&(time>=nextTalk||time>=nextGreeting)){
+        const ready=q=>(!q.post||world.staffReady(q.staff.id))&&!q.retire&&!q.transition&&q.fade>.95&&time-q.lastTalk>65;
+        const candidates=people.filter(q=>ready(q)&&
+          (q.post?time>=nextGreeting:time>=nextTalk)&&
+          distance(q,player)<(q.post?24:35)&&project(q,camera));
+        if(time<nextTalk&&!candidates.length){nextGreeting=time+.35;return}
+        const p=pick(candidates.filter(q=>q.post))||pick(candidates);
+        if(!p){nextTalk=time+3;nextGreeting=time+.35;return}
+        const door=p.post?.door;
+        const lines=door?(door.lines?.length?door.lines:[door.call]):p.type.lines||[];
+        const text=pick(lines.filter(s=>(door?(lines.length===1||s!==p.lastLine):!recent.includes(s))&&
+          (!/午休|午饭|中午/.test(s)||(spec.minute>=660&&spec.minute<840))&&
+          (!/晚饭|傍晚/.test(s)||(spec.minute>=900&&spec.minute<1170))&&
+          (!/天气不错|晴天/.test(s)||!spec.weather||spec.weather==='none'||spec.weather==='clear')));
+        if(text){
+          speakerChars=Array.from(text);speaker=p;until=time+3.8;p.lastTalk=time;
+          p.lastLine=text;nextGreeting=time+6;
+          recent.push(text);if(recent.length>5)recent.shift();
+          nextTalk=time+12+Math.random()*13;
+        }else if(door)nextGreeting=time+3;else nextTalk=time+3;
+      }
+      if(speaker&&project(speaker,camera)){
+        const age=time-speaker.lastTalk;
+        const n=Math.floor(speakerChars.length*Math.min(1,age/Math.max(.2,Math.min(2.6,speakerChars.length*.045))));
+        line.textContent=speakerChars.slice(0,n).join('');
+        rest.textContent=speakerChars.slice(n).join('');
+        bubble.style.opacity=.97*Math.min(1,age/.18,(until-time)/.2);
+        bubble.style.display='block';bubble.style.left=(1+point.x)*50+'%';bubble.style.top=(1-point.y)*50+'%';
+      }
+    }
+    function inView(p,camera){
+      point.set(p.x,world.height(p.x,p.z)+4,p.z).project(camera);
+      return Math.abs(point.x)<1.25&&Math.abs(point.y)<1.45&&Math.abs(point.z)<1.05;
+    }
+    function tick(dt,spec,player,camera,npcs=[],budget){
+      dt=Math.min(.1,dt);
+      while(inside.length&&inside[0].at+60<time)inside.shift();
+      obstacles=player.avoid===false?npcs:[player,...npcs];
+      time+=dt;
+      body.castShadow=trim.castShadow=budget?.cast??true;
+      const limit=Math.min(budget?.limit??20,Math.floor(nodes.length/4));
+      const posts=[];
+      if(world.syncStaff&&world.staffReady)for(const q of shops){
+        if(posts.length>=Math.min(2,limit))break;
+        const d=q.door;
+        if(d.closed||!d.call||!d.staff?.id||!d.staff.url||
+           posts.some(other=>other.door.staff.id===d.staff.id))continue;
+        posts.push(q);
+      }
+      const walkers=spec.types?.length?population(spec,spec.minute,spec.weather,spec.period):0;
+      const count=Math.min(limit,walkers+posts.length);
+      if(people.length>=count||time>3.5)initial=false;
+      if(time>=nextSpawn){
+        for(const q of posts){
+          if(people.length>=limit)break;
+          if(!people.some(p=>p.post===q))postGreeter(q);
+        }
+        if(people.length<count&&walkers&&people.filter(p=>!p.post).length<count-posts.length)
+          spawn(spec,player);
+        nextSpawn=time+.15;
+      }
+      for(const mesh of group.children)mesh.count=0;
+      const walkersHere=people.filter(p=>!p.post);
+      for(const p of people)if(p.post){
+        p.retire=!posts.includes(p.post);
+        if(!p.retire)p.staff=p.post.door.staff;
+      }
+      const excess=Math.max(0,walkersHere.length-(count-posts.length));
+      if(walkersHere.filter(p=>p.retire).length!==excess){
+        for(const p of walkersHere){
+          p.retire=false;
+          p.priority=distance(p,player)+(inView(p,camera)?0:1000)-
+            (p===speaker||p.transition?2000:0);
+        }
+        for(const p of walkersHere.sort((a,b)=>b.priority-a.priority).slice(0,excess))p.retire=true;
+      }
+      for(let i=people.length-1;i>=0;i--){
+        const p=people[i];
+        p.life=Math.max(0,Math.min(1,(p.life||0)+(p.retire?-1:1)*dt*2));
+        if(!p.life&&p.retire){people.splice(i,1);continue}
+        move(p,dt);
+        if(p.done){initial=false;p.done=false;people.splice(i,1);continue}
+      }
+      // Retire at the portal, not at the centre of the street. A returning
+      // shopper takes a free slot and never raises the population cap.
+      const portraits=[];
+      for(const p of people){
+        let alpha=p.life;
+        if(p.transition)alpha*=p.transition==='in'?1-p.phase:p.phase;
+        if(p.origin){
+          alpha*=Math.min(1,distance(p,p.origin)/8);
+          if(distance(p,p.origin)>=8)p.origin=null;
+        }
+        if(p.exit&&p.path.length)alpha*=Math.min(1,distance(p,p.path.at(-1))/8);
+        p.fade=alpha;
+        if(p.post){
+          if(!p.retire)portraits.push({id:p.staff.id,url:p.staff.url,x:p.x,z:p.z,
+            facing:p.x>player.x?'W':'E',opacity:alpha});
+          continue;
+        }
+        if(budget&&!inView(p,camera))continue;
+        draw(p,budget&&distance(p,player)>budget.detailRadius&&p!==speaker);
+      }
+      for(const mesh of group.children){
+        mesh.geometry.attributes.crowdFade.needsUpdate=true;
+        mesh.instanceMatrix.needsUpdate=true;
+        if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+      }
+      world.syncStaff?.(portraits);
+      talk(spec,player,camera);
+    }
+    function dispose(){
+      world.syncStaff?.([]);
+      scene.remove(group);bubble.remove();depth.dispose();inside.length=0;
+      for(const mesh of group.children){mesh.dispose();mesh.geometry.dispose();mesh.material.dispose()}
+    }
+    return {tick,dispose,get count(){return people.length}};
+  }
+  return {create,population,streets,route,performanceBudget};
+})();

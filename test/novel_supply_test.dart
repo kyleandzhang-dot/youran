@@ -22,6 +22,7 @@ void main() {
   test('medical items retain their names and never stack with potions', () {
     final med = NovelInventoryItem.fromJson({
       'name': '急救包',
+      'quantity': 1,
       'type': 'consumable',
       'world_kind': 'medical',
       'effect_type': 'hp',
@@ -30,6 +31,7 @@ void main() {
       'type': 'consumable',
       'effect_type': 'hp',
     });
+    expect(med.selfUseLabel, '用药');
     expect(med.inventoryDisplayName, '急救包');
     expect(med.potionEffect, 'hp');
     expect(novelInventoryDisplayItems([med, potion]), hasLength(2));

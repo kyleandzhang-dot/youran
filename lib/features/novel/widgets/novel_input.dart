@@ -978,6 +978,8 @@ class _NovelInputBarState extends State<NovelInputBar> {
     final targetActorName = widget.targetActorName.trim();
     final targetActorActive = targetActorName.isNotEmpty;
     final gameController = widget.gameController;
+    final showVoiceHint = focused && widget.isExploring && !targetActorActive &&
+        !forcedBattlePending && referencedItems.isEmpty && widget.moneyReference.isEmpty;
     final contextChips = <Widget>[
       if (targetActorActive)
         _TargetActorContextChip(
@@ -995,7 +997,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
             !targetActorActive && item.selfUseLabel.isNotEmpty)
           TextButton.icon(
             style: TextButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xff283b38)),
-            icon: Icon(item.selfUseLabel == '饮用' ? Icons.water_drop_rounded : Icons.restaurant_rounded, size: 16),
+            icon: Icon(item.selfUseLabel == '用药' ? Icons.medical_services_outlined : item.selfUseLabel == '饮用' ? Icons.water_drop_rounded : Icons.restaurant_rounded, size: 16),
             label: Text(item.selfUseLabel),
             onPressed: !interactionEnabled ? null : () async {
               widget.focusNode.unfocus();
@@ -1247,6 +1249,29 @@ class _NovelInputBarState extends State<NovelInputBar> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          if (showVoiceHint)
+            Padding(
+              padding: EdgeInsets.only(left: avatarLeft, bottom: 5),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xB01A2428),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.graphic_eq_rounded, size: 15, color: Color(0xFFBDEAE1)),
+                      SizedBox(width: 5),
+                      Flexible(child: Text('声波内可听见', maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: Color(0xFFF1FBF9), fontSize: 11.5, height: 1.2))),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
           // 上方引用物品/目标的标签区
           AnimatedContainer(
             duration: const Duration(milliseconds: 160),
@@ -1669,7 +1694,7 @@ class _TargetActorContextChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final modeLabel = mode == 'interaction' ? '行动' : '私聊';
+    final modeLabel = mode == 'interaction' ? '行为' : '私聊';
     return Semantics(
       button: true,
       label: '取消与$name的$modeLabel',

@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../../api/message_api.dart';
 import 'novel_backend.dart';
+import 'novel_scene_motion.dart';
 import 'novel_bgm_service.dart';
 import 'novel_image_provider.dart';
 import 'novel_models.dart';
@@ -612,6 +613,7 @@ class NovelGameController extends ChangeNotifier {
   int worldEventNarrationRevision = 0;
 
   void _scheduleWorldEventNarration() {
+    if (survivalDead) return;
     final id = _pendingWorldEventId;
     if (_disposed ||
         id.isEmpty ||
@@ -662,6 +664,7 @@ class NovelGameController extends ChangeNotifier {
   String get playerScenePose =>
       _playerPoseOverride ?? stringValue(survivalState['pose'], 'stand');
 
+  bool localNpcEnabled = false;
   JsonMap npcVitals = {};
   Map<String, String> actorActivities = {};
   final _seenUses = <String, String>{};
@@ -685,6 +688,9 @@ class NovelGameController extends ChangeNotifier {
   String _usageLabel(dynamic name) => '正在使用 [${stringValue(name, "物品")}]';
 
   void _readNpcStatus(JsonMap result) {
+    if (result.containsKey('local_npc_enabled')) {
+      localNpcEnabled = result['local_npc_enabled'] == true;
+    }
     if (result['npc_status'] is! Map) return;
     npcVitals = asJsonMap(result['npc_status']);
     for (final entry in npcVitals.entries) {
@@ -702,21 +708,36 @@ class NovelGameController extends ChangeNotifier {
   }
 
   Future<JsonMap> useOwnSupply(NovelInventoryItem item) async {
-    if (item.selfUseLabel.isEmpty) throw const NovelBackendException('请选择食物或饮料');
+    if (item.selfUseLabel.isEmpty) throw const NovelBackendException('请选择食物、饮料或医疗用品');
     return performSceneInteraction(action: 'use', targetId: 'self', itemId: item.id);
   }
 
-  void _applyWorldTickResult(JsonMap result) {
+  void _onSafeRevert(JsonMap receipt) {
+    _clockSync.reset();
+    _pendingWorldEventId = '';
+    _attemptedWorldEvents.clear();
+    sceneDialogue = {};
+    novelSceneConversation.value = {};
+    novelSceneApproach.value = {};
+    sceneSpatialSnapshot = null;
+    pendingFateRevert = false;
+    showFateRevert = false;
+    infoMessage = '已消耗 1 颗命运石，免罚回到第${receipt['turn']}回合';
+    unawaited(syncHistory());
+  }
+
+  void _applyWorldTickResult(JsonMap result, {bool refreshPresence = true}) {
+    if (result['safe_revert'] is Map) _onSafeRevert(asJsonMap(result['safe_revert']));
     _readNpcStatus(result);
-    if (result['npc_presence_changed'] == true) {
+    if (refreshPresence && result['npc_presence_changed'] == true) {
       unawaited(refreshSceneMap(force: true));
     }
     if (result['ground_items'] is List)
       novelSceneGroundItems.value = {'items': result['ground_items']};
     _applySubtasks(result['subtasks']);
-    _pendingWorldEventId = stringValue(
-      asJsonMap(result['pending_world_event'])['id'],
-    );
+    final event = asJsonMap(result['pending_world_event']);
+    _pendingWorldEventId = event['kind'] == 'sleep_completed'
+        ? '' : stringValue(event['id']);
     _applyStoryClock(result['story_clock']);
     if (asJsonMap(result['survival']).isNotEmpty)
       survivalState = asJsonMap(result['survival']);
@@ -814,9 +835,18 @@ class NovelGameController extends ChangeNotifier {
         requestId: _survivalActionId(),
       );
       if (_disposed) return;
-      _applyWorldTickResult(result);
+      _applyWorldTickResult(result, refreshPresence: action != 'sleep');
       _notify();
       if (action == 'sleep') {
+        // Keep the blackout over the existing map until the new roster is ready.
+        if (result['npc_presence_changed'] == true && !survivalDead) {
+          while (isSceneMapLoading && !_disposed) {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+          if (_disposed) return;
+          await refreshSceneMap(force: true);
+          if (_disposed) return;
+        }
         _playerPoseOverride = null;
         _notify();
         await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -850,6 +880,9 @@ class NovelGameController extends ChangeNotifier {
       final result = await backend.tickWorld(
         sessionId,
         active: active,
+        companions: novelCompanionSnapshot(
+          sceneSpatialSnapshot, sceneMap.currentSceneId, npcVitals,
+        ),
         moving:
             active &&
             asJsonMap(sceneSpatialSnapshot?['player'])['moving'] == true,
@@ -2435,7 +2468,14 @@ class NovelGameController extends ChangeNotifier {
     return sentence?.portraitUrl.trim() ?? '';
   }
 
+  bool get survivalDead => survivalState['dead'] == true;
+
   int get protagonistHp {
+    if (survivalDead) return 0;
+    if (survivalState['version'] == 5) {
+      final hp = double.tryParse('${survivalState['stamina']}');
+      if (hp != null && hp.isFinite) return hp.ceil().clamp(0, 100).toInt();
+    }
     final normalized = protagonistCondition.toLowerCase();
     final conditionHp =
         normalized.contains('濒死') ||
@@ -3198,6 +3238,7 @@ class NovelGameController extends ChangeNotifier {
         'channel': channel,
         'target_id': targetId,
         'event': event,
+        if (event == 'idle') 'npc_model': settings.npcModel,
         'snapshot': sceneSpatialSnapshot ?? <String, dynamic>{},
       });
       if (sceneMap.currentSceneId != originScene ||
@@ -3300,7 +3341,7 @@ class NovelGameController extends ChangeNotifier {
       if (action == 'use') {
         final mode = stringValue(result['usage_mode']);
         final itemName = stringValue(result['used_item_name'], '物品');
-        if (mode == 'drink' || mode == 'eat' || mode == 'inspect') {
+        if (mode == 'drink' || mode == 'eat' || mode == 'heal' || mode == 'inspect') {
           _activity(targetId, _usageLabel(itemName));
         }
         if (asJsonMap(result['survival']).isNotEmpty) survivalState = asJsonMap(result['survival']);
@@ -5347,6 +5388,7 @@ class NovelGameController extends ChangeNotifier {
       _clockSync.reset();
       _applyHistory(history);
       await refreshCharacterStatus(notify: false);
+      await refreshInventory(notify: false);
       await refreshSceneMap(force: true, notify: false);
       goLatest();
     } catch (error) {
@@ -5772,6 +5814,9 @@ class NovelGameController extends ChangeNotifier {
                 'route-shift:${currentTurn}:${stringValue(data['text'])}',
           );
         }
+        break;
+      case 'safe_revert':
+        _onSafeRevert(data);
         break;
       case 'fate_revert':
         _clockSync.reset();

@@ -1,0 +1,204 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const read=name=>fs.readFileSync(require.resolve('../assets/tile/'+name),'utf8');
+const three=read('index.html').split('<script>/*The MIT License')[1].split('</script>')[0];
+const ctx={window:{},console:{warn(){}},document:{createElement:()=>({style:{},append(){},remove(){}})}};
+vm.runInNewContext('/*The MIT License'+three,ctx);
+vm.runInNewContext(read('crowd.js'),ctx);
+const C=ctx.window.YoranCrowd,T=ctx.THREE;
+const world={width:96,depth:52,doors:[],free:()=>true,height:()=>0};
+test('peak, night markets, bad weather and empty private scenes',()=>{
+  assert.equal(C.population({count:20},690,'clear'),20);
+  assert.equal(C.population({count:20},180,'clear'),1);
+  assert.equal(C.population({count:20,hours:'night'},1250,'clear'),20);
+  assert.equal(C.population({count:20},690,'heavyRain'),5);
+  assert.equal(C.population({count:0},690,'clear'),0);
+});
+test('navigation does not cross a wall',()=>{
+  const {nodes}=C.streets({...world,free:x=>Math.abs(x)>.7});
+  assert.equal(C.route(nodes[0],nodes.at(-1)).length,0);
+});
+test('real Three.js crowd batches, changes population and cleans up',()=>{
+  const scene=new T.Scene(),camera=new T.OrthographicCamera(-60,60,40,-40,.1,500);
+  camera.position.set(0,65,72);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+  const c=C.create(T,scene,{appendChild(){}},world);
+  const spec={count:20,minute:700,types:[{weight:1,color:'#876048',look:'pack',motion:'pass',lines:['走吧。']}]};
+  const advance=()=>{for(let i=0;i<140;i++)c.tick(.05,spec,{x:0,z:0},camera)};
+  advance();assert.ok(c.count>=17&&c.count<=20);
+  for(const mesh of scene.children[0].children.slice(0,2)){
+    assert.ok(mesh.castShadow&&mesh.receiveShadow&&mesh.customDepthMaterial);
+    for(const key of ['lambert','depth']){
+      const shader={...T.ShaderLib[key]};
+      (key==='depth'?mesh.customDepthMaterial:mesh.material).onBeforeCompile(shader);
+      assert.match(shader.vertexShader,/visibility=crowdFade/);
+      assert.match(shader.fragmentShader,/visibility<=fract/);
+    }
+  }
+  assert.equal(scene.children[0].children.length,3);
+  for(const mesh of scene.children[0].children){
+    assert.ok(mesh.count>0&&mesh.count<=mesh.instanceMatrix.count);
+    assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
+  }
+  spec.minute=125;advance();if(!c.count)c.tick(.05,spec,{x:0,z:0},camera);assert.equal(c.count,1);
+  c.dispose();assert.equal(scene.children.length,0);
+});
+test('20 walkers keep clearance and make sustained progress around player and NPCs',()=>{
+  vm.runInNewContext('let seed=19;Math.random=()=> (seed=seed*16807%2147483647)/2147483647',ctx);
+  const scene=new T.Scene(),camera=new T.OrthographicCamera(-60,60,40,-40,.1,500);
+  camera.position.set(0,65,72);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+  let bubble;
+  const c=C.create(T,scene,{appendChild(el){bubble=el}},{...world,depth:33,free:(x,z)=>Math.abs(x)>2||z<7});
+  const spec={count:20,minute:700,types:[{weight:1,color:'#876048',motion:'pass',lines:['走吧。']}]};
+  const actors=[{x:0,z:-5},{x:14,z:5}];
+  let prev=new Map(),progress=new Map(),talked=false,exits=0,arrivals=0,peak=0;
+  for(let frame=0;frame<800;frame++){
+    c.tick(.05,spec,actors[0],camera,actors.slice(1));
+    if(bubble.style.display==='block')talked=true;
+    if(frame<85)continue;
+    const pos=[],m=scene.children[0].children[2].instanceMatrix.array;
+    const colors=scene.children[0].children[1].instanceColor.array;
+    peak=Math.max(c.count,peak);
+    assert.ok(c.count<=20&&c.count>=14);
+    const current=new Map();
+    for(let i=0;i<c.count;i++){
+      // Each plain coat has a persistent random tint and three trim instances.
+      const id=colors.slice(i*9,i*9+3).join();
+      const x=m[i*16+12],z=m[i*16+14];
+      assert.ok(Math.abs(x)>2||z<7);
+      for(const q of actors)assert.ok(Math.hypot(q.x-x,q.z-z)>4.17);
+      for(const q of pos)assert.ok(Math.hypot(q.x-x,q.z-z)>2.97);
+      if(prev.has(id))progress.set(id,(progress.get(id)||0)+Math.abs(x-prev.get(id)));
+      else if(prev.size){assert.ok(Math.abs(x)>42);arrivals++}
+      current.set(id,x);
+      pos.push({x,z});
+    }
+    for(const [id,x] of prev)if(!current.has(id)){assert.ok(Math.abs(x)>42);exits++}
+    prev=current;
+  }
+  assert.ok(talked);
+  assert.equal(peak,20);
+  assert.ok(exits>=16&&arrivals>=16);
+  assert.ok([...progress.values()].filter(d=>d>55).length>=16);
+  c.dispose();
+});
+
+test('customers fade at the threshold, return from the same shop and keep their size',()=>{
+  const scene=new T.Scene(),camera=new T.OrthographicCamera(-60,60,40,-40,.1,500);
+  const c=C.create(T,scene,{appendChild(){}},{...world,depth:44,doors:[{x:0,z:-19,name:'超市'}]});
+  const spec={count:12,minute:700,types:[{weight:1,color:'#867555',role:'主妇',motion:'browse',lines:[]}]};
+  const [,trim,shade]=scene.children[0].children;
+  const entered=new Map();
+  let returned=false;
+  for(let frame=0;frame<1300&&!returned;frame++){
+    c.tick(.05,spec,{x:0,z:0,avoid:false},camera);
+    for(let i=0;i<c.count;i++){
+      const m=shade.instanceMatrix.array,x=m[16*i+12],z=m[16*i+14];
+      if(Math.abs(x)>.1||z>-18.5)continue;
+      const id=trim.instanceColor.array.slice(i*9,i*9+3).join();
+      assert.ok(shade.geometry.attributes.crowdFade.getX(i)<.2);
+      assert.ok(Math.hypot(m[i*16],m[i*16+2])>1.3);
+      if(!entered.has(id))entered.set(id,frame);
+      if(frame-entered.get(id)>140)returned=true;
+    }
+  }
+  assert.ok(returned);
+  c.dispose();
+});
+test('mobile budgets tolerate idle pacing, reduce sustained load and recover slowly',()=>{
+  const sample=C.performanceBudget(true,true);
+  const run=(frames,ms,moving=true)=>{
+    let result;
+    while(frames--)result=sample(ms,moving);
+    return result;
+  };
+  assert.equal(run(300,34,false).limit,15);
+  assert.equal(run(1,200).limit,15);
+  assert.equal(run(1,600).limit,15);
+  const low=run(10,55);
+  assert.equal(low.limit,8);
+  assert.equal(low.cast,false);
+  assert.equal(run(15,55).limit,8);
+  assert.equal(run(30,55).limit,4);
+  assert.equal(run(150,16).limit,4);
+  assert.equal(run(300,16).limit,8);
+  assert.equal(run(400,33,false).limit,15);
+  assert.equal(run(700,16).limit,20);
+  const eco=C.performanceBudget(true,false);
+  for(let i=0;i<500;i++)assert.equal(eco(16,true).limit,8);
+});
+test('budget keeps nearby pedestrians, cuts distant geometry and restores shadows',()=>{
+  const scene=new T.Scene(),camera=new T.OrthographicCamera(-70,70,55,-55,.1,500);
+  camera.position.set(0,65,72);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+  const c=C.create(T,scene,{appendChild(){}},world);
+  const spec={count:15,minute:700,types:[{weight:1,color:'#876048',motion:'pass',lines:[]}]};
+  const high=C.performanceBudget(true,true)(16,true),low=C.performanceBudget(true,false)(16,true);
+  const [body,trim,shade]=scene.children[0].children;
+  const frame=(budget,dt=.05)=>c.tick(dt,spec,{x:0,z:0},camera,[],budget);
+  for(let i=0;i<62;i++)frame(high);
+  const full=body.count;
+  frame(low,.01);
+  assert.ok(body.count<full);
+  assert.ok(!body.castShadow&&!trim.castShadow);
+  const m=shade.instanceMatrix.array;
+  const alpha=shade.geometry.attributes.crowdFade;
+  const ranked=Array.from({length:shade.count},(_,i)=>({dist:Math.hypot(m[i*16+12],m[i*16+14]),opacity:alpha.getX(i)})).sort((a,b)=>a.dist-b.dist);
+  assert.equal(ranked[0].opacity,1);
+  assert.ok(ranked.at(-1).opacity<1);
+  for(let i=0;i<12;i++)frame(low);
+  assert.ok(c.count<=8);
+  frame(high);
+  assert.ok(body.castShadow&&trim.castShadow);
+  camera.position.x=300;camera.updateMatrixWorld();
+  frame(high);
+  assert.equal(body.count,0);
+  assert.ok(c.count>0);
+  c.dispose();
+});
+test('greeter uses a crowd slot, speaks near the player, and leaves at closing',()=>{
+  const scene=new T.Scene(),camera=new T.OrthographicCamera(-60,60,40,-40,.1,500);
+  camera.position.set(0,65,72);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+  const door={x:0,z:-16,name:'饭馆',call:'进来坐坐吧！'};
+  let bubble;
+  let portraits=[],loaded=false;
+  const c=C.create(T,scene,{appendChild(el){bubble=el}},{...world,doors:[door],portraitHeight:11,
+    syncStaff(list){portraits=list},staffReady:id=>id==='14'&&loaded});
+  const spec={count:0,types:[],minute:720};
+  function run(n){for(let i=0;i<n;i++)c.tick(.05,spec,{x:0,z:0},camera)}
+  run(40);
+  assert.equal(c.count,0); // No anonymous replacement for an unstaffed door.
+  door.staff={id:'14',url:'clerk.png'};
+  run(40);
+  assert.equal(c.count,1);
+  assert.equal(portraits.length,1);
+  assert.equal(portraits[0].url,'clerk.png');
+  assert.equal(portraits[0].id,'14');
+  assert.equal(bubble.style.display,'none');
+  for(const mesh of scene.children[0].children)assert.equal(mesh.count,0);
+  loaded=true;run(15);
+  assert.equal(bubble.style.display,'block');
+  spec.quiet=true;run(1);assert.equal(bubble.style.display,'none');
+  spec.quiet=false;door.closed=true;run(12);
+  assert.equal(c.count,0);
+  assert.equal(portraits.length,0);
+  door.closed=false;door.call='';run(12);
+  assert.equal(c.count,0);
+  door.call='欢迎光临';run(12);
+  assert.equal(c.count,1);
+  spec.count=10;spec.types=[{weight:1,motion:'pass',color:'#654321',lines:[]}];
+  run(120);
+  assert.equal(portraits.length,1);
+  assert.equal(scene.children[0].children[2].count,c.count-1);
+  c.dispose();
+  assert.equal(portraits.length,0);
+});
+test('shoppers never walk into a closed shop',()=>{
+  const scene=new T.Scene(),camera=new T.OrthographicCamera(-60,60,40,-40,.1,500);
+  const c=C.create(T,scene,{appendChild(){}},{...world,depth:44,doors:[{x:0,z:-19,name:'超市',closed:true}]});
+  const spec={count:12,minute:700,quiet:true,types:[{weight:1,color:'#867555',role:'主妇',motion:'browse',lines:[]}]};
+  const shade=scene.children[0].children[2];
+  for(let frame=0;frame<450;frame++){
+    c.tick(.05,spec,{x:0,z:0,avoid:false},camera);
+    const m=shade.instanceMatrix.array;
+    for(let i=0;i<c.count;i++)assert.ok(Math.abs(m[i*16+12])>.1||m[i*16+14]>-18);
+  }
+  c.dispose();
+});

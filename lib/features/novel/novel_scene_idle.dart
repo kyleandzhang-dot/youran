@@ -7,7 +7,8 @@ class NovelSceneIdleGate {
 
   void activity(Duration now) => _lastActivity = now;
 
-  bool takeAttempt(Duration now, {required String sceneId, required bool available}) {
+  bool takeAttempt(Duration now, {required String sceneId, required bool available, bool local = false}) {
+    final delay = local ? const Duration(seconds: 10) : interval;
     if (_sceneId != sceneId) {
       _sceneId = sceneId;
       _lastActivity = now;
@@ -22,8 +23,8 @@ class NovelSceneIdleGate {
       activity(now);
       return false;
     }
-    if (now - _lastActivity! < interval ||
-        (_lastAttempt != null && now - _lastAttempt! < interval)) {
+    if (now - _lastActivity! < delay ||
+        (_lastAttempt != null && now - _lastAttempt! < delay)) {
       return false;
     }
     // Quiet replies and errors also count as attempts: never poll every second.

@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'package:characters/characters.dart';
 import 'package:flutter/painting.dart';
 
+const novelScenePlayerBubbleMilliseconds = 2000;
 const novelSceneBubblePageMilliseconds = 6000;
 final _pageCache = LinkedHashMap<String, List<String>>();
 
@@ -39,9 +40,13 @@ List<String> novelSceneBubblePages(String text, {bool private = false}) {
   return _pageCache[key] = List.unmodifiable(pages);
 }
 
+int novelScenePlayerBubbleDuration(Map<String,dynamic> dialogue) =>
+    novelSceneBubblePages('${dialogue['player_text'] ?? ''}',
+        private: dialogue['channel'] == 'private').isEmpty
+    ? 0 : novelScenePlayerBubbleMilliseconds;
+
 int novelSceneReplyStartMilliseconds(Map<String,dynamic> dialogue) {
-  final playerTime=novelSceneBubblePages('${dialogue['player_text'] ?? ''}',
-      private:dialogue['channel']=='private').length*novelSceneBubblePageMilliseconds;
+  final playerTime = novelScenePlayerBubbleDuration(dialogue);
   final start=(dialogue['at'] as num?)?.toInt() ?? 0;
   final received=(dialogue['received_at'] as num?)?.toInt() ?? start;
   return received-start>playerTime ? received-start : playerTime;
@@ -52,13 +57,16 @@ bool novelSceneReplyIsPrivate(Map reply, Map dialogue) =>
 
 int novelSceneDialogueDuration(Map<String, dynamic> dialogue) {
   final replies=dialogue['replies'] as List? ?? const [];
-  final playerTime=novelSceneBubblePages('${dialogue['player_text'] ?? ''}',
-      private:dialogue['channel']=='private').length*novelSceneBubblePageMilliseconds;
+  final playerTime = novelScenePlayerBubbleDuration(dialogue);
   if(replies.isEmpty) return playerTime;
   var duration=novelSceneReplyStartMilliseconds(dialogue);
   for(final reply in replies) {
     duration+=novelSceneBubblePages('${reply['text'] ?? ''}',
       private:novelSceneReplyIsPrivate(reply, dialogue)).length*novelSceneBubblePageMilliseconds;
+  }
+  if (replies.any((r) => r is Map && r['movement'] is Map)) {
+    final minimum=novelSceneReplyStartMilliseconds(dialogue)+1200;
+    if (duration<minimum) return minimum;
   }
   return duration>0 ? duration : novelSceneBubblePageMilliseconds;
 }
@@ -82,7 +90,13 @@ NovelSceneBubblePlayback? novelSceneBubblePlayback(
       ((elapsed-offset)%novelSceneBubblePageMilliseconds)/1000.0,isPrivate:private);
   }
   if(actorId=='player-dialogue') {
-    return playback('${dialogue['player_text'] ?? ''}',0,dialogue['channel']=='private');
+    if (elapsed < 0 || elapsed >= novelScenePlayerBubbleMilliseconds) return null;
+    final private = dialogue['channel'] == 'private';
+    final pages = novelSceneBubblePages('${dialogue['player_text'] ?? ''}', private: private);
+    if (pages.isEmpty) return null;
+    // One time budget for the entire message, with a single fade in and out.
+    final page = elapsed * pages.length ~/ novelScenePlayerBubbleMilliseconds;
+    return NovelSceneBubblePlayback(pages[page], elapsed / 1000.0, isPrivate: private);
   }
   var offset=novelSceneReplyStartMilliseconds(dialogue);
   for(final reply in dialogue['replies'] as List? ?? const []) {

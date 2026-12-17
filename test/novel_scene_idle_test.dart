@@ -2,6 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_scene_idle.dart';
 
 void main() {
+  test('local agents have a shorter cooldown only with server support', () {
+    final gate = NovelSceneIdleGate();
+    bool poll(int seconds, bool local) => gate.takeAttempt(
+      Duration(seconds: seconds), sceneId: 'town', available: true, local: local);
+    expect(poll(0, true), isFalse);
+    expect(poll(9, true), isFalse);
+    expect(poll(10, true), isTrue);
+    expect(poll(20, false), isFalse);
+    expect(poll(40, false), isTrue);
+  });
   test('waits for thirty uninterrupted idle seconds and throttles quiet attempts', () {
     final gate = NovelSceneIdleGate();
     bool poll(int seconds, {bool available = true, String scene = 'cove'}) =>

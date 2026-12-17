@@ -118,6 +118,7 @@ class _NovelGamePageState extends State<NovelGamePage>
   void _syncOnlineWorldClock() {
     if (!mounted) return;
     final active =
+        !controller.survivalDead &&
         !_npcWorldOpen &&
         controller.isInitialized &&
         controller.storyStarted &&
@@ -140,7 +141,7 @@ class _NovelGamePageState extends State<NovelGamePage>
     final now = DateTime.now();
     final recovering =
         controller.playerScenePose == 'crouch' &&
-        (double.tryParse('${controller.survivalState['stamina']}') ?? 100) < 50;
+        (double.tryParse('${controller.survivalState['stamina']}') ?? 100) < 100;
     final syncSeconds = recovering ? 1 : 5;
     if (active == _worldClockWasActive &&
         (!active ||
@@ -305,6 +306,7 @@ class _NovelGamePageState extends State<NovelGamePage>
         _sceneIdleClock.elapsed,
         sceneId: controller.sceneMap.currentSceneId,
         available: available,
+        local: controller.localNpcEnabled,
       )) {
         return;
       }
@@ -953,6 +955,10 @@ class _NovelGamePageState extends State<NovelGamePage>
       );
       return;
     }
+    if (entity['kind'] == 'dismiss_npc') {
+      if (novelSceneShowActorActions(novelSceneApproach.value)) _clearTargetSceneActor();
+      return;
+    }
     if (entity['kind'] == 'npc_action') {
       if (_targetSceneActor?.id != stringValue(entity['character_id'])) return;
       setState(() => _actorInputMode = stringValue(entity['action']));
@@ -1116,11 +1122,11 @@ class _NovelGamePageState extends State<NovelGamePage>
         ).showSnackBar(const SnackBar(content: Text('首次使用正在准备主角动作，请稍候')));
       }
       await controller.performSurvivalAction(action);
-      if (mounted && action == 'sleep')
+      if (mounted && action == 'sleep' && !controller.survivalDead)
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              controller.lastSleepCancelled ? '已取消睡眠' : '你醒来了，体力已恢复',
+              controller.lastSleepCancelled ? '已取消睡眠' : '你醒来了',
             ),
           ),
         );
@@ -1574,7 +1580,11 @@ class _NovelGamePageState extends State<NovelGamePage>
       await Navigator.of(context, rootNavigator: true).push<void>(
         MaterialPageRoute(builder: (_) => pond
             ? NpcPondPreview(request: request)
-            : NpcLaboratory(request: request)),
+            : NpcLaboratory(
+                request: request,
+                initialModel: controller.settings.npcModel,
+                onLocalModel: controller.settings.setNpcModel,
+              )),
       );
     } finally {
       _npcWorldOpen = false;
@@ -2981,6 +2991,9 @@ class _NovelGamePageState extends State<NovelGamePage>
                           _primaryTab == _NovelPrimaryTab.story,
                       movementEnabled: explorationActive,
                       textInputFocusNode: _inputFocusNode,
+                      nearbySpeech: isExploring && !controller.isCinematic &&
+                          (_targetSceneActor == null || _actorInputMode == 'choose') &&
+                          controller.interactionItem == null && !_battleOpen && !_endingOpen,
                       keyboardMovementEnabled:
                           controller.storyStarted &&
                           explorationActive &&
@@ -3702,7 +3715,25 @@ class _NovelGamePageState extends State<NovelGamePage>
 
               final sizedGame = MediaQuery(
                 data: effectiveMedia,
-                child: explorationActive && stringValue(controller.sceneMapPayload['shop_mode']).isNotEmpty
+                child: controller.survivalDead && !controller.sleepTransitionVisible
+                    ? NovelDeathView(
+                        canContinue: controller.currentTurn > 0,
+                        onContinue: controller.isReverting
+                            ? null
+                            : () => showNovelRevertDialog(context, controller),
+                        secondary: Wrap(alignment: WrapAlignment.center, children: [
+                            TextButton(onPressed: _back, child: const Text('返回')),
+                            if (kDebugMode)
+                              TextButton(onPressed: controller.isSurvivalActionBusy ? null : () async {
+                                try {
+                                  await controller.performSurvivalAction('developer_restore');
+                                } catch (error) {
+                                  if (mounted) ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(content: Text('$error')));
+                                }
+                              }, child: const Text('开发调试 · 恢复状态')),
+                        ]),
+                      )
+                    : explorationActive && stringValue(controller.sceneMapPayload['shop_mode']).isNotEmpty
                     ? NovelShopView(
                         key: ValueKey(controller.sceneMap.currentSceneId),
                         game: controller,

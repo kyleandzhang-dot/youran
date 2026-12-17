@@ -1052,7 +1052,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                                         ),
                                       if (item.selfUseLabel.isNotEmpty && widget.controller.sceneSpatialSnapshot != null)
                                         TextButton.icon(
-                                          icon: Icon(item.selfUseLabel == '饮用' ? Icons.water_drop_rounded : Icons.restaurant_rounded, size: 18),
+                                          icon: Icon(item.selfUseLabel == '用药' ? Icons.medical_services_outlined : item.selfUseLabel == '饮用' ? Icons.water_drop_rounded : Icons.restaurant_rounded, size: 18),
                                           label: Text('${item.selfUseLabel} ×1'),
                                           onPressed: enhancing || generatingModel || busy.isNotEmpty ? null : () async {
                                             Navigator.of(dialogContext).pop();

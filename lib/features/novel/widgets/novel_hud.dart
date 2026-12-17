@@ -490,17 +490,6 @@ class _NovelActorActionButton extends StatelessWidget {
       ]))));
 }
 
-class NovelNpcActionButtons extends StatelessWidget {
-  const NovelNpcActionButtons({super.key,required this.onSelected});
-  final ValueChanged<String> onSelected;
-  @override
-  Widget build(BuildContext context) => Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-    _NovelActorActionButton(label:'私聊',value:'private',icon:Icons.chat_bubble_rounded,onSelected:onSelected),
-    const SizedBox(height:8),
-    _NovelActorActionButton(label:'行动',value:'interaction',icon:Icons.sports_martial_arts_rounded,onSelected:onSelected),
-  ]);
-}
-
 class NovelSubtaskHud extends StatelessWidget {
   const NovelSubtaskHud({super.key, required this.tasks});
   final List<JsonMap> tasks;
@@ -2048,15 +2037,15 @@ class NovelSurvivalIndicators extends StatelessWidget {
     // Two columns keep four readable labels within the existing top bar height.
     return FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Row(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
       Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Tooltip(message:'清醒时每游戏日消耗35点饱食，睡7小时消耗15点，归零后开始扣血',child:line('饱食','${satiety.round()}%',warning:ready&&satiety<20)),
+        Tooltip(message:'饱食低于20每游戏小时扣2点体力，归零后每小时扣5点',child:line('饱食','${satiety.round()}%',warning:ready&&satiety<20)),
         const SizedBox(height:3),
-        Tooltip(message:'每游戏日消耗25点水分，归零时缺水',child:line('水分','${water.round()}%',warning:ready&&water<20)),
+        Tooltip(message:'水分低于20每游戏小时扣3点体力，归零后每小时扣10点',child:line('水分','${water.round()}%',warning:ready&&water<20)),
       ]),
       const SizedBox(width:8),
       Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
         line('体温','${body.toStringAsFixed(1)}°C',warning:ready&&(body<35.5||body>38)),
         const SizedBox(height:3),
-        Tooltip(message:'行走每游戏小时消耗6点体力，蹲下最多补到50%，睡7小时恢复100%，耗尽时移速20%',child:line('体力','${stamina.round()}%',warning:ready&&stamina<20)),
+        Tooltip(message:'体力即生命，归零死亡。每游戏小时行走消耗6点，休息恢复10点，睡眠恢复15点。饥渴时恢复降至四分之一，断粮或断水时停止恢复',child:line('体力','${stamina.ceil()}%',warning:ready&&stamina<20)),
       ]),
     ]));
   }

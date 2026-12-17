@@ -313,6 +313,10 @@ class _SettingsPanelState extends State<_SettingsPanel> {
           }),
           _divider(),
           _modelPicker(),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: BehaviorModelPicker(),
+          ),
           if (controller.scenario?.title == '燃脉')
             _link(
               LucideIcons.film,

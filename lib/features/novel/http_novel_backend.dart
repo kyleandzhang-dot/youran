@@ -1054,8 +1054,8 @@ class HttpNovelBackend implements NovelBackend, NovelDoorBackend, NovelRecycleBa
   }
 
   @override
-  Future<JsonMap> tickWorld(String sessionId, {required bool active, bool moving = false, String action = 'tick', String? requestId}) async {
-    final result = await _send('POST', '/novel/world-tick/$sessionId', body: {'active':active, 'moving':moving, 'action':action, if (requestId != null) 'request_id':requestId});
+  Future<JsonMap> tickWorld(String sessionId, {required bool active, bool moving = false, String action = 'tick', String? requestId, JsonMap? companions}) async {
+    final result = await _send('POST', '/novel/world-tick/$sessionId', body: {'active':active, 'moving':moving, if (companions != null) 'companions': companions, 'action':action, if (requestId != null) 'request_id':requestId});
     return asJsonMap(_dataOf(result));
   }
 

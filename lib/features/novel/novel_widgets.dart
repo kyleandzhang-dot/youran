@@ -30,6 +30,7 @@ import '../../services/depth_service.dart';
 part 'widgets/novel_widget_common.dart';
 part 'widgets/novel_environment.dart';
 part 'widgets/novel_hud.dart';
+part 'widgets/novel_npc_panel.dart';
 part 'widgets/novel_map_character_faces.dart';
 part 'widgets/novel_portrait.dart';
 part 'widgets/novel_story_reader.dart';

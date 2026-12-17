@@ -57,12 +57,7 @@ class _BrowserScene extends State<ThreeScene> {
         return;
       }
       if (data['walk'] is List) {
-        final values = data['walk'] as List;
-        widget.onWalk?.call(
-          Offset((values[0] as num).toDouble(), (values[1] as num).toDouble()),
-          values[2] as int,
-          values.skip(3).map((v) => (v as num).toDouble()).toList(),
-        );
+        widget.receiveWalk(data['walk'] as List);
         return;
       }
       if (data['editorExit'] == true) {

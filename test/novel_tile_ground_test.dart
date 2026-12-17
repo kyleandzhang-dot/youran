@@ -7,8 +7,43 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youran_ai/features/novel/novel_tile_ground.dart';
 import 'package:youran_ai/features/novel/novel_scene_walkability.dart';
 
+import 'package:youran_ai/features/novel/novel_scene_proximity.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Walk packet preserves model yaw and keeps the front lobe on the face across camera turns', () {
+    final image=(ui.PictureRecorder());
+    ui.Canvas(image);
+    final frame=image.endRecording().toImageSync(1,1);
+    addTearDown(frame.dispose);
+    final ground=ThreeGround({'width':230.4,'length':230.4,'heights':List.filled(65*33,0)});
+    const center=Offset(.5,.5);
+    double? heading;
+    final scene=ThreeScene(image:frame, params:'[]', editing:false, paused:false,
+      onGround:(_){},onError:(_){},onWalk:(uv,warp,focus,yaw){
+        expect(focus,[12.0,7.0,2.0]);
+        heading=yaw;
+      });
+    for(final angle in [0.0, math.pi/4, math.pi/2, math.pi, -math.pi/2]) {
+      scene.receiveWalk([.5,.5,2,12,7,2,angle]);
+      final front=Offset(math.sin(heading!),math.cos(heading!));
+      final scale=novelHearingScale(ground.width,ground.length,9.345);
+      final points=novelHearingOutline(center,front,scale,[]);
+      final index=(((math.pi/2-angle)*128/(2*math.pi)).round())%128;
+      for(final yaw in [0.0,.7,math.pi/2,math.pi]) {
+        final camera=ThreeProjection(ground,center,const Size(1440,800),1.2,.7,yaw:yaw);
+        final foot=camera.project(center);
+        final tip=camera.project(points[index])-foot;
+        final rear=camera.project(points[(index+64)%128])-foot;
+        final facing=camera.project(center+Offset(front.dx/ground.width,front.dy/ground.length))-foot;
+        expect((tip-facing*9.345*5.32875).distance,lessThan(.001));
+        expect(tip.distance/rear.distance,closeTo(1.45/.45,.001));
+      }
+    }
+    scene.receiveWalk([.5,.5,2,12,7,2]);
+    expect(heading,isNull);
+  });
+
   test('overview fits map corners and rooftops in landscape and portrait', () {
     final ground = ThreeGround({
       'width': 230.4,
