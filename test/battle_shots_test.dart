@@ -65,4 +65,35 @@ void main() {
     ];
     expect(SkillDrawing.parse({...old, 'timeline': plan})!.shots, isNotNull);
   });
+  test('camera arcs and jumps mirror and land exactly on keyframes', () {
+    BattlePose pose(String mode, double time, {bool reverse = false}) {
+      return BattleShots.parse(
+        [
+          shots.first,
+          [1, 'pair', 1.2, .6, 0, 0, 1, 0, 0, mode],
+          shots.last,
+        ],
+        3,
+        1.5,
+      )!.sample(
+        time,
+        size: const Size(800, 420),
+        caster: Offset(reverse ? 600 : 200, 260),
+        target: Offset(reverse ? 200 : 600, 260),
+        landed: true,
+        self: false,
+        casterHeight: 212,
+        targetHeight: 216,
+      );
+    }
+
+    expect(pose('orbit', .4).zoom, greaterThan(pose('smooth', .4).zoom));
+    expect(
+      pose('orbit', .4).pan.dx,
+      closeTo(-pose('orbit', .4, reverse: true).pan.dx, .001),
+    );
+    expect(pose('leap', .5).move.dy, lessThan(-60));
+    expect(pose('leap', 1).move.dy, 0);
+    expect(pose('orbit', 1).zoom, 1.2);
+  });
 }

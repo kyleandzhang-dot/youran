@@ -21,7 +21,7 @@ class BattleShots {
       if (row is! List ||
           row.length != 10 ||
           !const {'wide', 'caster', 'target', 'pair'}.contains(row[1]) ||
-          !const {'smooth', 'dash', 'cut'}.contains(row[9])) {
+          !const {'smooth', 'dash', 'cut', 'orbit', 'leap'}.contains(row[9])) {
         return null;
       }
       const limits = <int, (double, double)>{
@@ -82,7 +82,12 @@ class BattleShots {
     double value(int k) => ui.lerpDouble(a[k], b[k], f)!;
     final gap = target.dx - caster.dx;
     final reach = self ? 0.0 : value(3);
-    final displacement = Offset(gap * reach, -size.height * value(4));
+    // A leap is a parabolic offset between keyframes. Endpoints stay exact.
+    final lift = b[9] == 'leap' ? .17 * 4 * f * (1 - f) : 0.0;
+    final displacement = Offset(
+      gap * reach,
+      -size.height * math.min(.32, value(4) + lift),
+    );
     final reaction = landed && !self
         ? ((seconds - hit) / .06).clamp(0.0, 1.0)
         : 0.0;
@@ -96,8 +101,13 @@ class BattleShots {
       'pair' => Offset.lerp(from, to, .5)!,
       _ => center,
     };
-    final z = value(2);
-    final aim = Offset.lerp(focus(a[1]), focus(b[1]), f)!;
+    // A shallow elliptical camera move in the stage plane. Both arc and
+    // extra push-in vanish at the keys, including a mirrored enemy cast.
+    final sweep = b[9] == 'orbit' ? math.sin(math.pi * f) : 0.0;
+    final z = math.min(2.4, value(2) + .18 * sweep);
+    final aim =
+        Offset.lerp(focus(a[1]), focus(b[1]), f)! +
+        Offset(gap * .13 * math.cos(math.pi * f), -size.height * .068) * sweep;
     // Keep the cropped stage within the real battle area.
     final delta = center - aim;
     final mx = size.width * (z - 1) * .5, my = size.height * (z - 1) * .5;

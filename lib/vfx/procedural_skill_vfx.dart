@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -6,6 +7,9 @@ import 'package:flutter/services.dart' show rootBundle;
 part 'dragon.dart';
 part 'skill_atlas.dart';
 part 'skill_tracks.dart';
+part 'skill_library.dart';
+part 'stellar_dust.dart';
+part 'particle_batch.dart';
 part 'battle_shots.dart';
 part 'skill_stage.dart';
 
@@ -359,8 +363,8 @@ class SkillDrawing {
     if (paintBackdrop) {
       canvas.drawColor(backdropAt(t), BlendMode.srcOver);
     }
-    if (_plan != null && _TrackPlan.ready.value) {
-      _plan.paint(canvas, size, t, caster, end, hit, reverse, bounds);
+    if (_plan != null) {
+      _plan.paint(canvas, size, t, caster, end, hit, reverse);
       canvas.restore();
       return;
     }

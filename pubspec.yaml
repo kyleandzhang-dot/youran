@@ -83,6 +83,7 @@ flutter:
     - shaders/depth_parallax.frag
     - shaders/procedural_vfx_post.frag
     - shaders/skill_tracks.frag
+    - shaders/stellar_dust.frag
 
   assets:
     - assets/tile/
