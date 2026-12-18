@@ -82,10 +82,12 @@ flutter:
     - shaders/scene_water.frag
     - shaders/depth_parallax.frag
     - shaders/procedural_vfx_post.frag
+    - shaders/skill_tracks.frag
 
   assets:
     - assets/tile/
     - assets/effects/scene_water_profiles.json
+    - assets/effects/skills/
     - assets/images/
     - assets/images/item_models/
     - assets/images/icons/

@@ -8,6 +8,8 @@ import 'package:youran_ai/vfx/procedural_skill_vfx.dart';
 
 import 'novel_socket_service.dart';
 
+part 'battle_hud.dart';
+
 /// 战斗页返回给剧情层的最小结果。
 enum YoranBattleOutcome {
   victory,
@@ -136,8 +138,7 @@ class YoranBattleSkill {
   bool get isSelfAction => targetSelf || guarding || dodging || resting;
   static final _drawings = Expando<SkillDrawing>();
   SkillDrawing? get drawing {
-    if (vfxSpec.isEmpty) return null;
-    return _drawings[this] ??= SkillDrawing.parse(vfxSpec);
+    return _drawings[this] ??= SkillDrawing.forSkill(name, vfxSpec, self: isSelfAction);
   }
   bool get hasVfx => drawing != null;
 
@@ -658,7 +659,7 @@ Future<void> _precacheCompanionBattleImages(
   // 确保预热后的解码结果能直接命中 Flutter ImageCache。
   final assistCacheWidth =
       _battleImageCacheWidth(context, screenWidth * .5, 900);
-  final avatarCacheWidth = _battleImageCacheWidth(context, 30, 120);
+  final avatarCacheWidth = _battleImageCacheWidth(context, 48, 192);
   final futures = <Future<void>>[];
   final seen = <String>{};
 
@@ -674,8 +675,7 @@ Future<void> _precacheCompanionBattleImages(
     final assistSource = companion.portrait.trim().isNotEmpty
         ? companion.portrait
         : companion.avatar;
-    // 小头像预热也只使用 avatar，避免把立绘缓存成头像候选。
-    final avatarSource = companion.avatar.trim();
+    final avatarSource = companion.avatar.trim().isEmpty ? assistSource : companion.avatar;
     queue(assistSource, assistCacheWidth);
     queue(avatarSource, avatarCacheWidth);
   }
@@ -1776,6 +1776,7 @@ class _BattleSetupLoadingOverlay extends StatelessWidget {
 class YoranBattlePage extends StatefulWidget {
   const YoranBattlePage({
     super.key,
+    this.random,
     this.playerName = '玩家',
     this.playerAvatar = '',
     this.playerPortrait = '',
@@ -1796,6 +1797,7 @@ class YoranBattlePage extends StatefulWidget {
     this.onConsumeItem,
   });
 
+  final math.Random? random;
   final String playerName;
   final String playerAvatar;
   final String playerPortrait;
@@ -1839,7 +1841,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
   static const int _maxBattleLogEntries = 120;
   static const int _maxCatEyeRetriesPerBattle = 3;
 
-  final math.Random _random = math.Random();
+  late final math.Random _random = widget.random ?? math.Random();
   final ScrollController _logController = ScrollController();
 
   late final AnimationController _entranceController;
@@ -1856,6 +1858,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
   late final AnimationController _combatTextController;
   late final AnimationController _companionAssistController;
   late final AnimationController _skillVfxController;
+
   late final AnimationController _playerBreathController;
   late final AnimationController _enemyBreathController;
 
@@ -1935,6 +1938,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
   bool _closeStrike = false;
   bool _activeSkillVfxHit = true;
   bool _enemyCasting = false;
+  YoranBattleCompanion? _castingCompanion;
   bool _busy = true;
   bool _entranceVisible = true;
   YoranBattleOutcome? _outcome;
@@ -2157,7 +2161,10 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     _skillVfxController = _controller(1200)
       ..addStatusListener((status) {
         if (status == AnimationStatus.completed && mounted) {
-          setState(() => _activeSkillVfx = null);
+          setState(() {
+            _activeSkillVfx = null;
+            _castingCompanion = null;
+          });
         }
       });
     _playerBreathController = _controller(3900)
@@ -2208,6 +2215,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     _combatTextController.dispose();
     _companionAssistController.dispose();
     _skillVfxController.dispose();
+
     _playerBreathController.dispose();
     _enemyBreathController.dispose();
     _logController.dispose();
@@ -2228,8 +2236,29 @@ class _YoranBattlePageState extends State<YoranBattlePage>
 
 
   // 渲染技能卡片
-  Widget _buildSkillCards({bool compact = false}) {
+  final _handKey = GlobalKey<_BattleCardHandState>();
+
+  Widget _buildSkillCards({bool compact = false, bool portrait = false}) {
+    final hand = LayoutBuilder(builder: (_, box) => _buildHand(
+      compact,
+      fixedFan: !portrait && _BattleCardHand.fits(_availableSkills.length, compact, box.maxWidth),
+    ));
+    if (!portrait || _availableSkills.length < 4) return hand;
+    return Stack(alignment: Alignment.topRight, children: [
+      SizedBox.expand(child: hand),
+      IconButton.filledTonal(
+        tooltip: '切换技能',
+        style: IconButton.styleFrom(backgroundColor: const Color(0xbf191a1e), foregroundColor: Colors.white),
+        onPressed: _canAct ? () => _handKey.currentState?.nextSkill() : null,
+        icon: const Icon(Icons.chevron_right),
+      ),
+    ]);
+  }
+
+  Widget _buildHand(bool compact, {required bool fixedFan}) {
     return _BattleCardHand(
+      key: _handKey,
+      fixedFan: fixedFan,
       compact: compact,
       skills: _availableSkills,
       cooldowns: _skillCooldowns,
@@ -2273,178 +2302,137 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     );
   }
 
-  // 渲染道具卡片
-  Widget _buildItemCards({bool compact = false}) {
-    if (_battleItems.isEmpty) {
-      return const Center(
+  YoranBattleCompanion? get _currentSupport => _battleCompanions
+      .where((c) => c.id == _selectedCompanionId).firstOrNull;
+
+  bool _assistReady(YoranBattleSkill skill) =>
+      _canAct && _activeCategory == _BattleCommandCategory.companions &&
+      !_companionAssistUsedThisRound && !_usedCompanionSkillIds.contains(skill.id) &&
+      (_currentSupport?.skills.contains(skill) ?? false);
+
+  void _castAssist(YoranBattleSkill skill) {
+    final party = _currentSupport;
+    if (party == null || !_assistReady(skill)) return;
+    setState(() => _draggingSkillName = null);
+    unawaited(_useCompanionSkill(party, skill));
+  }
+
+  Widget _assistHand(bool compact) {
+    final party = _currentSupport;
+    if (party == null || party.skills.isEmpty) {
+      return const Center(child: Text('暂无援助技能', style: TextStyle(color: Colors.white70)));
+    }
+    YoranBattleSkill resolve(String id) => party.skills.firstWhere((skill) => skill.id == id);
+    return LayoutBuilder(builder: (_, box) => _BattleCardHand(
+      key: ValueKey('assist_${party.id}'),
+      skills: party.skills,
+      compact: compact,
+      fixedFan: _BattleCardHand.fits(party.skills.length, compact, box.maxWidth),
+      assistStatus: (skill) => _usedCompanionSkillIds.contains(skill.id) ? '已使用'
+          : _companionAssistUsedThisRound ? '本回合已援助' : '援助 · 限一次',
+      assistReady: _assistReady,
+      enabled: _canAct,
+      cooldowns: const {},
+      playerQi: _playerQi, maxQi: _playerMaxQi, playerHp: _playerHp,
+      selectedSkillName: _selectedCompanionSkillId,
+      onSkillSelected: (id) {
+        final skill = resolve(id);
+        if (!_assistReady(skill)) {
+          _showCompanionUnavailableMessage(used: _usedCompanionSkillIds.contains(id));
+          return;
+        }
+        setState(() => _selectedCompanionSkillId = id);
+        unawaited(HapticFeedback.selectionClick());
+      },
+      onSkillQuickCast: (id) => _castAssist(resolve(id)),
+      onDragStateChanged: (id) {
+        if (mounted) setState(() => _draggingSkillName = id);
+      },
+    ));
+  }
+
+  Widget _itemOrders(bool short) {
+    final count = _battleItems.length;
+    if (count == 0)
+      return Center(
         child: Text(
-          '暂无可在战斗中使用的道具',
-          style: TextStyle(color: Colors.white38, fontSize: 12),
+          '暂无可用道具',
+          style: const TextStyle(color: Colors.white60, fontSize: 12),
         ),
       );
-    }
-
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(
-        dragDevices: const <PointerDeviceKind>{
-          PointerDeviceKind.touch,
+        dragDevices: {
           PointerDeviceKind.mouse,
+          PointerDeviceKind.touch,
           PointerDeviceKind.trackpad,
+          PointerDeviceKind.stylus,
         },
       ),
-      child: ListView.separated(
+      child: ListView.builder(
+        key: const ValueKey('items'),
         scrollDirection: Axis.horizontal,
-        clipBehavior: Clip.none,
-        padding: EdgeInsets.fromLTRB(
-          compact ? 10 : 24,
-          compact ? 3 : 7,
-          compact ? 10 : 24,
-          compact ? 2 : 4,
-        ),
-        physics: const BouncingScrollPhysics(),
-        itemCount: _battleItems.length,
-        separatorBuilder: (context, index) => SizedBox(width: compact ? 7 : 10),
-        itemBuilder: (context, index) {
-          final item = _battleItems[index];
-          final count = _itemCounts[item.id] ?? 0;
-          final isSelected = _selectedItemId == item.id;
-          final isEmpty = count <= 0;
-          final accent = item.restoresHp && !item.restoresSp
-              ? _BattleColors.player
-              : item.restoresSp && !item.restoresHp
-                  ? _BattleColors.energy
-                  : _BattleColors.text;
+        itemExtent: short ? 108 : 124,
+        itemCount: count,
+        itemBuilder: (_, i) {
+          final item = _battleItems[i];
+          final qty = _itemCounts[item.id] ?? 0;
+          final locked = qty <= 0;
+          final selected = _selectedItemId == item.id;
+          final color = locked
+              ? Colors.white38
+              : selected
+              ? _BattleColors.accent
+              : _BattleColors.text;
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (!_canAct) return;
+              if (locked) {
 
-          return AnimatedSlide(
-            duration: const Duration(milliseconds: 190),
-            curve: Curves.easeOutCubic,
-            offset: isSelected ? const Offset(0, -0.055) : Offset.zero,
-            child: AnimatedScale(
-              duration: const Duration(milliseconds: 190),
-              curve: Curves.easeOutCubic,
-              scale: isSelected ? 1.035 : 1.0,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: (!isEmpty && _canAct)
-                    ? () {
-                        setState(() {
-                          if (_selectedItemId == item.id) {
-                            _selectedItemId = null;
-                          } else {
-                            _selectedItemId = item.id;
-                            _selectedSkillName = null;
-                          }
-                        });
-                        unawaited(HapticFeedback.selectionClick());
-                      }
+                return;
+              }
+              setState(() {
+                _selectedItemId = selected ? null : item.id;
+                _selectedCompanionSkillId = null;
+              });
+              unawaited(HapticFeedback.selectionClick());
+            },
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: selected
+                    ? const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x40ffcf7b), Colors.transparent],
+                      )
                     : null,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 170),
-                  width: compact ? 76 : 92,
-                  height: compact ? 100 : 122,
-                  decoration: BoxDecoration(
-                    color: isEmpty
-                        ? const Color(0x8A0A0B0D)
-                        : (isSelected
-                            ? const Color(0xD9181A1D)
-                            : const Color(0x99121416)),
-                    border: Border.all(
-                      color: isSelected
-                          ? Colors.white.withOpacity(.82)
-                          : Colors.white.withOpacity(isEmpty ? .035 : .10),
-                      width: isSelected ? 1.1 : .8,
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                    Icon(
+                      item.restoresHp
+                          ? Icons.favorite_outline
+                          : Icons.bolt_outlined,
+                      color: color,
+                      size: short ? 20 : 26,
                     ),
-                    boxShadow: isSelected
-                        ? const <BoxShadow>[
-                            BoxShadow(
-                              color: Color(0x52000000),
-                              blurRadius: 14,
-                              offset: Offset(0, 8),
-                            ),
-                          ]
-                        : null,
+                  Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: short ? 12 : 14, color: color),
                   ),
-                  child: Stack(
-                    children: <Widget>[
-                      Positioned(
-                        left: compact ? 7 : 9,
-                        right: compact ? 7 : 9,
-                        top: 0,
-                        child: Container(
-                          height: 2,
-                          color: isEmpty
-                              ? Colors.white10
-                              : (isSelected ? Colors.white : accent.withOpacity(.62)),
-                        ),
-                      ),
-                      Positioned(
-                        top: compact ? 7 : 9,
-                        left: compact ? 7 : 9,
-                        child: Text(
-                          'Q${item.quality}',
-                          style: TextStyle(
-                            color: isEmpty ? Colors.white24 : Colors.white54,
-                            fontSize: compact ? 7.5 : 8.5,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: .5,
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: compact ? 6 : 8,
-                        right: compact ? 7 : 9,
-                        child: Text(
-                          '×$count',
-                          style: TextStyle(
-                            color: isEmpty ? Colors.white24 : Colors.white70,
-                            fontSize: compact ? 8.8 : 10,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                      Center(
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            compact ? 6 : 8,
-                            2,
-                            compact ? 6 : 8,
-                            compact ? 12 : 14,
-                          ),
-                          child: Text(
-                            item.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: isEmpty ? Colors.white30 : _BattleColors.text,
-                              fontFamily: 'WenJinMinchoP0',
-                              fontSize: compact ? 11.8 : 14,
-                              height: 1.15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        left: compact ? 5 : 7,
-                        right: compact ? 5 : 7,
-                        bottom: compact ? 6 : 8,
-                        child: Text(
-                          item.effectLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: isEmpty ? Colors.white24 : accent.withOpacity(.78),
-                            fontSize: compact ? 7.4 : 8.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: .2,
-                          ),
-                        ),
-                      ),
-                    ],
+                  Text(
+                    '剩余 $qty',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: short ? 10 : 11,
+                      color: Colors.white60,
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           );
@@ -2488,217 +2476,12 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     );
   }
 
-  Widget _buildCompanionSkillCard(
-    YoranBattleCompanion companion,
-    YoranBattleSkill skill, {
-    required bool compact,
-  }) {
-    final used = _usedCompanionSkillIds.contains(skill.id);
-    final selected = _selectedCompanionSkillId == skill.id;
-    final roundLocked = _companionAssistUsedThisRound && !used;
-    final disabled = used || roundLocked || !_canAct;
-    final accent = _battleSkillQualityColor(skill.quality);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        if (disabled) {
-          _showCompanionUnavailableMessage(used: used);
-          return;
-        }
-        setState(() {
-          _selectedCompanionSkillId = selected ? null : skill.id;
-          _selectedSkillName = null;
-          _selectedItemId = null;
-        });
-        unawaited(HapticFeedback.selectionClick());
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 170),
-        padding: EdgeInsets.fromLTRB(
-          compact ? 8 : 10,
-          compact ? 6 : 9,
-          compact ? 8 : 10,
-          compact ? 5 : 8,
-        ),
-        decoration: BoxDecoration(
-          color: used
-              ? const Color(0x8A0A0B0D)
-              : (selected
-                  ? const Color(0xD9181A1D)
-                  : const Color(0x99121416)),
-          border: Border.all(
-            color: selected
-                ? Colors.white.withOpacity(.84)
-                : Colors.white.withOpacity(used ? .04 : .10),
-            width: selected ? 1.1 : .8,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                _BattleSkillTypeIcon(
-                  skill: skill,
-                  size: compact ? 15 : 18,
-                  color: disabled ? Colors.white24 : accent.withOpacity(.86),
-                ),
-                SizedBox(width: compact ? 5 : 7),
-                Expanded(
-                  child: Text(
-                    skill.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: used ? Colors.white30 : _BattleColors.text,
-                      fontSize: compact ? 11 : 13,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  '${companion.star}★ · ${companion.skillEffectPercent}%',
-                  maxLines: 1,
-                  style: TextStyle(
-                    color: used ? Colors.white24 : Colors.white38,
-                    fontSize: compact ? 7.4 : 8.2,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: .15,
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: compact ? 3 : 7),
-            Expanded(
-              child: Text(
-                skill.detail,
-                maxLines: compact ? 1 : 3,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: used ? Colors.white24 : Colors.white54,
-                  fontSize: compact ? 8.5 : 9.5,
-                  height: 1.3,
-                ),
-              ),
-            ),
-            const SizedBox(height: 3),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    used
-                        ? '本场已使用'
-                        : roundLocked
-                            ? '本回合已援助 · 下回合恢复'
-                            : !_canAct
-                                ? '等待当前行动结束'
-                                : '每回合可援助 1 次 · 0 SP',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: used
-                          ? Colors.white30
-                          : roundLocked
-                              ? Colors.white.withOpacity(.72)
-                              : disabled
-                                  ? Colors.white38
-                                  : accent.withOpacity(.86),
-                      fontSize: compact ? 8.2 : 9.2,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                if (!compact)
-                  Text(
-                    _battleSkillTypeName(skill.iconType),
-                    style: TextStyle(
-                      color: used ? Colors.white24 : Colors.white38,
-                      fontSize: 8.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCompanionCards({bool compact = false}) {
-    YoranBattleCompanion? activeCompanion;
-    for (final companion in _battleCompanions) {
-      if (companion.id == _selectedCompanionId) {
-        activeCompanion = companion;
-        break;
-      }
-    }
-    activeCompanion ??=
-        _battleCompanions.isEmpty ? null : _battleCompanions.first;
-    final entries = activeCompanion == null
-        ? const <MapEntry<YoranBattleCompanion, YoranBattleSkill>>[]
-        : activeCompanion.skills
-            .map((skill) =>
-                MapEntry<YoranBattleCompanion, YoranBattleSkill>(
-                  activeCompanion!,
-                  skill,
-                ))
-            .toList(growable: false);
-    if (entries.isEmpty) {
-      return const Center(
-        child: Text(
-          '暂无出战角色或援战技能',
-          style: TextStyle(color: Colors.white38, fontSize: 12),
-        ),
-      );
-    }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = compact
-            ? entries.length.clamp(1, 4).toInt()
-            : (constraints.maxWidth >= 520 ? 4 : 2);
-        final rowCount = (entries.length / columns).ceil();
-        final gap = compact ? 6.0 : 8.0;
-        final denseCards = compact || rowCount > 1;
-        final rows = <Widget>[];
-        for (var row = 0; row < rowCount; row++) {
-          final cells = <Widget>[];
-          for (var column = 0; column < columns; column++) {
-            final index = row * columns + column;
-            cells.add(
-              Expanded(
-                child: index < entries.length
-                    ? _buildCompanionSkillCard(
-                        entries[index].key,
-                        entries[index].value,
-                        compact: denseCards,
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            );
-            if (column < columns - 1) cells.add(SizedBox(width: gap));
-          }
-          rows.add(Expanded(child: Row(children: cells)));
-          if (row < rowCount - 1) rows.add(SizedBox(height: gap));
-        }
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            compact ? 8 : 18,
-            compact ? 2 : 4,
-            compact ? 8 : 18,
-            0,
-          ),
-          child: Column(children: rows),
-        );
-      },
-    );
-  }
 
   MapEntry<YoranBattleCompanion, YoranBattleSkill>? _selectedCompanionSkill() {
     final selectedId = _selectedCompanionSkillId;
     if (selectedId == null) return null;
     for (final companion in _battleCompanions) {
+      if (companion.id != _selectedCompanionId) continue;
       for (final skill in companion.skills) {
         if (skill.id == selectedId) {
           return MapEntry<YoranBattleCompanion, YoranBattleSkill>(companion, skill);
@@ -2732,7 +2515,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       return;
     }
     if (!mounted) return;
-    if (!await _advanceCompanionSkillToImpact(skill)) return;
+    if (!await _advanceCompanionSkillToImpact(companion, skill)) return;
 
     final starMultiplier = companion.skillEffectMultiplier;
     final rolledDamage = _rollSkillDamage(
@@ -2865,6 +2648,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       await _finishVictory();
       return;
     }
+    if (!await _finishShot()) return;
     if (mounted) {
       setState(() {
         _busy = false;
@@ -3316,6 +3100,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     _activeAssistCompanion = null;
     _activeAssistSkill = null;
     _activeSkillVfx = null;
+    _castingCompanion = null;
     _skillVfxController.reset();
     _companionAssistController.reset();
     _usedCompanionSkillIds.clear();
@@ -3435,6 +3220,10 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     _scrollLogToEnd();
   }
 
+  void _showMiss({required bool onEnemy}) {
+    _showCombatText('MISS', onEnemy: onEnemy, color: Colors.white);
+  }
+
   void _showCombatText(
     String text, {
     required bool onEnemy,
@@ -3453,13 +3242,14 @@ class _YoranBattlePageState extends State<YoranBattlePage>
 
 
   int _skillVfxDurationMs(YoranBattleSkill skill) =>
-      ((skill.drawing?.durationMs ?? 0) * .62).round().clamp(1600, 3600).toInt();
+      skill.drawing?.playbackMs ?? 1600;
 
   double _skillVfxImpactProgress(YoranBattleSkill skill) => skill.drawing?.impact ?? .6;
 
   int _skillHitStopMs(YoranBattleSkill? skill, bool critical) {
     final drawing = skill?.drawing;
     if (drawing == null) return critical ? 94 : 48;
+    if (drawing.freezeMs != null) return drawing.freezeMs!;
     return 58 + (drawing.strength * 82).round() + (critical ? 34 : 0);
   }
 
@@ -3467,6 +3257,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     YoranBattleSkill skill, {
     required bool hit,
     bool enemy = false,
+    YoranBattleCompanion? companion,
   }) {
     if (!skill.hasVfx || !mounted) return;
     final duration = _skillVfxDurationMs(skill);
@@ -3478,6 +3269,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       _activeSkillVfx = skill;
       _activeSkillVfxHit = hit;
       _enemyCasting = enemy;
+      _castingCompanion = companion;
     });
     unawaited(_skillVfxController.forward());
   }
@@ -3505,10 +3297,11 @@ class _YoranBattlePageState extends State<YoranBattlePage>
   }
 
   Future<bool> _advanceCompanionSkillToImpact(
+    YoranBattleCompanion companion,
     YoranBattleSkill skill,
   ) async {
     if (!skill.hasVfx) return _pause(260);
-    _startSkillVfx(skill, hit: true);
+    _startSkillVfx(skill, hit: true, companion: companion);
     final duration = _skillVfxDurationMs(skill);
     final impactMs = math.max(260, (duration * _skillVfxImpactProgress(skill)).round());
     return _pause(impactMs);
@@ -3525,7 +3318,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       _playerAttackController.value = .45;
     }
     final shouldFreezeVfx = skill != null && skill.hasVfx && _skillVfxController.isAnimating;
-    if (shouldFreezeVfx) _skillVfxController.stop(canceled: false);
+    if (shouldFreezeVfx) _holdSkillImpact(skill);
 
     unawaited(critical ? HapticFeedback.heavyImpact() : HapticFeedback.mediumImpact());
     if (!await _pause(stopMs)) return false;
@@ -3539,18 +3332,30 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     return true;
   }
 
-  Widget _buildSkillVfxOverlay(Offset player, Offset enemy) {
+  void _holdSkillImpact(YoranBattleSkill skill) {
+    _skillVfxController.stop(canceled: false);
+    if (skill.drawing?.shots?.cinema != null && _activeSkillVfx == skill) {
+      _skillVfxController.value = _skillVfxImpactProgress(skill);
+    }
+  }
+
+  Widget _buildSkillVfxOverlay(Size stage, Offset player, Offset enemy) {
     final skill = _activeSkillVfx;
     final drawing = skill?.drawing;
     if (skill == null || drawing == null) return const SizedBox.shrink();
     final caster = _enemyCasting ? enemy : player;
     final target = skill.isSelfAction ? caster : (_enemyCasting ? player : enemy);
-    return Positioned.fill(
+    // 保留舞台坐标与技能尺度。两边各留足不对称的安全区和 HUD 空间。
+    final screen = MediaQuery.sizeOf(context);
+    final dx = math.max(0.0, screen.width - stage.width);
+    final dy = math.max(0.0, screen.height - stage.height);
+    return Positioned(
+      left: -dx, right: -dx, top: -dy, bottom: -dy,
       child: IgnorePointer(
         child: RepaintBoundary(
           child: CustomPaint(
             painter: SkillDrawingPainter(drawing, _skillVfxController, caster, target,
-                hit: _activeSkillVfxHit, reverse: _enemyCasting),
+                hit: _activeSkillVfxHit, reverse: _enemyCasting, paintBackdrop: false, stageSize: stage),
           ),
         ),
       ),
@@ -3938,6 +3743,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         });
       }
       unawaited(_enemyDodgeController.forward(from: 0));
+      _showMiss(onEnemy: true);
       _addLog(
         _BattleLogEntry(
           label: actionName,
@@ -3962,7 +3768,21 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     await _enemyAction();
   }
 
+  Future<bool> _finishShot() async {
+    if (!mounted) return false;
+    if (!_skillVfxController.isAnimating ||
+        _activeSkillVfx?.drawing == null ||
+        MediaQuery.disableAnimationsOf(context)) return true;
+    try {
+      await _skillVfxController.forward().orCancel;
+      return mounted;
+    } on TickerCanceled {
+      return false;
+    }
+  }
+
   Future<void> _finishVictory() async {
+    if (!await _finishShot()) return;
     final defeatedName = _enemyName;
     final defeatedPortrait = _enemyPortrait;
     _addLog(
@@ -4135,107 +3955,26 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     await _enemyAction();
   }
 
+  static const _escapeBonus = 4;
+  int get _escapeDifficulty =>
+      (14 + (_opponentHitBonusShift / 2).round()).clamp(8, 20).toInt();
+
   Future<void> _confirmEscape() async {
     if (!_canAct) return;
-
+    final difficulty = _escapeDifficulty;
+    final winningRolls = (21 + _escapeBonus - difficulty).clamp(0, 20);
     final confirmed = await showDialog<bool>(
       context: context,
-      barrierColor: Colors.black.withOpacity(.66),
-      builder: (dialogContext) {
-        return Dialog(
-          backgroundColor: const Color(0xFF0D0E10),
-          insetPadding: const EdgeInsets.symmetric(horizontal: 28),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-            side: BorderSide(color: Colors.white.withOpacity(.12), width: .8),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  '逃跑',
-                  style: TextStyle(
-                    color: _BattleColors.text,
-                    fontFamily: 'WenJinMinchoP0',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  '逃跑需要进行判定；如果失败，对手仍会获得本回合行动机会。',
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(.46),
-                    fontSize: 10.5,
-                    height: 1.55,
-                    letterSpacing: .25,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.of(dialogContext).pop(false),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white.withOpacity(.72),
-                          side: BorderSide(
-                            color: Colors.white.withOpacity(.12),
-                            width: .8,
-                          ),
-                          minimumSize: const Size.fromHeight(40),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.zero,
-                          ),
-                        ),
-                        child: const Text(
-                          '继续战斗',
-                          style: TextStyle(fontSize: 11, letterSpacing: .4),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: () => Navigator.of(dialogContext).pop(true),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _BattleColors.text,
-                          foregroundColor: _BattleColors.background,
-                          minimumSize: const Size.fromHeight(40),
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.zero,
-                          ),
-                        ),
-                        child: const Text(
-                          '尝试逃跑',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: .4,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+      barrierColor: const Color(0x7005090D),
+      builder: (_) => _EscapeDialog(chance: winningRolls * 5),
     );
 
     if (confirmed == true && mounted) {
-      await _attemptEscape();
+      await _attemptEscape(difficulty);
     }
   }
 
-  Future<void> _attemptEscape() async {
+  Future<void> _attemptEscape(int dc) async {
     if (!_canAct) return;
     setState(() {
       _busy = true;
@@ -4243,15 +3982,12 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       _tickSkillCooldowns();
     });
     final roll = _d20();
-    final dc = (14 + (_opponentHitBonusShift / 2).round())
-        .clamp(8, 20)
-        .toInt();
-    if (roll + 4 >= dc) {
+    if (roll + _escapeBonus >= dc) {
       _addLog(
         _BattleLogEntry(
           label: '逃跑',
           before: '你借着空隙遮蔽视线，迅速脱离了$_enemyName的追击。',
-          meta: 'D20：$roll + 4  ·  难度：$dc',
+          meta: 'D20：$roll + $_escapeBonus  ·  难度：$dc',
           tone: _BattleLogTone.success,
         ),
       );
@@ -4263,7 +3999,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       _BattleLogEntry(
         label: '逃跑失败',
         before: '$_enemyName封死了退路，你没能摆脱战斗。',
-        meta: 'D20：$roll + 4  ·  难度：$dc',
+        meta: 'D20：$roll + $_escapeBonus  ·  难度：$dc',
         tone: _BattleLogTone.enemy,
       ),
     );
@@ -4393,7 +4129,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     
     if (!hit) {
       unawaited(_playerDodgeController.forward(from: 0));
-      _showCombatText('闪避', onEnemy: false, color: _BattleColors.text);
+      _showMiss(onEnemy: false);
       _addLog(
         _BattleLogEntry(
           label: equipmentDodge ? '装备闪避' : '${skill.name}落空',
@@ -4411,8 +4147,9 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       return true;
     }
 
-    if (skill.hasVfx) _skillVfxController.stop(canceled: false);
-    if (!await _freezeEnemyStrike(critical)) return true;
+    if (skill.hasVfx) _holdSkillImpact(skill);
+    if (!await _freezeEnemyStrike(critical,
+        freezeMs: skill.drawing?.shots?.cinema == null ? null : skill.drawing?.freezeMs)) return true;
     if (skill.hasVfx) unawaited(_skillVfxController.forward());
     final rolledDamage = _rollSkillDamage(skill) +
         (nextAttackExtraPowerPercent > 0
@@ -4548,10 +4285,10 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     return false;
   }
 
-  Future<bool> _freezeEnemyStrike(bool heavy) async {
+  Future<bool> _freezeEnemyStrike(bool heavy, {int? freezeMs}) async {
     _enemyAttackController.stop(canceled: false);
     _enemyAttackController.value = .45;
-    if (!await _pause(heavy ? 88 : 44)) return false;
+    if (!await _pause(freezeMs ?? (heavy ? 88 : 44))) return false;
     unawaited(_enemyAttackController.forward());
     return true;
   }
@@ -4595,7 +4332,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     if (!hit) {
       unawaited(_playerDodgeController.forward(from: 0));
       unawaited(HapticFeedback.selectionClick());
-      _showCombatText('闪避', onEnemy: false, color: _BattleColors.text);
+      _showMiss(onEnemy: false);
       _addLog(
         _BattleLogEntry(
           label: _playerDodging || equipmentDodge
@@ -4765,6 +4502,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
   }
 
   Future<void> _enemyAction() async {
+    if (!await _finishShot()) return;
     if (!mounted || _enemyHp <= 0 || _outcome != null) return;
     _tickEnemySkillCooldowns();
     if (!await _tickEnemyDotsBeforeAction()) return;
@@ -4848,6 +4586,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
 
   Future<void> _openNextPlayerTurn() async {
     if (!await _pause(390)) return;
+    if (!await _finishShot()) return;
     if (!await _tickPlayerDotsBeforeTurn()) return;
     final stunned = _playerStunnedTurns > 0;
     setState(() {
@@ -5277,11 +5016,11 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: <Color>[
-                  Color(0xC6071020),
-                  Color(0x42091424),
+                  Color(0xAA05090D),
+                  Color(0x4603080F),
                   Color(0x00000000),
-                  Color(0x65061424),
-                  Color(0xC6071020),
+                  Color(0x3004080B),
+                  Color(0xAA05090D),
                 ],
                 stops: <double>[0, .16, .45, .74, 1],
               ),
@@ -5301,23 +5040,46 @@ class _YoranBattlePageState extends State<YoranBattlePage>
               ),
             ),
           ),
+          // 全屏环境层独立于 SafeArea、角色舞台及镜头的缩放裁剪。
+          if (_activeSkillVfx?.drawing case final drawing?)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _skillVfxController,
+                  builder: (_, _) => ColoredBox(
+                    key: const ValueKey('battle-skill-backdrop'),
+                    color: drawing.backdropAt(_skillVfxController.value),
+                  ),
+                ),
+              ),
+            ),
+          if (_outcome != YoranBattleOutcome.victory)
           FadeTransition(
             opacity: CurvedAnimation(
               parent: _entranceController,
-              curve: const Interval(.80, 1.0, curve: Curves.easeOutCubic), // 延后战斗界面出现
+              curve: const Interval(.23, .95, curve: Curves.easeOutCubic),
             ),
-            child: _buildBattleBody(),
+            child: DefaultTextStyle.merge(style:const TextStyle(fontFamily:'NovelMiSans'),child:_buildBattleBody()),
           ),
           _buildCompanionAssistOverlay(),
           if (_entranceVisible)
             _BattleEntranceOverlay(
               animation: _entranceController,
               playerName: widget.playerName,
-              playerPortrait: widget.playerPortrait.isNotEmpty ? widget.playerPortrait : widget.playerAvatar,
               enemyName: _enemyName,
-              enemyPortrait: _enemyPortrait,
             ),
-          if (_outcome != null) _buildEndOverlay(_outcome!),
+          if (_outcome == YoranBattleOutcome.victory)
+            _VictoryScene(
+              portrait: widget.playerPortrait,
+              round: _round,
+              enemy: _enemyName,
+              rewards: _buildSettlementRewards(YoranBattleOutcome.victory),
+              onContinue: _settlementAccepted && !_settlingItems
+                  ? () => unawaited(_settleBattle(YoranBattleOutcome.victory, returnAfterSettlement: true))
+                  : null,
+            )
+          else if (_outcome != null)
+            _buildEndOverlay(_outcome!),
         ],
         ),
       ),
@@ -5326,40 +5088,39 @@ class _YoranBattlePageState extends State<YoranBattlePage>
 
   Widget _buildBattleBody() {
     return SafeArea(
-      bottom: false,
+      bottom: true,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final compactHeight = constraints.maxHeight < 720;
           final landscapeMode =
               constraints.maxWidth > constraints.maxHeight * 1.12;
           final phoneLandscape = landscapeMode &&
-              constraints.maxHeight <= 560 &&
-              constraints.maxWidth <= 1100;
+              constraints.maxHeight <= 560;
 
           if (landscapeMode) {
             final veryShort = phoneLandscape && constraints.maxHeight < 360;
             final roomyLandscape = !phoneLandscape && constraints.maxHeight > 560;
             final statusHeight = phoneLandscape
-                ? 64.0
-                : (roomyLandscape ? 64.0 : 62.0);
+                ? 54.0
+                : (roomyLandscape ? 64.0 : 56.0);
             final historyHeight = phoneLandscape
                 ? (veryShort ? 24.0 : 28.0)
                 : (roomyLandscape ? 38.0 : 32.0);
             final commandRailWidth = phoneLandscape
-                ? (veryShort ? 64.0 : 70.0)
-                : (roomyLandscape ? 88.0 : 78.0);
+                ? (veryShort ? 80.0 : 86.0)
+                : (roomyLandscape ? 104.0 : 90.0);
             final companionRailWidth = _battleCompanions.isEmpty
-                ? 6.0
+                ? commandRailWidth
                 : phoneLandscape
-                    ? (veryShort ? 44.0 : 48.0)
-                    : (roomyLandscape ? 60.0 : 54.0);
+                    ? (veryShort ? 70.0 : 76.0)
+                    : (roomyLandscape ? 104.0 : 90.0);
             final trayHeight = phoneLandscape
-                ? (veryShort ? 120.0 : 128.0)
-                : (roomyLandscape ? 152.0 : 136.0);
+                ? (veryShort ? 130.0 : 146.0)
+                : (roomyLandscape ? 190.0 : 152.0);
             final stageBottom = trayHeight -
                 (phoneLandscape
-                    ? 26.0
-                    : (roomyLandscape ? 36.0 : 28.0));
+                    ? 10.0
+                    : (roomyLandscape ? 36.0 : 20.0));
 
             return Stack(
               fit: StackFit.expand,
@@ -5377,48 +5138,36 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                   right: phoneLandscape ? 6 : 8,
                   top: 0,
                   height: statusHeight,
-                  child: _buildStatusBars(landscape: true),
+                  child: _shotVisibility(_buildStatusBars(landscape: true)),
                 ),
                 Positioned(
                   left: commandRailWidth + (phoneLandscape ? 8 : 12),
                   right: companionRailWidth + (phoneLandscape ? 8 : 12),
                   top: statusHeight - 2,
                   height: historyHeight,
-                  child: _buildHistory(compact: true),
+                  child: _shotVisibility(_buildHistory(compact: true)),
                 ),
                 Positioned(
-                  left: 5,
-                  top: statusHeight + historyHeight + 3,
-                  bottom: 6,
-                  width: commandRailWidth - 9,
+                  left: 6, bottom: 4, height: trayHeight - 8, width: commandRailWidth - 9,
                   child: _buildActionUiVisibility(
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: _buildLandscapeCommandRail(
-                        veryShort: veryShort,
-                      ),
-                    ),
+                    child: Center(child: _buildLandscapeCommandRail(veryShort: trayHeight < 170)),
                   ),
                 ),
                 if (_battleCompanions.isNotEmpty)
                   Positioned(
-                    right: 4,
-                    top: statusHeight + historyHeight + 3,
-                    bottom: 6,
-                    width: companionRailWidth - 6,
+                    right: 6, bottom: 4, height: trayHeight - 8, width: companionRailWidth - 6,
                     child: _buildActionUiVisibility(
-                      child: _buildLandscapeCompanionRail(
-                        veryShort: veryShort,
-                      ),
+                      child: _buildLandscapeCompanionRail(veryShort: veryShort),
                     ),
                   ),
                 Positioned(
                   left: commandRailWidth + 4,
-                  right: companionRailWidth + 4,
+                  right: commandRailWidth + 4,
                   bottom: 0,
                   height: trayHeight,
                   child: _buildActionUiVisibility(
                     child: _buildLandscapeCenterTray(
+                      compact: !roomyLandscape,
                       veryShort: veryShort,
                     ),
                   ),
@@ -5458,11 +5207,170 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     );
   }
 
-  /// 技能卡可直接拖到战场中央释放。
-  /// DragTarget 本身始终存在，但只有拖拽时才显示视觉反馈，避免平时抢画面。
+  Widget _shotVisibility(Widget child) {
+    final playing = _activeSkillVfx?.drawing?.shots != null &&
+        !MediaQuery.disableAnimationsOf(context);
+    return IgnorePointer(
+      ignoring: playing,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 170),
+        opacity: playing ? 0 : 1,
+        child: child,
+      ),
+    );
+  }
+
+  Widget _buildHistory({bool compact = false}) {
+    final intent = switch (_enemyIntent) {
+      _EnemyIntentKind.heavy => '重击',
+      _EnemyIntentKind.guard => '防御',
+      _EnemyIntentKind.recover => '回复',
+      _EnemyIntentKind.skill => _enemyIntentSkill?.name ?? '技能',
+      _ => '攻击',
+    };
+
+    return Tooltip(
+      message: '战斗记录',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _openRecord,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(color: const Color(0x38070b0e), borderRadius: BorderRadius.circular(8)),
+          child: Row(children: [
+            const Icon(Icons.history, size: 16, color: Colors.white70),
+            const SizedBox(width: 8),
+            Expanded(flex: 2, child: ValueListenableBuilder<int>(
+              valueListenable: _logRevision,
+              builder: (_, _, _) => _logs.isEmpty ? const SizedBox.shrink() :
+                _BattleCurrentStatus(entry: _logs.last, compact: compact,
+                  maxLines: 1, showMeta: false),
+            )),
+            const SizedBox(width: 12),
+            Flexible(child: Align(alignment: Alignment.centerRight,
+              child: Text('意图  $intent', maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)))),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  void _openRecord() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xfa10171b),
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              '战斗记录',
+              style: TextStyle(color: _BattleColors.text, fontSize: 17, letterSpacing: 3),
+            ),
+            Flexible(
+              child: ValueListenableBuilder<int>(
+                valueListenable: _logRevision,
+                builder: (_, _, _) => ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.all(20),
+                  itemCount: _logs.length,
+                  itemBuilder: (_, i) =>
+                      _BattleLogTile(entry: _logs[_logs.length - 1 - i]),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusBars({bool landscape = false}) {
+    return Padding(
+      padding: landscape
+          ? const EdgeInsets.fromLTRB(10, 2, 10, 0)
+          : const EdgeInsets.fromLTRB(14, 10, 14, 4),
+      child: Row( 
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          Expanded(
+            child: _BattleStatusBar(
+              showNumbers: landscape,
+              name: widget.playerName,
+              // 与角色页左侧头像轨保持一致：立绘优先，头像兜底，
+              // 再由 _BattleStatusBar 顶部对齐放大裁成头肩头像。
+              portrait: widget.playerPortrait.trim().isNotEmpty
+                  ? widget.playerPortrait
+                  : widget.playerAvatar,
+              hp: _playerHp,
+              maxHp: _playerMaxHp,
+              qi: _playerQi,   
+              maxQi: _playerMaxQi,
+              alignEnd: false,
+              damageAnimation: _playerDamageController,
+              healAnimation: _playerHealController,
+              isGuarding: _playerGuarding,
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: landscape ? 14 : 10),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                const Text(
+                  'ROUND',
+                  style: TextStyle(
+                    color: Colors.white70, 
+                    fontSize: 8,
+                    height: 1,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 2.0,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _round.toString().padLeft(2, '0'),
+                  key: const ValueKey('battle-round'),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    height: 1,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _BattleStatusBar(
+              showNumbers: landscape,
+              name: _enemyName,
+              portrait: _enemyPortrait,
+              hp: _enemyHp,
+              maxHp: _enemyMaxHp,
+              qi: _enemyQi,    
+              maxQi: 100,      
+              alignEnd: true,
+              enemyIndex: _enemyIndex,
+              enemyCount: _battleEnemies.length,
+              damageAnimation: _enemyDamageController,
+              // 敌方防御仍参与真实结算，但不提前给 HUD 预告。
+              isGuarding: false,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSkillDropTarget({required bool landscape}) {
+    final assist = _activeCategory == _BattleCommandCategory.companions;
     final visible = _draggingSkillName != null &&
-        _activeCategory == _BattleCommandCategory.skills &&
+        (assist || _activeCategory == _BattleCommandCategory.skills) &&
         _canAct;
 
     if (!visible) return const SizedBox.shrink();
@@ -5471,9 +5379,10 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       child: DragTarget<YoranBattleSkill>(
         onWillAccept: (skill) {
           if (skill == null || !visible) return false;
-          return _canUseSkill(skill.name);
+          return assist ? _assistReady(skill) : _canUseSkill(skill.name);
         },
         onAccept: (skill) {
+          if (assist) { _castAssist(skill); return; }
           if (!_canUseSkill(skill.name)) return;
           setState(() {
             _draggingSkillName = null;
@@ -5555,82 +5464,6 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     );
   }
 
-  Widget _buildStatusBars({bool landscape = false}) {
-    return Padding(
-      padding: landscape
-          ? const EdgeInsets.fromLTRB(10, 2, 10, 0)
-          : const EdgeInsets.fromLTRB(14, 10, 14, 4),
-      child: Row( 
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          Expanded(
-            child: _BattleStatusBar(
-              name: widget.playerName,
-              // 与角色页左侧头像轨保持一致：立绘优先，头像兜底，
-              // 再由 _BattleStatusBar 顶部对齐放大裁成头肩头像。
-              portrait: widget.playerPortrait.trim().isNotEmpty
-                  ? widget.playerPortrait
-                  : widget.playerAvatar,
-              hp: _playerHp,
-              maxHp: _playerMaxHp,
-              qi: _playerQi,   
-              maxQi: _playerMaxQi,
-              alignEnd: false,
-              damageAnimation: _playerDamageController,
-              healAnimation: _playerHealController,
-              isGuarding: _playerGuarding,
-            ),
-          ),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: landscape ? 8 : 14),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                const Text(
-                  'ROUND',
-                  style: TextStyle(
-                    color: Colors.white70, 
-                    fontSize: 7,
-                    height: 1,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 2.0,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _round.toString().padLeft(2, '0'),
-                  key: const ValueKey('battle-round'),
-                  style: const TextStyle(
-                    color: _BattleColors.accent,
-                    fontSize: 16,
-                    height: 1,
-                    fontWeight: FontWeight.w900,
-                    fontStyle: FontStyle.italic, 
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: _BattleStatusBar(
-              name: _enemyName,
-              portrait: _enemyPortrait,
-              hp: _enemyHp,
-              maxHp: _enemyMaxHp,
-              qi: _enemyQi,    
-              maxQi: 100,      
-              alignEnd: true,
-              enemyIndex: _enemyIndex,
-              enemyCount: _battleEnemies.length,
-              damageAnimation: _enemyDamageController,
-              // 敌方防御仍参与真实结算，但不提前给 HUD 预告。
-              isGuarding: false,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget _buildStage({bool landscape = false}) {
     return LayoutBuilder(
@@ -5639,50 +5472,36 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         final stageHeight = constraints.maxHeight;
         final wide = landscape || stageWidth > stageHeight * 1.25;
         final compactLandscape = landscape && stageHeight < 340;
-        final roomyLandscape = landscape && stageHeight > 430;
-
-        // 横屏把人物主动缩小并上提，把底部中央完整留给技能手牌。
-        // 竖屏仍沿用原本较饱满的构图。
         final narrow = stageWidth < 430;
-        final playerHeight = (stageHeight * (landscape
-                ? (compactLandscape ? .91 : .88)
-                : (wide ? .86 : (narrow ? .82 : .86))))
-            .clamp(
-              landscape ? 118.0 : 140.0,
-              landscape
-                  ? (roomyLandscape ? 390.0 : 320.0)
-                  : (wide ? 365.0 : 335.0),
-            )
-            .toDouble();
-        final enemyHeight = (stageHeight * (landscape
-                ? (compactLandscape ? .85 : .82)
-                : (wide ? .76 : (narrow ? .72 : .76))))
-            .clamp(
-              landscape ? 108.0 : 128.0,
-              landscape
-                  ? (roomyLandscape ? 345.0 : 285.0)
-                  : (wide ? 320.0 : 295.0),
-            )
-            .toDouble();
+        // 矮屏保留辨识度。随舞台高度连续缩放，避免窗口跨过断点时立绘突然变大。
+        final space = ((stageHeight - 180) / 280).clamp(0.0, 1.0);
+        final playerHeight = landscape
+            ? math.min(480.0, stageHeight * (.86 - .10 * space))
+            : (stageHeight * (wide ? .86 : (narrow ? .82 : .86)))
+                .clamp(140.0, wide ? 365.0 : 335.0).toDouble();
+        final enemyHeight = landscape
+            ? math.min(440.0, stageHeight * (.81 - .09 * space))
+            : (stageHeight * (wide ? .76 : (narrow ? .72 : .76)))
+                .clamp(128.0, wide ? 320.0 : 295.0).toDouble();
         // 横屏两侧还有操作栏/援助栏，因此人物画布再收窄一点。
         final playerWidth = math
             .min(
               stageWidth *
-                  (landscape ? .32 : (wide ? .36 : (narrow ? .42 : .43))),
+                  (landscape ? .32 : (wide ? .36 : (narrow ? .54 : .51))),
               playerHeight * .90,
             )
             .toDouble();
         final enemyWidth = math
             .min(
               stageWidth *
-                  (landscape ? .30 : (wide ? .34 : (narrow ? .40 : .41))),
+                  (landscape ? .30 : (wide ? .34 : (narrow ? .50 : .49))),
               enemyHeight * .90,
             )
             .toDouble();
 
         // 横屏不再把我方脚底压在屏幕外：双方整体上移，避免与手牌重叠。
-        final playerLeft = landscape ? stageWidth * .235 - playerWidth * .5 : stageWidth * .205 - playerWidth * .5;
-          final enemyRight = landscape ? stageWidth * .235 - enemyWidth * .5 : stageWidth * .205 - enemyWidth * .5;
+        final playerLeft = landscape ? stageWidth * .249 - playerWidth * .5 : stageWidth * .246 - playerWidth * .5;
+          final enemyRight = landscape ? stageWidth * .249 - enemyWidth * .5 : stageWidth * .246 - enemyWidth * .5;
           final playerBottom = stageHeight * (landscape ? .045 : .018);
           final enemyBottom = stageHeight * (landscape ? .085 : .092);
           final gap = stageWidth - playerLeft - enemyRight - (playerWidth + enemyWidth) * .5;
@@ -5690,6 +5509,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
           final reduced = MediaQuery.disableAnimationsOf(context);
 
           final cameraAnimation = Listenable.merge(<Listenable>[
+          _skillVfxController,
           _playerAttackController,
           _enemyAttackController,
           _playerDamageController,
@@ -5724,7 +5544,36 @@ class _YoranBattlePageState extends State<YoranBattlePage>
             final cameraY = reduced ? 0.0 : -impactPulse * 2.0;
             final cameraScale = reduced ? 1.0 : 1.0 + attackPulse * .025 + impactPulse * .026;
 
-            return Stack(
+            final skill = _activeSkillVfx;
+            final drawing = skill?.drawing;
+            final shots = reduced ? null : drawing?.shots;
+            // The assist cut-in ends before the shot. Keep the actual caster
+            // on the field for the whole effect, then restore the protagonist.
+            final assist = _castingCompanion;
+            final playerHome = Offset(playerLeft + playerWidth / 2,
+                stageHeight - playerBottom - playerHeight / 2);
+            final enemyHome = Offset(stageWidth - enemyRight - enemyWidth / 2,
+                stageHeight - enemyBottom - enemyHeight / 2);
+            final time = drawing?.secondsAt(_skillVfxController.value) ?? 0.0;
+            final cinema = shots?.cinema;
+            BattlePose sample(double seconds) => shots?.sample(
+              seconds,
+              size: Size(stageWidth, stageHeight),
+              caster: _enemyCasting ? enemyHome : playerHome,
+              target: _enemyCasting ? playerHome : enemyHome,
+              casterHeight: _enemyCasting ? enemyHeight : playerHeight,
+              targetHeight: _enemyCasting ? playerHeight : enemyHeight,
+              self: skill!.isSelfAction,
+              landed: _activeSkillVfxHit,
+            ) ?? BattlePose.rest;
+            final pose = sample(time);
+            final playerShift = _enemyCasting ? pose.recoil : pose.move;
+            final enemyShift = _enemyCasting ? pose.move : pose.recoil;
+            Widget actor(bool enemy, Widget child) {
+              if (shots == null || enemy != _enemyCasting) return child;
+              return cinema?.trails(child, pose, sample, time, stageWidth) ?? pose.actor(child);
+            }
+            final stage = Stack(
               fit: StackFit.expand,
               clipBehavior: Clip.none,
               children: <Widget>[
@@ -5753,8 +5602,8 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                 ),
                 for (final enemy in [false, true])
                   Positioned(
-                    left: enemy ? null : playerLeft,
-                    right: enemy ? enemyRight : null,
+                    left: enemy ? null : playerLeft + playerShift.dx,
+                    right: enemy ? enemyRight - enemyShift.dx : null,
                     bottom: (enemy ? enemyBottom : playerBottom) - 9,
                     width: enemy ? enemyWidth : playerWidth,
                     height: 26,
@@ -5763,20 +5612,21 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                     )),
                   ),
                 Positioned(
-                  left: playerLeft + cameraX * .82,
-                  bottom: playerBottom + cameraY * .72,
+                  left: playerLeft + cameraX * .82 + playerShift.dx,
+                  bottom: playerBottom + cameraY * .72 - playerShift.dy,
                   width: playerWidth,
                   height: playerHeight,
-                  child: Transform.scale(
+                  child: actor(false, Transform.scale(
                     scale: cameraScale + playerAttack * .006,
                     alignment: Alignment.bottomCenter,
                     child: _AnimatedBattleFighter(
-                      name: widget.playerName,
-                      portrait: widget.playerPortrait,
+                      name: assist?.name ?? widget.playerName,
+                      portrait: assist == null ? widget.playerPortrait
+                          : assist.portrait.trim().isNotEmpty ? assist.portrait : assist.avatar,
                       width: playerWidth,
                       height: playerHeight,
                       isPlayer: true,
-                      approach: reduced ? 8 : _closeStrike ? approach : playerWidth * .22,
+                      approach: shots != null ? 0 : reduced ? 8 : _closeStrike ? approach : playerWidth * .22,
                       attack: _playerAttackController,
                       damage: _playerDamageController,
                       breath: _playerBreathController,
@@ -5789,14 +5639,14 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                       criticalHit: _playerDamageCritical,
                       entrance: _entranceController,
                     ),
-                  ),
+                  )),
                 ),
                 Positioned(
-                  right: enemyRight - cameraX * .34,
-                  bottom: enemyBottom + cameraY * .28,
+                  right: enemyRight - cameraX * .34 - enemyShift.dx,
+                  bottom: enemyBottom + cameraY * .28 - enemyShift.dy,
                   width: enemyWidth,
                   height: enemyHeight,
-                  child: Transform.scale(
+                  child: actor(true, Transform.scale(
                     scale: 1.0 + enemyAttack * .006 + impactPulse * .003,
                     alignment: Alignment.bottomCenter,
                     child: AnimatedSwitcher(
@@ -5808,7 +5658,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                         width: enemyWidth,
                         height: enemyHeight,
                         isPlayer: false,
-                        approach: reduced ? 8 : _enemyCasting && _activeSkillVfx != null ? enemyWidth * .22 : approach,
+                        approach: shots != null ? 0 : reduced ? 8 : _enemyCasting && _activeSkillVfx != null ? enemyWidth * .22 : approach,
                         attack: _enemyAttackController,
                         damage: _enemyDamageController,
                         breath: _enemyBreathController,
@@ -5817,14 +5667,15 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                         entrance: _entranceController,
                       ),
                     ),
-                  ),
+                  )),
                 ),
                 if (_activeSkillVfx != null)
                   _buildSkillVfxOverlay(
+                    Size(stageWidth, stageHeight),
                     Offset(playerLeft + playerWidth / 2 + cameraX * .82,
-                        stageHeight - playerBottom - playerHeight / 2),
+                        stageHeight - playerBottom - playerHeight / 2) + playerShift,
                     Offset(stageWidth - enemyRight - enemyWidth / 2 + cameraX * .34,
-                        stageHeight - enemyBottom - enemyHeight / 2),
+                        stageHeight - enemyBottom - enemyHeight / 2) + enemyShift,
                   ),
                 if (_canTargetEnemy)
                   Positioned(
@@ -5842,7 +5693,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                       ),
                     ),
                   ),
-                if (_playerVisibleStatuses.isNotEmpty)
+                if (shots == null && _playerVisibleStatuses.isNotEmpty)
                   Positioned(
                     left: math.max(0.0, playerLeft + cameraX * .82 - playerWidth * .12),
                     bottom: playerBottom + playerHeight + 3 + cameraY * .72,
@@ -5854,7 +5705,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                       ),
                     ),
                   ),
-                if (_enemyVisibleStatuses.isNotEmpty)
+                if (shots == null && _enemyVisibleStatuses.isNotEmpty)
                   Positioned(
                     right: math.max(0.0, enemyRight - cameraX * .34 - enemyWidth * .12),
                     bottom: enemyBottom + enemyHeight + 3 + cameraY * .28,
@@ -5871,9 +5722,9 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                   for (final enemy in [false, true])
                     Positioned(
                       left: (enemy ? stageWidth - enemyRight - enemyWidth * .55
-                          : playerLeft + playerWidth * .55) - 84,
+                          : playerLeft + playerWidth * .55) - 84 + (enemy ? enemyShift.dx : playerShift.dx),
                       bottom: (enemy ? enemyBottom + enemyHeight * .5
-                          : playerBottom + playerHeight * .5) - 84,
+                          : playerBottom + playerHeight * .5) - 84 - (enemy ? enemyShift.dy : playerShift.dy),
                       width: 168, height: 168,
                       child: IgnorePointer(child: RepaintBoundary(
                         child: CustomPaint(painter: _ContactSpark(
@@ -5881,6 +5732,19 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                           enemy ? _enemyDamageCritical : _playerDamageCritical, enemy)),
                       )),
                     ),
+              ],
+            );
+            return Stack(
+              fit: StackFit.expand,
+              clipBehavior: Clip.none,
+              children: [
+                if (shots == null) stage else pose.frame(
+                  cinema != null && _activeSkillVfxHit && !skill!.isSelfAction
+                      ? cinema.impact(stage, time, Size(stageWidth, stageHeight),
+                          (_enemyCasting ? playerHome : enemyHome) + pose.recoil,
+                          _enemyCasting, drawing!.cinemaAccent)
+                      : stage,
+                ),
                 _buildCombatFeedback(),
               ],
             );
@@ -5895,9 +5759,10 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       child: AnimatedBuilder(
         animation: _combatTextController,
         builder: (context, _) {
-          if (_combatText.isEmpty || _combatTextController.value <= 0) {
+          if (_combatText.isEmpty || _combatTextController.isCompleted || _combatTextController.value <= 0) {
             return const SizedBox.shrink();
           }
+          final miss = _combatText == 'MISS';
           final t = _combatTextController.value;
           final opacity = t < .62
               ? 1.0
@@ -5927,12 +5792,17 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                       fontWeight: _combatTextCritical
                           ? FontWeight.w900
                           : FontWeight.w800,
-                      fontStyle: _combatTextCritical
+                      fontStyle: _combatTextCritical || miss
                           ? FontStyle.italic
                           : FontStyle.normal,
-                      letterSpacing: _combatTextCritical ? -.45 : .5,
+                      letterSpacing: miss ? 2 : _combatTextCritical ? -.45 : .5,
                       height: .95,
-                      shadows: _combatTextCritical
+                      shadows: miss
+                          ? const [
+                              Shadow(color: Colors.black, blurRadius: 4),
+                              Shadow(color: Colors.black, offset: Offset(0, 2), blurRadius: 7),
+                            ]
+                          : _combatTextCritical
                           ? const <Shadow>[
                               Shadow(
                                 color: Color(0xB3000000),
@@ -5952,95 +5822,6 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     );
   }
 
- Widget _buildHistory({bool compact = false}) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final height = constraints.maxHeight.isFinite
-            ? constraints.maxHeight
-            : (compact ? 56.0 : 68.0);
-        final veryTight = height < 50;
-        final tight = compact || height < 66;
-        final showHeader = !veryTight;
-        final showMeta = !tight && height >= 76;
-        final statusLines = tight ? 1 : 2;
-
-        return Container(
-          margin: compact
-              ? const EdgeInsets.fromLTRB(2, 0, 2, 3)
-              : const EdgeInsets.fromLTRB(14, 0, 14, 5),
-          padding: EdgeInsets.fromLTRB(
-            compact ? 9 : 12,
-            veryTight ? 4 : (tight ? 5 : 7),
-            compact ? 9 : 12,
-            veryTight ? 4 : (tight ? 5 : 7),
-          ),
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              colors: <Color>[
-                Color(0x5509172A),
-                Color(0xA009172A),
-                Color(0xB409172A),
-                Color(0xA009172A),
-                Color(0x5509172A),
-              ],
-              stops: <double>[0, .16, .50, .84, 1],
-            ),
-          ),
-          clipBehavior: Clip.hardEdge,
-          child: ValueListenableBuilder<int>(
-            valueListenable: _logRevision,
-            builder: (context, _, __) {
-              if (_logs.isEmpty) return const SizedBox.shrink();
-              final latest = _logs.last;
-              if (veryTight) {
-                return Align(
-                  alignment: Alignment.centerLeft,
-                  child: _BattleCurrentStatus(
-                    entry: latest,
-                    compact: true,
-                    maxLines: 1,
-                    showMeta: false,
-                  ),
-                );
-              }
-
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  if (showHeader)
-                    Row(
-                      children: <Widget>[
-                        Text(
-                          _canAct ? '你的回合' : '行动中',
-                          style: TextStyle(
-                            color: _BattleColors.accent,
-                            fontSize: tight ? 8.2 : 8.8,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.4,
-                            height: 1,
-                          ),
-                        ),
-                      ],
-                    ),
-                  SizedBox(height: tight ? 3 : 5),
-                  _BattleCurrentStatus(
-                    entry: latest,
-                    compact: tight,
-                    maxLines: statusLines,
-                    showMeta: showMeta,
-                  ),
-                ],
-              );
-            },
-          ),
-        );
-      },
-    );
-  }
 
   void _handleConfirm() {
     if (!_canAct) return;
@@ -6080,7 +5861,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     bool vertical = false,
     bool dense = false,
   }) {
-    final avatarSize = dense ? 40.0 : (large ? 52.0 : 46.0);
+    final avatarSize = large ? 52.0 : 48.0;
     return Flex(
       direction: vertical ? Axis.vertical : Axis.horizontal,
       mainAxisSize: MainAxisSize.min,
@@ -6092,18 +5873,16 @@ class _YoranBattlePageState extends State<YoranBattlePage>
             .where((skill) => !_usedCompanionSkillIds.contains(skill.id))
             .length;
         final allUsed = remaining == 0;
-        // 与角色页左侧头像轨保持一致：立绘优先，头像兜底。
-        final source = companion.portrait.trim().isNotEmpty
-            ? companion.portrait.trim()
-            : companion.avatar.trim();
+        final hasAvatar = companion.avatar.trim().isNotEmpty;
+        final source = hasAvatar ? companion.avatar.trim() : companion.portrait.trim();
         final fallback = Center(
           child: Text(
             companion.name.isEmpty
                 ? '?'
                 : String.fromCharCode(companion.name.runes.first),
             style: TextStyle(
-              color: allUsed ? Colors.white30 : _BattleColors.energy,
-              fontSize: dense ? 10.5 : 12,
+              color: Colors.white,
+              fontSize: 16,
               fontWeight: FontWeight.w900,
             ),
           ),
@@ -6111,7 +5890,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         return Padding(
           padding: EdgeInsets.symmetric(
             horizontal: vertical ? 0 : 2,
-            vertical: vertical ? (dense ? 2 : 3) : 0,
+            vertical: vertical ? 5 : 0,
           ),
           child: Tooltip(
             message: _companionAssistUsedThisRound && !allUsed
@@ -6131,23 +5910,18 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                   height: avatarSize,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
+                    color: const Color(0xff222931),
                     border: Border.all(
-                      color: selected
-                          ? Colors.white.withOpacity(.94)
-                          : Colors.white.withOpacity(allUsed ? .08 : .18),
-                      width: selected ? 1.7 : .7,
+                      color: selected ? Colors.white : allUsed ? Colors.white38 : const Color(0xe6f1efe9),
+                      width: selected ? 2.4 : 1.35,
                     ),
-                    boxShadow: selected
-                        ? <BoxShadow>[
-                            BoxShadow(
-                              color: Colors.white.withOpacity(.16),
-                              blurRadius: 10,
-                              spreadRadius: 1,
-                            ),
-                          ]
-                        : const <BoxShadow>[],
+                    boxShadow: [
+                      const BoxShadow(color: Color(0xe0101318), spreadRadius: 1.45),
+                      const BoxShadow(color: Colors.black54, blurRadius: 7, offset: Offset(0, 2)),
+                      if (selected) const BoxShadow(color: Colors.white38, blurRadius: 9, spreadRadius: 2),
+                    ],
                   ),
-                  padding: const EdgeInsets.all(1.5),
+                  padding: EdgeInsets.all(selected ? 1 : 2),
                   child: Stack(
                     fit: StackFit.expand,
                     clipBehavior: Clip.none,
@@ -6158,32 +5932,30 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                             ? fallback
                             : ClipOval(
                                 child: Transform.scale(
-                                  // 完全照角色页左侧头像轨：顶部对齐并放大 1.42 倍，
-                                  // 让圆形头像稳定显示头部和肩部。
-                                  scale: 1.42,
+                                  scale: hasAvatar ? 1 : 1.42,
                                   alignment: Alignment.topCenter,
                                   child: _BattleImage(
                                     source: source,
                                     fallback: fallback,
                                     logicalWidth: avatarSize,
                                     maxCacheWidth:
-                                        dense ? 160 : (large ? 208 : 184),
+                                        large ? 208 : 192,
                                     fit: BoxFit.cover,
-                                    alignment: Alignment.topCenter,
+                                    alignment: hasAvatar ? Alignment.center : Alignment.topCenter,
                                   ),
                                 ),
                               ),
                       ),
                       if (_companionAssistUsedThisRound && !allUsed)
                         Positioned(
-                          right: -1,
+                          right: -3,
                           top: -1,
                           child: Container(
-                            width: dense ? 11 : 13,
-                            height: dense ? 11 : 13,
+                            width: 16,
+                            height: 16,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: const Color(0xD90B0C0E),
+                              color: const Color(0xff10151a),
                               shape: BoxShape.circle,
                               border: Border.all(
                                 color: Colors.white.withOpacity(.34),
@@ -6198,20 +5970,20 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                           ),
                         ),
                       Positioned(
-                        right: -1,
-                        bottom: -1,
+                        right: -3,
+                        bottom: -3,
                         child: Container(
                           constraints: BoxConstraints(
-                            minWidth: dense ? 11 : 13,
-                            minHeight: dense ? 11 : 13,
+                            minWidth: 16,
+                            minHeight: 16,
                           ),
                           alignment: Alignment.center,
                           padding: const EdgeInsets.symmetric(horizontal: 2),
                           decoration: BoxDecoration(
-                            color: const Color(0xD90B0C0E),
+                            color: const Color(0xff10151a),
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
-                              color: Colors.white.withOpacity(.20),
+                              color: Colors.white60,
                               width: .5,
                             ),
                           ),
@@ -6221,7 +5993,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                               color: allUsed
                                   ? Colors.white38
                                   : Colors.white.withOpacity(.90),
-                              fontSize: dense ? 6.7 : 7.5,
+                              fontSize: 10,
                               height: 1,
                               fontWeight: FontWeight.w900,
                             ),
@@ -6258,7 +6030,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
-      opacity: visible ? 1 : .42,
+      opacity: visible ? 1 : _activeSkillVfx != null ? 0 : .38,
       child: IgnorePointer(
         ignoring: !visible,
         child: child,
@@ -6266,55 +6038,64 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     );
   }
 
+
+  bool get _hasSelection => switch (_activeCategory) {
+    _BattleCommandCategory.items => _selectedItemId != null,
+    _BattleCommandCategory.companions => _selectedCompanionSkillId != null,
+    _BattleCommandCategory.skills => _selectedSkillName != null,
+    null => false,
+  };
+
+  String get _commandLabel => switch (_activeCategory) {
+    _BattleCommandCategory.items => '使用',
+    _BattleCommandCategory.companions => '援助',
+    _ => '施放',
+  };
+
+  bool get _basicReady => _activeCategory == _BattleCommandCategory.skills &&
+      _selectedSkillName == null && _canUseSkill('普通攻击');
+
+  bool get _canTargetEnemy =>
+      _activeCategory == _BattleCommandCategory.skills &&
+      _draggingSkillName == null &&
+      (_basicReady || (_canConfirmCurrentSelection() &&
+          !_skillFor(_selectedSkillName!).isSelfAction));
+
+  void _executeCommand() {
+    if (!_canAct) return;
+    if (_basicReady) {
+      unawaited(_useSkill('普通攻击'));
+    } else if (_canConfirmCurrentSelection()) {
+      _handleConfirm();
+    }
+  }
+
   Widget _buildLandscapeRailButton({
     required String label,
+    required _CommandMark icon,
     required bool selected,
     required bool veryShort,
     required VoidCallback? onTap,
-    bool emphasized = false,
   }) {
-    final enabled = onTap != null;
-    final light = selected || emphasized;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        curve: Curves.easeOutCubic,
-        width: double.infinity,
-        height: veryShort ? 31 : 35,
-        padding: EdgeInsets.symmetric(horizontal: veryShort ? 5 : 7),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(10),
-          color: light
-              ? _BattleColors.accent.withOpacity(enabled ? 1 : .30)
-              : const Color(0xD1101C2A),
-          border: Border.all(
-            color: light
-                ? _BattleColors.accent.withOpacity(enabled ? .88 : .28)
-                : Colors.white.withOpacity(enabled ? .18 : .07),
-            width: .8,
+    final ink = selected ? const Color(0xff17191c) : Colors.white;
+    return Semantics(
+      button: true, selected: selected,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          height: veryShort ? 33 : 42,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(9),
+            color: selected ? _BattleColors.text : const Color(0x9610161b),
+            border: Border.all(color: selected ? Colors.white70 : Colors.white24, width: .7),
           ),
-        ),
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: light
-                      ? const Color(0xFF0B0C0E).withOpacity(enabled ? 1 : .34)
-                      : Colors.white.withOpacity(enabled ? .78 : .24),
-                  fontSize: veryShort ? 11.0 : 12.5,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: .3,
-                ),
-              ),
-            ),
-          ],
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            _CommandGlyph(icon, color: ink, size: veryShort ? 19 : 22),
+            const SizedBox(width: 5),
+            Text(label, style: TextStyle(color: ink, fontFamily: "NovelMiSans", fontSize: veryShort ? 11 : 13, fontWeight: FontWeight.w600)),
+          ]),
         ),
       ),
     );
@@ -6325,7 +6106,6 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     final isCompanions = _activeCategory == _BattleCommandCategory.companions;
     final isSkills = !isItems && !isCompanions;
 
-    // 直接返回 Padding，去掉了外层的 DecoratedBox 及其黑色渐变遮罩
     return Padding(
       padding: EdgeInsets.fromLTRB(
         veryShort ? 4 : 5,
@@ -6338,24 +6118,27 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         children: <Widget>[
           _buildLandscapeRailButton(
             label: '行动',
+            icon: _CommandMark.action,
             selected: isSkills,
             veryShort: veryShort,
             onTap: _canAct
                 ? () => _toggleCategory(_BattleCommandCategory.skills)
                 : null,
           ),
-          SizedBox(height: veryShort ? 5 : 6),
+          SizedBox(height: veryShort ? 6 : 8),
           _buildLandscapeRailButton(
             label: '道具',
+            icon: _CommandMark.items,
             selected: isItems,
             veryShort: veryShort,
             onTap: _canAct
                 ? () => _toggleCategory(_BattleCommandCategory.items)
                 : null,
           ),
-          SizedBox(height: veryShort ? 5 : 6),
+          SizedBox(height: veryShort ? 6 : 8),
           _buildLandscapeRailButton(
             label: '逃跑',
+            icon: _CommandMark.retreat,
             selected: false,
             veryShort: veryShort,
             onTap: _canAct ? () => unawaited(_confirmEscape()) : null,
@@ -6368,7 +6151,6 @@ class _YoranBattlePageState extends State<YoranBattlePage>
   Widget _buildLandscapeCompanionRail({required bool veryShort}) {
     if (_battleCompanions.isEmpty) return const SizedBox.shrink();
     
-    // 直接返回 Padding，去掉了外层的 DecoratedBox 及其黑色渐变遮罩
     return Padding(
       padding: EdgeInsets.fromLTRB(
         veryShort ? 4 : 6,
@@ -6377,18 +6159,20 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         veryShort ? 5 : 7,
       ),
       child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
           Text(
             '援助',
             style: TextStyle(
-              color: Colors.white.withOpacity(.48),
-              fontSize: veryShort ? 8.0 : 8.7,
+              color: Colors.white,
+              shadows: const [Shadow(color: Colors.black, blurRadius: 4)],
+              fontSize: veryShort ? 10 : 11,
               fontWeight: FontWeight.w800,
               letterSpacing: 1.5,
             ),
           ),
           SizedBox(height: veryShort ? 3 : 5),
-          Expanded(
+          Flexible(
             child: SingleChildScrollView(
               physics: const BouncingScrollPhysics(),
               child: Center(
@@ -6408,31 +6192,24 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     final isItems = _activeCategory == _BattleCommandCategory.items;
     final isCompanions = _activeCategory == _BattleCommandCategory.companions;
 
-    String title = '技能卡';
-    String detail = '轻点查看，重复点击或上滑施放';
-    // 🎨 优化 1：替换掉原本的“三个星星”，使用代表卡牌的 style_rounded 或战斗的 flash_on_rounded
-    IconData icon = Icons.style_rounded; 
-
+    String title = '';
+    String detail = '点击敌人普攻   ·   上滑技能卡施放';
     if (isItems) {
-      icon = Icons.inventory_2_outlined;
       title = '道具';
       final selected = _selectedItemId == null
           ? null
           : _battleItemById(_selectedItemId!);
       detail = selected == null
-          ? '选择道具后点击右侧确认'
+          ? '选择要使用的道具'
           : '${selected.name} · ${selected.effectLabel}';
     } else if (isCompanions) {
-      icon = _companionAssistUsedThisRound
-          ? Icons.schedule_rounded
-          : Icons.person_add_alt_1_rounded;
       final selected = _selectedCompanionSkill();
-      title = selected?.value.name ?? '角色援助';
+      title = selected?.value.name ?? _currentSupport?.name ?? '角色援助';
       detail = selected != null
           ? selected.value.detail
           : (_companionAssistUsedThisRound
               ? '本回合援助已使用 · 下一回合恢复'
-              : '从右侧选择角色，再选择援助技能');
+              : '点击查看技能，或上滑释放援助');
     } else if (_selectedSkillName != null) {
       for (final skill in _availableSkills) {
         if (skill.name == _selectedSkillName) {
@@ -6443,174 +6220,65 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       }
     }
 
-    return Container(
-      margin: EdgeInsets.symmetric(horizontal: veryShort ? 6 : 10),
-      padding: EdgeInsets.symmetric(
-        horizontal: veryShort ? 8 : 10,
-        vertical: veryShort ? 4 : 5,
-      ),
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(.24),
-        border: Border(
-          top: BorderSide(color: Colors.white.withOpacity(.09), width: .7),
+    return Center(
+      child: Container(
+        padding: EdgeInsets.symmetric(vertical: _hasSelection ? 1 : 4).copyWith(left: 14, right: _hasSelection ? 2 : 14),
+        decoration: BoxDecoration(
+          color: const Color(0x88101519),
+          border: Border.all(color: Colors.white12, width: .6),
+          borderRadius: BorderRadius.circular(22),
         ),
-      ),
-      child: Row(
-        children: <Widget>[
-          // 🎨 优化 2：为图标增加一个精致的微透底板，提升游戏UI质感
-          Container(
-            padding: EdgeInsets.all(veryShort ? 3 : 4),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(.06),
-              border: Border.all(
-                color: Colors.white.withOpacity(.12),
-                width: 0.8,
-              ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (title.isNotEmpty) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 104),
+              child: Text(title, overflow: TextOverflow.ellipsis, maxLines: 1,
+                style: TextStyle(color: Colors.white, fontSize: veryShort ? 11 : 13, fontWeight: FontWeight.w700)),
             ),
-            child: Icon(
-              icon,
-              size: veryShort ? 12 : 14,
-              color: Colors.white.withOpacity(.85),
-            ),
-          ),
-          const SizedBox(width: 8),
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: veryShort ? 90 : 116),
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.white.withOpacity(.92),
-                fontSize: veryShort ? 9.5 : 10.2,
-                fontWeight: FontWeight.w900,
-                letterSpacing: .25,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            width: 1,
-            height: veryShort ? 12 : 14,
-            color: Colors.white.withOpacity(.12),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              detail,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.white.withOpacity(.62),
-                fontSize: veryShort ? 8.5 : 9.2,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
+            const SizedBox(width: 10),
+          ],
+          Flexible(child: Text(detail, overflow: TextOverflow.ellipsis, maxLines: 1,
+            style: TextStyle(color: Colors.white.withValues(alpha: .83), fontSize: veryShort ? 10 : 12))),
+          if (_hasSelection) ...[
+            const SizedBox(width: 10),
+            _selectionButton(compact: veryShort),
+          ],
+        ]),
       ),
     );
   }
 
-  // A free basic attack is always available in the skills tray. An unusable
-  // selection stays disabled instead of falling through to a different move.
-  bool get _basicReady => _activeCategory == _BattleCommandCategory.skills &&
-      _selectedSkillName == null && _canUseSkill('普通攻击');
-
-  bool get _canTargetEnemy =>
-      _activeCategory == _BattleCommandCategory.skills &&
-      _draggingSkillName == null &&
-      (_basicReady || (_canConfirmCurrentSelection() &&
-          !_skillFor(_selectedSkillName!).isSelfAction));
-
-  void _executeCommand() {
-    if (!_canAct) return;
-    if (_basicReady) {
-      unawaited(_useSkill('普通攻击'));
-    } else if (_canConfirmCurrentSelection()) {
-      _handleConfirm();
-    }
-  }
-
-  Widget _commandButton({required bool enabled, required bool compact}) {
-    final basic = _basicReady;
-    final ready = basic || enabled;
-    final label = switch (_activeCategory) {
-      _BattleCommandCategory.items => '使用',
-      _BattleCommandCategory.companions => '援助',
-      _ => _selectedSkillName == null || _selectedSkillName == '普通攻击' ? '普攻' : '施放',
-    };
+  Widget _selectionButton({required bool compact}) {
     return FilledButton(
       key: const ValueKey('battle-primary-action'),
-      onPressed: ready ? _executeCommand : null,
+      onPressed: _canConfirmCurrentSelection() ? _executeCommand : null,
       style: FilledButton.styleFrom(
-        minimumSize: Size(compact ? 60 : 84, compact ? 46 : 42),
+        minimumSize: Size(compact ? 52 : 64, compact ? 24 : 30),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 16),
-        backgroundColor: _BattleColors.accent,
-        disabledBackgroundColor: const Color(0xff303946),
-        foregroundColor: const Color(0xff271B13),
-        disabledForegroundColor: _BattleColors.mutedLight,
-        elevation: ready ? 6 : 0,
-        shadowColor: const Color(0x80583214),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        backgroundColor: _BattleColors.text,
+        foregroundColor: const Color(0xff141719),
+        disabledForegroundColor: Colors.white60,
+        disabledBackgroundColor: Colors.white12,
+        textStyle: const TextStyle(fontFamily: 'NovelMiSans', fontSize: 12, fontWeight: FontWeight.w700),
       ),
-      child: Text(label, style: const TextStyle(fontSize: 15,
-          fontWeight: FontWeight.w900, letterSpacing: 1.4)),
+      child: Text(_commandLabel),
     );
   }
 
-  Widget _buildLandscapeCenterTray({required bool veryShort}) {
+  Widget _buildLandscapeCenterTray({required bool veryShort, required bool compact}) {
     final isItems = _activeCategory == _BattleCommandCategory.items;
     final isCompanions = _activeCategory == _BattleCommandCategory.companions;
-    final canConfirm = _canConfirmCurrentSelection();
-    final content = isItems
-        ? _buildItemCards(compact: true)
-        : isCompanions
-            ? _buildCompanionCards(compact: true)
-            : _buildSkillCards(compact: true);
-
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[
-            Color(0x32081120),
-            Color(0xA8091827),
-            Color(0xF009111E),
-          ],
-          stops: <double>[0, .28, 1],
-        ),
+    return Column(children: [
+      SizedBox(
+        height: veryShort ? 28 : 36,
+        child: _buildLandscapeActionSummary(veryShort: veryShort),
       ),
-      child: Column(
-        children: <Widget>[
-          SizedBox(
-            height: veryShort ? 28 : 32,
-            child: _buildLandscapeActionSummary(veryShort: veryShort),
-          ),
-          Expanded(
-            child: Row(
-              children: <Widget>[
-                Expanded(child: content),
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    veryShort ? 4 : 6,
-                    veryShort ? 4 : 6,
-                    veryShort ? 7 : 10,
-                    veryShort ? 4 : 7,
-                  ),
-                  child: _commandButton(
-                    compact: true,
-                    enabled: canConfirm,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+      Expanded(child: isItems
+        ? _itemOrders(true)
+        : isCompanions ? _assistHand(compact)
+        : _buildSkillCards(compact: compact)),
+    ]);
   }
 
   Widget _buildControls({required bool compact, bool landscape = false}) {
@@ -6631,20 +6299,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       }
     }
 
-    bool canConfirm = false;
-    if (isSkills && _selectedSkillName != null) {
-      canConfirm = _canAct && _canUseSkill(_selectedSkillName!);
-    } else if (isItems) {
-      canConfirm = _canAct &&
-          _selectedItemId != null &&
-          _canUseItem(_selectedItemId!);
-    } else if (isCompanions) {
-      final selected = _selectedCompanionSkill();
-      canConfirm = _canAct &&
-          !_companionAssistUsedThisRound &&
-          selected != null &&
-          !_usedCompanionSkillIds.contains(selected.value.id);
-    }
+
 
     return Container(
       width: double.infinity,
@@ -6653,10 +6308,10 @@ class _YoranBattlePageState extends State<YoranBattlePage>
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: <Color>[
-            Color(0x32081120),
-            Color(0xA8081423),
-            Color(0xE80B1626),
-            Color(0xFF09111E),
+            Color(0x00080A0C),
+            Color(0x18080A0C),
+            Color(0x52080A0C),
+            Color(0xA6080A0C),
           ],
           stops: <double>[0, .20, .60, 1],
         ),
@@ -6686,7 +6341,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                         children: <Widget>[
                           _buildMenuTab(
                             label: '行动',
-                            symbol: '01',
+                            symbol: _CommandMark.action,
                             isSelected: isSkills,
                             large: landscape,
                             onTap: () {
@@ -6698,7 +6353,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                           const SizedBox(width: 6),
                           _buildMenuTab(
                             label: '道具',
-                            symbol: '02',
+                            symbol: _CommandMark.items,
                             isSelected: isItems,
                             large: landscape,
                             onTap: () {
@@ -6718,8 +6373,10 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                _commandButton(enabled: canConfirm, compact: false),
+                if (_hasSelection) ...[
+                  const SizedBox(width: 8),
+                  _selectionButton(compact: false),
+                ],
               ],
             ),
           ),
@@ -6794,10 +6451,8 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                       ),
                     )
                   : selectedSkill == null
-                      ? Center(
+                      ? const SizedBox.expand(
                           key: ValueKey<String>('skill-detail-empty'),
-                          child: Text(isItems ? '选择本回合要使用的道具' : '点对手普攻，选卡后再点或上滑施放',
-                            style: const TextStyle(color: _BattleColors.mutedLight, fontSize: 12)),
                         )
                       : Container(
                           key: ValueKey<String>('skill-detail-${selectedSkill.name}'),
@@ -6868,10 +6523,10 @@ class _YoranBattlePageState extends State<YoranBattlePage>
           SizedBox(
             height: compact ? 142 : 148,
             child: isSkills
-                ? _buildSkillCards()
+                ? _buildSkillCards(compact: true, portrait: true)
                 : isItems
-                    ? _buildItemCards()
-                    : _buildCompanionCards(),
+                    ? _itemOrders(compact)
+                    : _assistHand(true),
           ),
         ],
       ),
@@ -6880,7 +6535,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
 
   Widget _buildMenuTab({
     required String label,
-    required String symbol,
+    required _CommandMark symbol,
     required bool isSelected,
     required VoidCallback onTap,
     bool large = false,
@@ -6892,16 +6547,16 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         duration: const Duration(milliseconds: 150),
         curve: Curves.easeOutCubic,
         height: large ? 42 : 36,
-        padding: EdgeInsets.symmetric(horizontal: large ? 15 : 11),
+        padding: EdgeInsets.symmetric(horizontal: large ? 10 : 6),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(12),
           color: isSelected
-              ? _BattleColors.accent
+              ? const Color(0xFFF0EEE8)
               : Colors.white.withOpacity(.025),
           border: Border.all(
             color: isSelected
-                ? _BattleColors.accent
+                ? const Color(0xFFF0EEE8)
                 : Colors.white.withOpacity(.24),
             width: isSelected ? .9 : 1.0,
           ),
@@ -6909,19 +6564,8 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(
-              symbol,
-              style: TextStyle(
-                color: isSelected
-                    ? const Color(0xFF0B0C0E)
-                    : Colors.white.withOpacity(.52),
-                fontSize: large ? 9.6 : 8.5,
-                height: 1,
-                fontWeight: FontWeight.w900,
-                letterSpacing: .3,
-              ),
-            ),
-            const SizedBox(width: 6),
+            _CommandGlyph(symbol, color: isSelected ? const Color(0xff15191c) : Colors.white, size: 20),
+            const SizedBox(width: 3),
             Text(
               label,
               style: TextStyle(
@@ -6951,10 +6595,10 @@ class _YoranBattlePageState extends State<YoranBattlePage>
           duration: const Duration(milliseconds: 150),
           curve: Curves.easeOutCubic,
           height: large ? 42 : 36,
-          padding: EdgeInsets.symmetric(horizontal: large ? 15 : 11),
+          padding: EdgeInsets.symmetric(horizontal: large ? 10 : 6),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(12),
             color: Colors.white.withOpacity(.025),
             border: Border.all(
               color: Colors.white.withOpacity(.24),
@@ -6964,17 +6608,8 @@ class _YoranBattlePageState extends State<YoranBattlePage>
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(
-                '03',
-                style: TextStyle(
-                  color: Colors.white.withOpacity(.52),
-                  fontSize: large ? 9.6 : 8.5,
-                  height: 1,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: .3,
-                ),
-              ),
-              const SizedBox(width: 6),
+              const _CommandGlyph(_CommandMark.retreat, color: Colors.white, size: 20),
+              const SizedBox(width: 3),
               Text(
                 '逃跑',
                 style: TextStyle(
@@ -7086,7 +6721,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     if (rewards.isEmpty) {
       return Text(
         '本场没有额外战利品',
-        style: TextStyle(color: Colors.white.withOpacity(.42), fontSize: 11.5),
+        style: TextStyle(color: Colors.white70, fontSize: 13),
       );
     }
     return Column(
@@ -7095,8 +6730,8 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         Text(
           '获得奖励',
           style: TextStyle(
-            color: Colors.white.withOpacity(.48),
-            fontSize: 10,
+            color: Colors.white70,
+            fontSize: 12,
             letterSpacing: 1.6,
           ),
         ),
@@ -7111,7 +6746,8 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(.035),
+        color: Colors.white.withOpacity(.07),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: Colors.white.withOpacity(.08), width: .7),
       ),
       child: Row(
@@ -7119,11 +6755,11 @@ class _YoranBattlePageState extends State<YoranBattlePage>
           Icon(icon, size: 15, color: _BattleColors.accent),
           const SizedBox(width: 9),
           Expanded(
-            child: Text(name, style: const TextStyle(color: Colors.white, fontSize: 11.5)),
+            child: Text(name, style: const TextStyle(color: Colors.white, fontSize: 13)),
           ),
           Text(
             trailing,
-            style: TextStyle(color: Colors.white.withOpacity(.50), fontSize: 10.5),
+            style: TextStyle(color: Colors.white70, fontSize: 12),
           ),
         ],
       ),
@@ -7149,7 +6785,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
             child: Center(
               child: Transform.translate(
                 offset: Offset(0, 12 * (1 - value)),
-                child: child,
+                child: SingleChildScrollView(child:child),
               ),
             ),
           ),
@@ -7159,9 +6795,9 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         width: 340,
         padding: const EdgeInsets.fromLTRB(22, 23, 22, 18),
         decoration: BoxDecoration(
-          color: const Color(0xFF0D0E10),
+          color: const Color(0xee0b1318),
           border: Border.all(
-            color: Colors.white.withOpacity(.13),
+            color: _BattleColors.accent.withValues(alpha:.36),
             width: .8,
           ),
           boxShadow: const <BoxShadow>[
@@ -7175,7 +6811,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Container(width: 28, height: 2, color: _BattleColors.text),
+            Text('第 $_round 回合',style:const TextStyle(color:_BattleColors.accent,letterSpacing:2,fontSize:12)),
             const SizedBox(height: 12),
             Text(
               title,
@@ -7316,29 +6952,17 @@ class _YoranBattlePageState extends State<YoranBattlePage>
 }
 
 class _BattleColors {
-  static const Color background = Color(0xFF09121F);
-  static const Color surface = Color(0xFF121F30);
-  static const Color surfaceStrong = Color(0xFF151619);
-  static const Color surfaceElevated = Color(0xFF1C2B40);
-  static const Color controlSurface = Color(0xFF0A0B0D);
-  static const Color inputSurface = Color(0xFF1A1B1E);
+  static const Color background = Color(0xFF08090B);
 
-  static const Color border = Color(0x18FFFFFF);
   static const Color borderBright = Color(0x32FFFFFF);
-  static const Color accentBorder = Color(0x66FFFFFF);
-  static const Color enemyBorder = Color(0x33B97A7A);
 
   static const Color text = Color(0xFFF1EFE9);
-  static const Color mutedLight = Color(0xFFB9C8DA);
-  static const Color muted = Color(0xFF92A4B9);
 
-  // Warm actions, cool resources, coral opponent.
-  static const Color accent = Color(0xFFFFD68A);
-  static const Color accentSoft = Color(0x28FFD68A);
-  static const Color player = Color(0xFF68E3C8);
-  static const Color energy = Color(0xFF81BDFF);
-  static const Color warning = Color(0xFFC6AE7A);
-  static const Color enemy = Color(0xFFFF807A);
+  // 白色调承担交互强调，玩家与能量仅保留轻微灰青层次。
+  static const Color accent = Color(0xFFE7E4DC);
+  static const Color player = Color(0xFFA7B6AC);
+  static const Color energy = Color(0xFF91A3B0);
+  static const Color enemy = Color(0xFFB97A7A);
 }
 
 /// 统一战斗页图片加载策略。图片只按当前显示宽度解码，避免手机浏览器
@@ -7407,16 +7031,12 @@ class _BattleSceneBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final path = image.trim();
-    final fallback = const DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[
-            Color(0xFF13233B),
-            Color(0xFF0B1423),
-          ],
-        ),
+    final fallback = RepaintBoundary(
+      child: Image.asset(
+        'assets/images/novel/duel_court.png',
+        fit: BoxFit.cover,
+        alignment: const Alignment(.12, 0),
+        errorBuilder: (_, _, _) => const ColoredBox(color: Color(0xff13212b)),
       ),
     );
     if (path.isEmpty) return fallback;
@@ -7578,296 +7198,6 @@ class _BattleEffectStatusBadge extends StatelessWidget {
   }
 }
 
-class _BattleStatusBar extends StatelessWidget {
-  const _BattleStatusBar({
-    required this.name,
-    required this.portrait,
-    required this.hp,
-    required this.maxHp,
-    required this.qi,
-    required this.maxQi,
-    this.alignEnd = false,
-    this.enemyIndex,
-    this.enemyCount = 0,
-    required this.damageAnimation,
-    this.healAnimation,
-    this.isGuarding = false,
-    // 保留旧版本字段，避免 Flutter hot reload 因 const 类字段被移除而拒绝重载。
-    // 当前头像构图已统一，不再依赖该字段。
-    this.imageIsPortraitFallback = false,
-  });
-
-  final String name;
-  final String portrait;
-  final int hp;
-  final int maxHp;
-  final int qi;
-  final int maxQi;
-  final bool alignEnd;
-  final int? enemyIndex;
-  final int enemyCount;
-  final Animation<double> damageAnimation;
-  final Animation<double>? healAnimation;
-  final bool isGuarding;
-  final bool imageIsPortraitFallback;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: damageAnimation,
-      builder: (context, child) {
-        final progress = (hp / maxHp).clamp(0.0, 1.0).toDouble();
-        final qiProgress = (qi / maxQi).clamp(0.0, 1.0).toDouble();
-        final sideColor = alignEnd ? _BattleColors.enemy : _BattleColors.player;
-        final hpColor = progress <= .25 ? const Color(0xffff605e) : sideColor;
-
-        final damageWave = math.sin(damageAnimation.value * math.pi * 6) *
-            (1 - damageAnimation.value);
-        final shakeOffset = damageWave * 3.0;
-        final flashOpacity =
-            (math.sin(damageAnimation.value * math.pi).clamp(0.0, 1.0) * .18)
-                .toDouble();
-        final avatarFallback = Center(
-          child: Text(
-            name.isNotEmpty ? String.fromCharCode(name.runes.first) : '?',
-            style: TextStyle(
-              color: sideColor,
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        );
-
-        // HUD 小头像与角色页左侧头像轨使用同一套构图：
-        // 圆形裁切 + 顶部对齐 + 1.42 倍放大 + cover，只保留头肩区域。
-        Widget avatarWidget = Container(
-          width: 40, height: 40,
-          decoration: BoxDecoration(shape: BoxShape.circle,
-            color: const Color(0xAA101827),border: Border.all(color: sideColor,width: 1.3)),
-          padding: const EdgeInsets.all(2),
-          child: portrait.isNotEmpty
-              ? ClipOval(
-                  child: Transform.scale(
-                    scale: 1.42,
-                    alignment: Alignment.topCenter,
-                    child: _BattleImage(
-                      source: portrait,
-                      fallback: avatarFallback,
-                      logicalWidth: 42,
-                      maxCacheWidth: 168,
-                      fit: BoxFit.cover,
-                      alignment: Alignment.topCenter,
-                    ),
-                  ),
-                )
-              : avatarFallback,
-        );
-
-        Widget infoWidget = Expanded(
-          child: Column(
-            crossAxisAlignment:
-                alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Row(
-                mainAxisAlignment:
-                    alignEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
-                children: <Widget>[
-                  if (!alignEnd)
-                    Container(
-                      width: 4,
-                      height: 4,
-                      margin: const EdgeInsets.only(right: 6),
-                      decoration: BoxDecoration(
-                        color: sideColor,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  Flexible(
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: _BattleColors.text,
-                        fontSize: 12.5,
-                        height: 1,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: .8,
-                      ),
-                    ),
-                  ),
-                  if (alignEnd)
-                    Container(
-                      width: 4,
-                      height: 4,
-                      margin: const EdgeInsets.only(left: 6),
-                      decoration: BoxDecoration(
-                        color: sideColor,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              SizedBox(
-                height: 8,
-                child: LayoutBuilder(
-                  builder: (context, constraints) => Stack(
-                    alignment:
-                        alignEnd ? Alignment.centerRight : Alignment.centerLeft,
-                    children: <Widget>[
-                      Container(
-                        width: constraints.maxWidth,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(.62),
-                          border: Border.all(
-                            color: Colors.white.withOpacity(.055),
-                            width: .6,
-                          ),
-                        ),
-                      ),
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 430),
-                        curve: const Interval(.25, 1, curve: Curves.easeOutCubic),
-                        width: constraints.maxWidth * progress,
-                        color: _BattleColors.accent,
-                      ),
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 105),
-                        curve: Curves.easeOutCubic,
-                        width: constraints.maxWidth * progress,
-                        decoration: BoxDecoration(
-                          color: hpColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 3),
-              SizedBox(
-                height: 3,
-                child: LayoutBuilder(
-                  builder: (context, constraints) => Stack(
-                    alignment:
-                        alignEnd ? Alignment.centerRight : Alignment.centerLeft,
-                    children: <Widget>[
-                      Container(
-                        width: constraints.maxWidth,
-                        color: Colors.white.withOpacity(.09),
-                      ),
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 105),
-                        curve: Curves.easeOutCubic,
-                        width: constraints.maxWidth * qiProgress,
-                        color: _BattleColors.energy.withOpacity(.96),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 3),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text('$hp / $maxHp    SP $qi',
-                  style: const TextStyle(fontSize: 10, height: 1,
-                    fontWeight: FontWeight.w700, color: _BattleColors.text,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                    shadows: [Shadow(blurRadius: 3, color: Colors.black)])),
-              ),
-              if (enemyIndex != null && enemyCount > 1) ...<Widget>[
-                const SizedBox(height: 3),
-                _EnemyRosterIndicator(
-                  currentIndex: enemyIndex!,
-                  count: enemyCount,
-                ),
-              ],
-            ],
-          ),
-        );
-
-        Widget content = Row(
-          mainAxisAlignment:
-              alignEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
-
-          children: alignEnd
-              ? <Widget>[infoWidget, const SizedBox(width: 7), avatarWidget]
-              : <Widget>[avatarWidget, const SizedBox(width: 7), infoWidget],
-        );
-
-        if (flashOpacity > 0) {
-          content = ColorFiltered(
-            colorFilter: ColorFilter.mode(
-              _BattleColors.enemy.withOpacity(flashOpacity),
-              BlendMode.srcATop,
-            ),
-            child: content,
-          );
-        }
-
-        return Transform.translate(
-          offset: Offset(shakeOffset, 0),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-            child: content,
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _EnemyRosterIndicator extends StatelessWidget {
-  const _EnemyRosterIndicator({
-    required this.currentIndex,
-    required this.count,
-  });
-
-  final int currentIndex;
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: List<Widget>.generate(count.clamp(0, 5).toInt(), (index) {
-        final defeated = index < currentIndex;
-        final current = index == currentIndex;
-        return Padding(
-          padding: const EdgeInsets.only(left: 4),
-          child: Transform(
-            alignment: Alignment.center,
-            transform: Matrix4.skewX(-.38),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 280),
-              width: 14,
-              height: 5,
-              decoration: BoxDecoration(
-                color: defeated
-                    ? const Color(0x0DFFFFFF)
-                    : _BattleColors.enemy.withOpacity(current ? 1 : .62),
-                border: Border.all(
-                  color: defeated
-                      ? const Color(0x24FFFFFF)
-                      : current
-                          ? const Color(0xE6FFFFFF)
-                          : _BattleColors.enemy.withOpacity(.72),
-                  width: current ? 1 : .7,
-                ),
-                borderRadius: BorderRadius.zero,
-              ),
-            ),
-          ),
-        );
-      }),
-    );
-  }
-}
-
-double _mix(num from, num to, double t) => from.toDouble() +
-    (to.toDouble() - from.toDouble()) *
-        t.clamp(0.0, 1.0).toDouble();
 
 class _BattleFooting extends CustomPainter {
   const _BattleFooting(this.ink);
@@ -7882,7 +7212,7 @@ class _BattleFooting extends CustomPainter {
     final bounds = Rect.fromCircle(center: Offset.zero, radius: size.width / 2);
     canvas.drawOval(bounds, Paint()..shader = RadialGradient(
       colors: [const Color(0xCE070B11), const Color(0x90101A23),
-        ink.withValues(alpha: .27), ink.withValues(alpha: 0)],
+        ink.withValues(alpha: .085), ink.withValues(alpha: 0)],
       stops: const [0,.46,.73,1],
     ).createShader(bounds));
     canvas.restore();
@@ -8328,7 +7658,9 @@ class _BattlePortrait extends StatelessWidget {
       width: width,
       height: height,
     );
-    if (portrait.trim().isEmpty) return fallback;
+    if (portrait.trim().isEmpty || const {
+      'assets/images/portrait.png','assets/images/portrait_female.png','assets/images/portrait_male.png'
+    }.contains(portrait)) return fallback;
     // 立绘必须完整显示。之前 fitHeight + ClipRect 会把较宽的敌方素材直接裁掉一半。
     // contain 会在当前自适应画布内保留完整人物，再由舞台尺寸控制视觉体量。
     final image = _BattleImage(
@@ -8364,35 +7696,21 @@ class _BattlePortraitFallback extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = isPlayer ? _BattleColors.player : _BattleColors.enemy;
-    final initial = name.trim().isEmpty ? '—' : name.trim().substring(0, 1);
-    return SizedBox(
-      width: width,
-      height: height,
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        child: Container(
-          width: width * .72,
-          height: height * .72,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            border: Border.all(color: const Color(0x2EFFFFFF), width: .8),
-            gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: <Color>[
-                Color(0x0FFFFFFF),
-                Color(0x03000000),
-              ],
-            ),
-          ),
-          child: Text(
-            initial,
-            style: TextStyle(
-              color: color.withOpacity(.55),
-              fontFamily: 'WenJinMinchoP0',
-              fontSize: math.min(width, height) * .27,
-              fontWeight: FontWeight.w500,
+    return Semantics(
+      label: name,
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: Transform.flip(
+          flipX: !isPlayer,
+          child: Image.asset(
+            isPlayer
+                ? 'assets/images/novel/duel_sword.png'
+                : 'assets/images/novel/duel_mask.png',
+            fit: BoxFit.contain,
+            alignment: Alignment.bottomCenter,
+            errorBuilder: (_, _, _) => Center(
+              child: Text(name, style: const TextStyle(color: _BattleColors.text)),
             ),
           ),
         ),
@@ -8461,7 +7779,7 @@ class _BattleCurrentStatus extends StatelessWidget {
               color: enemy
                   ? Colors.white.withOpacity(.80)
                   : Colors.white.withOpacity(.90),
-              fontSize: compact ? 11.7 : 12.7,
+              fontSize: compact ? 12.5 : 13.5,
               height: compact ? 1.22 : 1.30,
               fontWeight: FontWeight.w500,
               shadows: const <Shadow>[
@@ -8507,7 +7825,7 @@ class _BattleCurrentStatus extends StatelessWidget {
 }
 
 class _BattleLogTile extends StatelessWidget {
-  const _BattleLogTile({super.key, required this.entry});
+  const _BattleLogTile({required this.entry});
 
   final _BattleLogEntry entry;
 
@@ -8634,1115 +7952,109 @@ class _BattleEntranceOverlay extends StatelessWidget {
   const _BattleEntranceOverlay({
     required this.animation,
     required this.playerName,
-    required this.playerPortrait,
     required this.enemyName,
-    required this.enemyPortrait,
   });
 
   final Animation<double> animation;
   final String playerName;
-  final String playerPortrait;
   final String enemyName;
-  final String enemyPortrait;
-
-  static const ColorFilter _monochrome = ColorFilter.matrix(<double>[
-    0.2126, 0.7152, 0.0722, 0, 0,
-    0.2126, 0.7152, 0.0722, 0, 0,
-    0.2126, 0.7152, 0.0722, 0, 0,
-    0, 0, 0, 1, 0,
-  ]);
-
-  double _phase(double value, double start, double end) {
-    if (value <= start) return 0;
-    if (value >= end) return 1;
-    return ((value - start) / (end - start)).clamp(0.0, 1.0);
-  }
 
   @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: AnimatedBuilder(
-        animation: animation,
-        builder: (context, _) {
-          final t = animation.value.clamp(0.0, 1.0);
-          final reveal = Curves.easeOutCubic.transform(_phase(t, .02, .30));
-          final exit = 1 - Curves.easeInCubic.transform(_phase(t, .72, 1.0));
-          final contentOpacity = (reveal * exit).clamp(0.0, 1.0);
-
-          final slashIn = Curves.easeOutCubic.transform(_phase(t, .08, .22));
-          final slashOut = 1 - Curves.easeInCubic.transform(_phase(t, .34, .52));
-          final slashOpacity = (slashIn * slashOut * exit).clamp(0.0, 1.0);
-
-          final width = MediaQuery.sizeOf(context).width;
-          final height = MediaQuery.sizeOf(context).height;
-          final landscape = width > height * 1.15;
-          if (exit <= 0) return const SizedBox.shrink();
-
-          Widget portraitLayer({
-            required String source,
-            required Alignment alignment,
-            required bool top,
-            bool mirror = false,
-            bool compactLandscape = false,
-          }) {
-            if (source.trim().isEmpty) return const SizedBox.shrink();
-            final slide = (1 - reveal) * (top ? -22.0 : 22.0);
-            Widget image = ColorFiltered(
-              colorFilter: _monochrome,
-              child: Transform.flip(
-                flipX: mirror,
-                child: _BattleImage(
-                  source: source,
-                  fallback: const SizedBox.shrink(),
-                  logicalWidth: compactLandscape ? width * .46 : width,
-                  maxCacheWidth: compactLandscape ? 900 : 1280,
-                  fit: compactLandscape ? BoxFit.contain : BoxFit.cover,
-                  alignment: alignment,
-                ),
-              ),
-            );
-            if (compactLandscape) {
-              final shortScreen = height < 360;
-              image = Align(
-                alignment: alignment,
-                child: FractionallySizedBox(
-                  widthFactor: shortScreen ? .80 : .90,
-                  heightFactor: shortScreen ? .72 : .84,
-                  child: image,
-                ),
-              );
-            }
-            return Transform.translate(
-              offset: Offset(0, slide),
+  Widget build(BuildContext context) => AbsorbPointer(
+    child: AnimatedBuilder(
+      animation: animation,
+      builder: (_, _) {
+        final t = animation.value;
+        final enter = Curves.easeOutCubic.transform((t / .44).clamp(0.0, 1.0));
+        final fade =
+            1 - Curves.easeIn.transform(((t - .60) / .40).clamp(0.0, 1.0));
+        return Opacity(
+          opacity: fade,
+          child: ColoredBox(
+            color: const Color(0xaa050b10),
+            child: Center(
               child: Opacity(
-                opacity: (.56 * contentOpacity).clamp(0.0, 1.0),
-                child: image,
-              ),
-            );
-          }
-
-          if (landscape) {
-            // 横屏以可用高度为第一约束：低矮屏幕自动缩小立绘、名字与 VS。
-            final shortLandscape = height < 360;
-            final nameSize = math.min(height * .068, width * .030)
-                .clamp(16.0, 24.0)
-                .toDouble();
-            final vsSize = math.min(height * .070, width * .027)
-                .clamp(17.0, 23.0)
-                .toDouble();
-            return Opacity(
-              opacity: exit,
-              child: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  const ColoredBox(color: Color(0xFF080908)),
-
-                  // 横屏 VS：双方改为左右对峙，不再沿用竖屏的上下切片。
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: width * .56,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        portraitLayer(
-                          source: playerPortrait,
-                          alignment: Alignment.centerLeft,
-                          top: true,
-                          compactLandscape: true,
-                        ),
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.centerLeft,
-                              end: Alignment.centerRight,
-                              colors: <Color>[
-                                Color(0x16000000),
-                                Color(0x42000000),
-                                Color(0xE6080908),
-                              ],
-                              stops: <double>[0, .58, 1],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: width * .56,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        portraitLayer(
-                          source: enemyPortrait,
-                          alignment: Alignment.centerRight,
-                          top: false,
-                          mirror: true,
-                          compactLandscape: true,
-                        ),
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.centerRight,
-                              end: Alignment.centerLeft,
-                              colors: <Color>[
-                                Color(0x16000000),
-                                Color(0x42000000),
-                                Color(0xE6080908),
-                              ],
-                              stops: <double>[0, .58, 1],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        radius: 1.10,
-                        colors: <Color>[
-                          Color(0x00101311),
-                          Color(0x33000000),
-                          Color(0xA8000000),
-                        ],
-                        stops: <double>[0, .66, 1],
-                      ),
-                    ),
-                  ),
-
-                  Center(
-                    child: Transform.rotate(
-                      angle: .09,
-                      child: Transform.translate(
-                        offset: Offset((slashIn - .5) * width * .08, 0),
-                        child: Opacity(
-                          opacity: slashOpacity,
-                          child: Container(
-                            width: 1.4,
-                            height: height * 1.35,
-                            decoration: const BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: <Color>[
-                                  Color(0x00FFFFFF),
-                                  Color(0x55FFFFFF),
-                                  Color(0xFFFFFFFF),
-                                  Color(0x55FFFFFF),
-                                  Color(0x00FFFFFF),
-                                ],
-                                stops: <double>[0, .28, .50, .72, 1],
+                opacity: enter,
+                child: FractionallySizedBox(
+                  widthFactor: .88,
+                  child: Row(
+                    children: [
+                      for (final left in [true, false]) ...[
+                        if (!left)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white54)),
+                              child: const SizedBox.square(
+                                dimension: 48,
+                                child: Center(
+                                  child: Text(
+                                    '战',
+                                    style: TextStyle(
+                                      color: _BattleColors.accent,
+                                      fontFamily: 'WenJinMinchoP0',
+                                      fontSize: 25,
+                                    ),
+                                  ),
+                                ),
                               ),
-                              boxShadow: <BoxShadow>[
-                                BoxShadow(
-                                  color: Color(0x55FFFFFF),
-                                  blurRadius: 9,
-                                  spreadRadius: .2,
+                            ),
+                          ),
+                        Expanded(
+                          child: Transform.translate(
+                            offset: Offset(
+                              (left ? -1 : 1) * 70 * (1 - enter),
+                              0,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: left
+                                  ? CrossAxisAlignment.end
+                                  : CrossAxisAlignment.start,
+                              children: [
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    left ? playerName : enemyName,
+                                    style: const TextStyle(
+                                      fontFamily: 'WenJinMinchoP0',
+                                      fontSize: 30,
+                                      letterSpacing: 4,
+                                      color: _BattleColors.text,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Container(
+                                  height: 1,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: left
+                                          ? Alignment.centerLeft
+                                          : Alignment.centerRight,
+                                      end: left
+                                          ? Alignment.centerRight
+                                          : Alignment.centerLeft,
+                                      colors: const [
+                                        Colors.transparent,
+                                        _BattleColors.accent,
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
                           ),
                         ),
-                      ),
-                    ),
-                  ),
-
-                  Positioned(
-                    left: width * .055,
-                    right: width * .56,
-                    bottom: height * .12,
-                    child: Opacity(
-                      opacity: contentOpacity,
-                      child: Transform.translate(
-                        offset: Offset(-18 * (1 - reveal), 0),
-                        child: Text(
-                          playerName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: const Color(0xFFF4F4F2),
-                            fontSize: nameSize,
-                            height: 1.05,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 2.4,
-                            shadows: const <Shadow>[
-                              Shadow(color: Color(0xA0000000), blurRadius: 12),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: width * .56,
-                    right: width * .055,
-                    bottom: height * .12,
-                    child: Opacity(
-                      opacity: contentOpacity,
-                      child: Transform.translate(
-                        offset: Offset(18 * (1 - reveal), 0),
-                        child: Text(
-                          enemyName.isEmpty ? '对手' : enemyName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.right,
-                          style: TextStyle(
-                            color: const Color(0xFFE4E4E0),
-                            fontSize: nameSize,
-                            height: 1.05,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 2.4,
-                            shadows: const <Shadow>[
-                              Shadow(color: Color(0xA0000000), blurRadius: 12),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Center(
-                    child: Opacity(
-                      opacity: contentOpacity,
-                      child: Transform.scale(
-                        scale: .90 + .10 * reveal,
-                        child: Container(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: shortLandscape ? 11 : 15,
-                            vertical: shortLandscape ? 4 : 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xCC080908),
-                            border: Border.all(
-                              color: const Color(0x52FFFFFF),
-                              width: .8,
-                            ),
-                          ),
-                          child: Text(
-                            'VS',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontFamily: 'WenJinMinchoP0',
-                              fontSize: vsSize,
-                              height: 1,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 3.2,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
-
-          return Opacity(
-            opacity: exit,
-            child: Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                const ColoredBox(color: Color(0xFF080908)),
-
-                // 我方与敌方只保留低饱和立绘，不再使用绿/红阵营遮罩。
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: height * .54,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      portraitLayer(
-                        source: playerPortrait,
-                        alignment: Alignment.topCenter,
-                        top: true,
-                      ),
-                      const DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: <Color>[
-                              Color(0x24000000),
-                              Color(0x52000000),
-                              Color(0xF2080908),
-                            ],
-                            stops: <double>[0, .56, 1],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Positioned(
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  height: height * .54,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      portraitLayer(
-                        source: enemyPortrait,
-                        alignment: Alignment.topCenter,
-                        top: false,
-                        mirror: true,
-                      ),
-                      const DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.bottomCenter,
-                            end: Alignment.topCenter,
-                            colors: <Color>[
-                              Color(0x24000000),
-                              Color(0x52000000),
-                              Color(0xF2080908),
-                            ],
-                            stops: <double>[0, .56, 1],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // 轻微中心暗角，让两张立绘自然融在一起，而不是上下两块色板。
-                const DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      radius: 1.05,
-                      colors: <Color>[
-                        Color(0x00101311),
-                        Color(0x44000000),
-                        Color(0xB8000000),
                       ],
-                      stops: <double>[0, .62, 1],
-                    ),
-                  ),
-                ),
-
-                // 白色斜切闪线：只负责“切开”画面，不承担阵营配色。
-                Center(
-                  child: Transform.rotate(
-                    angle: -0.075,
-                    child: Transform.translate(
-                      offset: Offset((slashIn - .5) * width * .22, 0),
-                      child: Opacity(
-                        opacity: slashOpacity,
-                        child: Container(
-                          width: width * 1.35,
-                          height: 1.4,
-                          decoration: const BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: <Color>[
-                                Color(0x00FFFFFF),
-                                Color(0x55FFFFFF),
-                                Color(0xFFFFFFFF),
-                                Color(0x55FFFFFF),
-                                Color(0x00FFFFFF),
-                              ],
-                              stops: <double>[0, .30, .50, .70, 1],
-                            ),
-                            boxShadow: <BoxShadow>[
-                              BoxShadow(
-                                color: Color(0x55FFFFFF),
-                                blurRadius: 9,
-                                spreadRadius: .2,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-                // 双方名称。只用白/灰建立层级，不再用阵营色区分。
-                Positioned(
-                  left: 28,
-                  right: 64,
-                  top: height * .34,
-                  child: Opacity(
-                    opacity: contentOpacity,
-                    child: Transform.translate(
-                      offset: Offset(-18 * (1 - reveal), 0),
-                      child: Text(
-                        playerName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFFF4F4F2),
-                          fontSize: 30,
-                          height: 1.08,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 3.2,
-                          shadows: <Shadow>[
-                            Shadow(color: Color(0xA0000000), blurRadius: 12),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 64,
-                  right: 28,
-                  bottom: height * .30,
-                  child: Opacity(
-                    opacity: contentOpacity,
-                    child: Transform.translate(
-                      offset: Offset(18 * (1 - reveal), 0),
-                      child: Text(
-                        enemyName.isEmpty ? '对手' : enemyName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
-                        style: const TextStyle(
-                          color: Color(0xFFE4E4E0),
-                          fontSize: 30,
-                          height: 1.08,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 3.2,
-                          shadows: <Shadow>[
-                            Shadow(color: Color(0xA0000000), blurRadius: 12),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-                Center(
-                  child: Opacity(
-                    opacity: contentOpacity,
-                    child: Transform.scale(
-                      scale: .90 + .10 * reveal,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xCC080908),
-                          border: Border.all(
-                            color: const Color(0x52FFFFFF),
-                            width: .8,
-                          ),
-                        ),
-                        child: const Text(
-                          'VS',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontFamily: 'WenJinMinchoP0',
-                            fontSize: 27,
-                            height: 1,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 4,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _BattleCardHand extends StatefulWidget {
-  const _BattleCardHand({
-    required this.skills,
-    required this.cooldowns,
-    required this.playerQi,
-    required this.maxQi,
-    required this.playerHp,
-    required this.enabled,
-    required this.selectedSkillName,
-    required this.onSkillSelected,
-    required this.onSkillQuickCast,
-    required this.onDragStateChanged,
-    this.compact = false,
-  });
-
-  final List<YoranBattleSkill> skills;
-  final Map<String, int> cooldowns;
-  final int playerQi;
-  final int maxQi;
-  final int playerHp;
-  final bool enabled;
-  final String? selectedSkillName;
-  final ValueChanged<String> onSkillSelected;
-  final ValueChanged<String> onSkillQuickCast;
-  final ValueChanged<String?> onDragStateChanged;
-  final bool compact;
-
-  @override
-  State<_BattleCardHand> createState() => _BattleCardHandState();
-}
-
-class _BattleCardHandState extends State<_BattleCardHand>
-    with SingleTickerProviderStateMixin {
-  double get _cardSpacing => widget.compact ? 58.0 : 70.0;
-  double get _dragDistancePerCard => widget.compact ? 44.0 : 52.0;
-  double get _maxAngle => widget.compact ? 0.24 : 0.30;
-  double get _minScale => widget.compact ? 0.84 : 0.86;
-  double get _cardWidth => widget.compact ? 76.0 : 92.0;
-  double get _cardHeight => widget.compact ? 102.0 : 124.0;
-
-  late final AnimationController _snapController;
-  double _scrollPosition = 0.0;
-  double _snapFrom = 0.0;
-  double _snapTo = 0.0;
-  Offset? _quickDragStartGlobal;
-  Offset? _quickDragLatestGlobal;
-  String? _activeDragSkillName;
-
-  void _rememberQuickDragPointer(PointerDownEvent event) {
-    _quickDragStartGlobal = event.position;
-    _quickDragLatestGlobal = event.position;
-  }
-
-  void _updateQuickDrag(DragUpdateDetails details) {
-    _quickDragLatestGlobal = details.globalPosition;
-  }
-
-  bool _shouldQuickCast(DraggableDetails details) {
-    if (details.wasAccepted) return false;
-    final start = _quickDragStartGlobal;
-    final end = _quickDragLatestGlobal;
-    if (start == null || end == null) return false;
-    final dx = (end.dx - start.dx).abs();
-    final upward = start.dy - end.dy;
-    // 快捷出牌：明显向上拖出卡面后松手即可，不要求进入中央释放圈。
-    // 同时保留方向判断，避免横向转手牌时误触释放。
-    final threshold = widget.compact ? 34.0 : 42.0;
-    return upward >= threshold && upward >= dx * .65;
-  }
-
-  void _clearQuickDragPointer() {
-    _quickDragStartGlobal = null;
-    _quickDragLatestGlobal = null;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _scrollPosition = widget.skills.isEmpty
-        ? 0.0
-        : (widget.skills.length - 1) / 2.0;
-    _snapController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 170),
-    )
-      ..addListener(() {
-        final t = Curves.easeOutCubic.transform(_snapController.value);
-        setState(() {
-          _scrollPosition = _mix(_snapFrom, _snapTo, t);
-        });
-      })
-      ..addStatusListener((status) {
-        if (status != AnimationStatus.completed) return;
-        _scrollPosition = _snapTo;
-      });
-  }
-
-  @override
-  void didUpdateWidget(covariant _BattleCardHand oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.skills.isEmpty) {
-      _snapController.stop();
-      _scrollPosition = 0.0;
-      return;
-    }
-    if (widget.skills.length != oldWidget.skills.length) {
-      _snapController.stop();
-      _scrollPosition = _scrollPosition
-          .clamp(0.0, (widget.skills.length - 1).toDouble())
-          .toDouble();
-    }
-  }
-
-  @override
-  void dispose() {
-    _snapController.dispose();
-    super.dispose();
-  }
-
-  double _clampPosition(double value) {
-    if (widget.skills.length <= 1) return 0.0;
-    return value
-        .clamp(0.0, (widget.skills.length - 1).toDouble())
-        .toDouble();
-  }
-
-  void _selectCard(YoranBattleSkill skill, int index, {bool allowToggle = true}) {
-    // 无论点击还是从侧边上滑，目标卡都会平滑回到中央主位。
-    // 上滑开始时不重复触发同一张卡的 toggle，避免已选技能被意外取消。
-    if (allowToggle || widget.selectedSkillName != skill.name) {
-      widget.onSkillSelected(skill.name);
-    }
-    _animateToCard(index.toDouble());
-  }
-
-  void _animateToCard(double target, {bool selectCentered = false}) {
-    final next = _clampPosition(target.roundToDouble());
-    if (selectCentered && widget.skills.isNotEmpty) {
-      final index = next.round().clamp(0, widget.skills.length - 1).toInt();
-      final skill = widget.skills[index];
-      if (widget.selectedSkillName != skill.name) {
-        widget.onSkillSelected(skill.name);
-      }
-    }
-
-    if ((_scrollPosition - next).abs() < 0.001) {
-      _snapController.stop();
-      if (mounted) setState(() => _scrollPosition = next);
-      return;
-    }
-
-    _snapController.stop();
-    _snapFrom = _scrollPosition;
-    _snapTo = next;
-
-    final distance = (_snapTo - _snapFrom).abs();
-    _snapController.duration = Duration(
-      milliseconds: (135 + distance * 36).clamp(135, 245).round(),
-    );
-    _snapController.forward(from: 0.0);
-  }
-
-  int _indexForTap(Offset localPosition, double handWidth) {
-    if (widget.skills.length <= 1) return 0;
-    final centerX = handWidth / 2;
-    final relative = (localPosition.dx - centerX) / _cardSpacing;
-    return (_scrollPosition + relative)
-        .round()
-        .clamp(0, widget.skills.length - 1)
-        .toInt();
-  }
-
-  void _handleTap(TapUpDetails details, double handWidth) {
-    if (!widget.enabled || widget.skills.isEmpty) return;
-    final index = _indexForTap(details.localPosition, handWidth);
-    final skill = widget.skills[index];
-    if (widget.selectedSkillName == skill.name &&
-        (widget.cooldowns[skill.name] ?? 0) == 0 &&
-        widget.playerQi >= skill.energyCost &&
-        (!skill.resting || widget.playerQi < widget.maxQi) &&
-        (skill.canSelfKill || widget.playerHp > skill.healthCost) &&
-        (index - _scrollPosition).abs() < .12) {
-      widget.onSkillQuickCast(skill.name);
-      return;
-    }
-    _selectCard(skill, index);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final int count = widget.skills.length;
-    if (count == 0) return const SizedBox.shrink();
-
-    // 越靠近轮盘中心的卡越后绘制；选中卡永远最后绘制，避免被遮挡。
-    // 手牌只构建中心附近的卡。远处卡片本来就在屏幕外，继续构建只会
-    // 增加手机浏览器的布局与图层压力。
-    final List<int> drawOrder = List<int>.generate(count, (i) => i)
-        .where((index) {
-          final selected = widget.skills[index].name == widget.selectedSkillName;
-          return selected || (index - _scrollPosition).abs() <= 4.0;
-        })
-        .toList(growable: false);
-    drawOrder.sort((a, b) {
-      final aSelected = widget.skills[a].name == widget.selectedSkillName;
-      final bSelected = widget.skills[b].name == widget.selectedSkillName;
-      if (aSelected != bSelected) return aSelected ? 1 : -1;
-      final aDistance = (a - _scrollPosition).abs();
-      final bDistance = (b - _scrollPosition).abs();
-      return bDistance.compareTo(aDistance);
-    });
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final handWidth = constraints.hasBoundedWidth
-            ? constraints.maxWidth
-            : MediaQuery.sizeOf(context).width;
-
-        // 视觉层和手势层彻底分开：卡片可以互相重叠，但每个技能拥有独立的
-        // 70px 拖拽槽位。这样侧边露出的卡不会再被中央卡的矩形 hitbox 抢走。
-        final visualCards = <Widget>[];
-        final dragLanes = <Widget>[];
-
-        for (final index in drawOrder) {
-          final skill = widget.skills[index];
-          final cooldown = widget.cooldowns[skill.name] ?? 0;
-          final isSelected = skill.name == widget.selectedSkillName;
-          final canUse = widget.enabled &&
-              cooldown <= 0 &&
-              (!skill.resting || widget.playerQi < widget.maxQi) &&
-              widget.playerQi >= skill.energyCost &&
-              (skill.canSelfKill || widget.playerHp > skill.healthCost);
-
-          final relative = index - _scrollPosition;
-          final distance = relative.abs();
-          final baseAngle =
-              (relative * 0.095).clamp(-_maxAngle, _maxAngle).toDouble();
-          final offsetX = relative * _cardSpacing;
-          final baseOffsetY = math.min(
-            distance * distance * (widget.compact ? 2.1 : 2.6),
-            widget.compact ? 20.0 : 28.0,
-          );
-          final baseScale =
-              (1.0 - distance * 0.045).clamp(_minScale, 1.0).toDouble();
-          final focusOpacity = isSelected
-              ? 1.0
-              : (1.0 - distance * .10).clamp(.62, 1.0).toDouble();
-          final draggingThis = _activeDragSkillName == skill.name;
-
-          visualCards.add(
-            Positioned(
-              key: ValueKey('card_${skill.name}'),
-              bottom: widget.compact ? 2 : 4,
-              child: IgnorePointer(
-                child: Opacity(
-                  opacity: draggingThis ? .18 : focusOpacity,
-                  child: Transform.translate(
-                    offset: Offset(offsetX, baseOffsetY),
-                    child: Transform.scale(
-                      scale: baseScale,
-                      child: Transform.rotate(
-                        angle: baseAngle,
-                        child: _BattleCard(
-                          skill: skill,
-                          cooldown: cooldown,
-                          canUse: canUse,
-                          isSelected: isSelected,
-                          playerQi: widget.playerQi,
-                          playerHp: widget.playerHp,
-                          compact: widget.compact,
-                        ),
-                      ),
-                    ),
+                    ],
                   ),
                 ),
               ),
             ),
-          );
-
-          if (!canUse) continue;
-
-          dragLanes.add(
-            Positioned(
-              key: ValueKey('drag_lane_${skill.name}'),
-              bottom: widget.compact ? 2 : 4,
-              child: Transform.translate(
-                offset: Offset(offsetX, baseOffsetY),
-                child: Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: _rememberQuickDragPointer,
-                  child: Draggable<YoranBattleSkill>(
-                    data: skill,
-                    axis: Axis.vertical,
-                    affinity: Axis.vertical,
-                    hitTestBehavior: HitTestBehavior.opaque,
-                    maxSimultaneousDrags: 1,
-                    onDragStarted: () {
-                      final alreadySelected = widget.selectedSkillName == skill.name;
-                      setState(() => _activeDragSkillName = skill.name);
-                      _selectCard(skill, index, allowToggle: false);
-                      widget.onDragStateChanged(skill.name);
-                      // 新选中时父层已经提供触感；已选中的卡再次上滑时补一次起手反馈。
-                      if (alreadySelected) {
-                        unawaited(HapticFeedback.selectionClick());
-                      }
-                    },
-                    onDragUpdate: _updateQuickDrag,
-                    onDragEnd: (details) {
-                      final quickCast = _shouldQuickCast(details);
-                      if (mounted) {
-                        setState(() => _activeDragSkillName = null);
-                      }
-                      widget.onDragStateChanged(null);
-                      _clearQuickDragPointer();
-                      if (quickCast) {
-                        widget.onSkillQuickCast(skill.name);
-                      }
-                    },
-                    feedback: Material(
-                      color: Colors.transparent,
-                      child: TweenAnimationBuilder<double>(
-                        tween: Tween<double>(begin: 0, end: 1),
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutCubic,
-                        builder: (context, t, child) => Transform.translate(
-                          // 侧边卡向上拖出时，同时向手牌中央释放轴收拢。
-                          offset: Offset(-offsetX * t, 0),
-                          child: child,
-                        ),
-                        child: Transform.scale(
-                          scale: widget.compact ? 1.05 : 1.08,
-                          child: _BattleCard(
-                            skill: skill,
-                            cooldown: cooldown,
-                            canUse: true,
-                            isSelected: true,
-                            playerQi: widget.playerQi,
-                            playerHp: widget.playerHp,
-                            compact: widget.compact,
-                          ),
-                        ),
-                      ),
-                    ),
-                    childWhenDragging: SizedBox(
-                      width: count <= 1 ? _cardWidth : _cardSpacing,
-                      height: _cardHeight,
-                    ),
-                    child: SizedBox(
-                      // 拖拽槽位按扇形间距切分，彼此不重叠；不需要先选中或居中。
-                      width: count <= 1 ? _cardWidth : _cardSpacing,
-                      height: _cardHeight,
-                      child: const ColoredBox(color: Colors.transparent),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        }
-
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          // 轻点查看技能，再点同一张已居中的卡即可释放。
-          onTapUp: (details) => _handleTap(details, handWidth),
-          onHorizontalDragStart: (_) {
-            _snapController.stop();
-          },
-          onHorizontalDragUpdate: count <= 1
-              ? null
-              : (details) {
-                  setState(() {
-                    _scrollPosition = _clampPosition(
-                      _scrollPosition - details.delta.dx / _dragDistancePerCard,
-                    );
-                  });
-                },
-          onHorizontalDragEnd: count <= 1
-              ? null
-              : (details) {
-                  final velocity = details.primaryVelocity ?? 0.0;
-                  final projected = _scrollPosition - velocity / 760.0;
-                  _animateToCard(projected, selectCentered: true);
-                },
-          onHorizontalDragCancel: count <= 1
-              ? null
-              : () => _animateToCard(_scrollPosition),
-          child: Stack(
-            alignment: Alignment.bottomCenter,
-            clipBehavior: Clip.none,
-            children: <Widget>[
-              ...visualCards,
-              ...dragLanes,
-            ],
           ),
         );
       },
-    );
-  }
+    ),
+  );
 }
-
-/// 单张卡牌的美术呈现
-/// 卡面使用通透的暗灰层级；选中态通过米白细边和轻微品质光晕聚焦。
-class _BattleCard extends StatelessWidget {
-  const _BattleCard({
-    super.key,
-    required this.skill,
-    required this.cooldown,
-    required this.canUse,
-    required this.isSelected,
-    required this.playerQi,
-    required this.playerHp,
-    this.compact = false,
-  });
-
-  final YoranBattleSkill skill;
-  final int cooldown;
-  final bool canUse;
-  final bool isSelected;
-  final int playerQi;
-  final int playerHp;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final bool isEnergyShort = playerQi < skill.energyCost;
-    final bool isLocked = !canUse;
-    final quality = _battleSkillQualityColor(skill.quality);
-
-    final borderColor = isSelected
-        ? _BattleColors.accent
-        : Colors.white.withOpacity(isLocked ? .07 : .20);
-    final topSurface = isLocked
-        ? const Color(0x6617191D)
-        : (isSelected ? const Color(0xFF665138) : const Color(0xFB2A4059));
-    final bottomSurface = isLocked
-        ? const Color(0x73101215)
-        : (isSelected ? const Color(0xFF241D1A) : const Color(0xFA0D1726));
-
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 170),
-      opacity: isLocked && !isSelected ? .66 : 1,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 112),
-        width: compact ? 76 : 92,
-        height: compact ? 102 : 124,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: <Color>[topSurface, bottomSurface],
-          ),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: borderColor,
-            width: isSelected ? 1.25 : .8,
-          ),
-          boxShadow: isSelected
-              ? <BoxShadow>[
-                  BoxShadow(
-                    color: quality.withOpacity(.16),
-                    blurRadius: 18,
-                    spreadRadius: 1,
-                  ),
-                  BoxShadow(
-                    color: Colors.black.withOpacity(.30),
-                    blurRadius: 14,
-                    offset: const Offset(0, 8),
-                  ),
-                ]
-              : null,
-        ),
-        child: Stack(
-          children: <Widget>[
-            Positioned(
-              top: 0,
-              left: compact ? 8 : 10,
-              right: compact ? 8 : 10,
-              child: Container(
-                height: 2,
-                color: isLocked
-                    ? Colors.white12
-                    : (isSelected ? _BattleColors.accent : quality.withOpacity(.84)),
-              ),
-            ),
-            if (skill.energyCost > 0)
-              Positioned(
-                top: compact ? 5 : 7,
-                left: compact ? 5 : 7,
-                child: Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compact ? 5 : 6,
-                    vertical: compact ? 2 : 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isEnergyShort
-                        ? _BattleColors.enemy.withOpacity(.14)
-                        : Colors.white.withOpacity(.075),
-                    border: Border.all(
-                      color: isEnergyShort
-                          ? _BattleColors.enemy.withOpacity(.48)
-                          : Colors.white.withOpacity(.18),
-                      width: .8,
-                    ),
-                  ),
-                  child: Text(
-                    'SP -${skill.energyCost}',
-                    style: TextStyle(
-                      color: isEnergyShort
-                          ? _BattleColors.enemy
-                          : Colors.white.withOpacity(.92),
-                      fontSize: compact ? 8.0 : 9.6,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: .18,
-                    ),
-                  ),
-                ),
-              ),
-            if (cooldown > 0)
-              Positioned(
-                top: compact ? 7 : 9,
-                right: compact ? 7 : 9,
-                child: Text(
-                  'CD $cooldown',
-                  style: TextStyle(
-                    color: _BattleColors.enemy.withOpacity(.74),
-                    fontSize: compact ? 7.3 : 8.5,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: .2,
-                  ),
-                ),
-              ),
-            Positioned(
-              top: compact ? 23 : 28,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: _BattleSkillTypeIcon(
-                  skill: skill,
-                  size: compact ? 22 : 27,
-                  color: isLocked
-                      ? Colors.white24
-                      : (isSelected ? _BattleColors.accent : quality.withOpacity(.90)),
-                ),
-              ),
-            ),
-            Positioned(
-              left: compact ? 6 : 7,
-              right: compact ? 6 : 7,
-              top: compact ? 48 : 58,
-              child: Text(
-                skill.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: isLocked ? Colors.white30 : _BattleColors.text,
-                  fontFamily: 'WenJinMinchoP0',
-                  fontSize: compact ? 11.3 : 13.5,
-                  height: 1.10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: .2,
-                ),
-              ),
-            ),
-            Positioned(
-              left: compact ? 6 : 8,
-              right: compact ? 6 : 8,
-              bottom: compact ? 7 : 9,
-              child: Text(
-                _battleSkillTypeName(skill.iconType),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.white.withOpacity(isLocked ? .36 : .68),
-                  fontSize: compact ? 8.5 : 9.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: .9,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-

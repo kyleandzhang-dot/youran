@@ -23,27 +23,31 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pump(const Duration(milliseconds: 240));
       final action = find.byKey(const ValueKey('battle-primary-action'));
-      expect(find.text('普攻'), findsOneWidget);
-      expect(tester.widget<FilledButton>(action).onPressed, isNotNull);
+      expect(find.text('普攻'), findsNothing);
+      expect(action, findsNothing);
       final enemy = find.byKey(const ValueKey('battle-enemy-target'));
       expect(enemy, findsOneWidget);
-      await tester.tap(size.width > size.height ? enemy : action);
+      await tester.tap(enemy);
       // A second input before the first frame must not start another turn.
-      await tester.tap(action);
+      await tester.tap(enemy);
       await tester.pump();
-      expect(tester.widget<FilledButton>(action).onPressed, isNull);
+      expect(enemy, findsNothing);
       for (int i = 0; i < 80; i++) {
         await tester.pump(const Duration(milliseconds: 50));
-        if (tester.widget<FilledButton>(action).onPressed != null) break;
+        if (find
+            .byKey(const ValueKey('battle-enemy-target'))
+            .evaluate()
+            .isNotEmpty)
+          break;
       }
-      expect(tester.widget<FilledButton>(action).onPressed, isNotNull);
+      expect(find.byKey(const ValueKey('battle-enemy-target')), findsOneWidget);
       expect(
         tester.widget<Text>(find.byKey(const ValueKey('battle-round'))).data,
         '02',
       );
       await tester.tap(find.text('道具'));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('使用'), findsOneWidget);
+      expect(find.text('暂无可用道具'), findsOneWidget);
       expect(enemy, findsNothing);
       await tester.tap(find.text('行动'));
       await tester.pump();
@@ -72,11 +76,15 @@ void main() {
     expect(find.text('施放'), findsOneWidget);
     await tester.tapAt(point);
     await tester.pump();
-    final action = find.byKey(const ValueKey('battle-primary-action'));
-    expect(tester.widget<FilledButton>(action).onPressed, isNull);
+    final target = find.byKey(const ValueKey('battle-enemy-target'));
+    expect(target, findsNothing);
     for (int i = 0; i < 80; i++) {
       await tester.pump(const Duration(milliseconds: 50));
-      if (tester.widget<FilledButton>(action).onPressed != null) break;
+      if (find
+          .byKey(const ValueKey('battle-enemy-target'))
+          .evaluate()
+          .isNotEmpty)
+        break;
     }
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('battle-round'))).data,

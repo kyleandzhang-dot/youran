@@ -3275,6 +3275,12 @@ Future<_CompanionSkillFinalizeResult> _finalizeCompanionSkillWithPreview({
         final payload = asJsonMap(rawPayload);
         responseSkill = asJsonMap(payload['renamed_skill']);
         responseVfx = asJsonMap(payload['vfx_spec']);
+        if (payload['vfx_ready'] == false || responseVfx['source'] == 'local') {
+          throw NovelBackendException(stringValue(
+            payload['vfx_error'],
+            'AI 特效生成失败，已暂用本地特效。可重新推演。',
+          ));
+        }
       },
       resolveSkill: () {
         // rename API may return the renamed skill and VFX as sibling fields.
@@ -3719,6 +3725,7 @@ class _CompanionSkillVfxPreview extends StatelessWidget {
               '${stringValue(spec['seed'])}-${stringValue(spec['source'])}',
             ),
             vfxSpec: Map<String, dynamic>.from(spec),
+            skillName: stringValue(skill['name']),
             tapToReplay: tapToReplay,
           ),
           if (showReplayHint && tapToReplay)

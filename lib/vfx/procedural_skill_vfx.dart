@@ -1,7 +1,13 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 part 'dragon.dart';
+part 'skill_atlas.dart';
+part 'skill_tracks.dart';
+part 'battle_shots.dart';
+part 'skill_stage.dart';
 
 // Expressions compile once per skill. No dynamic code, recursion at render time
 // is bounded by the parser, and all loops have a static cost.
@@ -225,8 +231,57 @@ class SkillDrawing {
     this.impact,
     this.durationMs,
     this.strength,
-    this.self,
-  );
+    this.self, [
+    this.atlas,
+    this._plan,
+  ]);
+  final _TrackPlan? _plan;
+  BattleShots? get shots => _plan?.shots;
+  Color get cinemaAccent {
+    final rgb = _plan?.accent;
+    if (rgb == null) return Colors.white;
+    return Color.from(alpha: 1, red: rgb[0], green: rgb[1], blue: rgb[2]);
+  }
+
+  bool get usesTracks => _plan != null;
+  // Keep authored seconds distinct from playback time. The same hold and
+  // stretch are used by the preview, the attack lead-in and the battle stage.
+  bool get _heavy => !self && (shots?.cinema?.strongImpact ?? false);
+  int get playbackMs => _heavy ? (durationMs * 1.2).round() : durationMs;
+  int? get freezeMs {
+    if (_plan == null) return null;
+    final ms = (_plan.freeze * 1000).round();
+    return _heavy && ms > 0 ? math.max(ms, 180) : ms;
+  }
+
+  double secondsAt(double progress) => progress == impact && _plan != null
+      ? _plan.duration * impact
+      : progress * (_plan?.duration ?? durationMs / 1000);
+  static Future<bool> prepareTracks() => _TrackPlan.load();
+  final SkillAtlas? atlas;
+  static SkillDrawing? forSkill(
+    String name,
+    Map<String, dynamic> spec, {
+    bool self = false,
+  }) {
+    final atlas =
+        self ||
+            const {'self', 'ally', 'team'}.contains(spec['application_target'])
+        ? null
+        : SkillAtlas.lookup(name);
+    final fallback = parse(spec);
+    if (atlas == null || fallback?.usesTracks == true) return fallback;
+    return SkillDrawing._(
+      fallback?._layers ?? const [],
+      fallback?._dragon,
+      atlas.impact,
+      atlas.duration,
+      fallback?.strength ?? .7,
+      false,
+      atlas,
+    );
+  }
+
   final _Dragon? _dragon;
   final List<_Layer> _layers;
   final double impact, strength;
@@ -247,6 +302,7 @@ class SkillDrawing {
     }
 
     try {
+      final plan = _TrackPlan.parse(spec['timeline']);
       final compiler = _Compiler();
       final node = program.first;
       final dragon =
@@ -260,16 +316,25 @@ class SkillDrawing {
             ? program.map<_Layer>(compiler.layer).toList()
             : const <_Layer>[],
         dragon,
-        number('impact_at', .6, .2, .85),
-        number('duration_ms', 3000, 1600, 5000).round(),
+        plan?.impact ?? number('impact_at', .6, .2, .85),
+        plan == null
+            ? number('duration_ms', 3000, 1600, 5000).round()
+            : (plan.duration * 1000).round(),
         number('hit_stop_strength', .55, 0, 1),
         const {'self', 'ally', 'team'}.contains(spec['application_target']),
+        null,
+        plan,
       );
     } on FormatException {
       {
         return null;
       }
     }
+  }
+
+  Color backdropAt(double t) {
+    if (!t.isFinite || t <= 0 || t >= 1) return Colors.transparent;
+    return _plan?.backdropAt(t) ?? atlas?.backdropAt(t) ?? Colors.transparent;
   }
 
   void paint(
@@ -280,6 +345,8 @@ class SkillDrawing {
     Offset target, {
     bool hit = true,
     bool reverse = false,
+    bool paintBackdrop = true,
+    Rect? paintBounds,
   }) {
     if (size.isEmpty || !t.isFinite || t <= 0 || t >= 1) return;
     final frame = _Frame(t, impact, hit);
@@ -287,7 +354,21 @@ class SkillDrawing {
     final end = hit ? target : target - Offset(0, unit * 132);
     final envelope = math.min(1.0, math.min(t * 18, (1 - t) * 9));
     canvas.save();
-    canvas.clipRect(Offset.zero & size);
+    final bounds = paintBounds ?? (Offset.zero & size);
+    canvas.clipRect(bounds);
+    if (paintBackdrop) {
+      canvas.drawColor(backdropAt(t), BlendMode.srcOver);
+    }
+    if (_plan != null && _TrackPlan.ready.value) {
+      _plan.paint(canvas, size, t, caster, end, hit, reverse, bounds);
+      canvas.restore();
+      return;
+    }
+    if (atlas?.image != null) {
+      atlas!.paint(canvas, size, t, caster, target, hit, reverse);
+      canvas.restore();
+      return;
+    }
     if (_dragon != null) {
       _dragon.paint(canvas, size, t, impact, caster, end, hit, reverse);
       canvas.restore();
@@ -334,38 +415,64 @@ class SkillDrawingPainter extends CustomPainter {
     this.target, {
     this.hit = true,
     this.reverse = false,
-  }) : super(repaint: timeline);
+    this.paintBackdrop = true,
+    this.stageSize,
+  }) : super(
+         repaint: Listenable.merge([
+           timeline,
+           drawing.atlas?.ready,
+           if (drawing.usesTracks) _TrackPlan.ready,
+         ]),
+       ) {
+    drawing.atlas?.load();
+    if (drawing.usesTracks) SkillDrawing.prepareTracks();
+  }
   final SkillDrawing drawing;
   final Animation<double> timeline;
   final Offset caster, target;
-  final bool hit, reverse;
+  final bool hit, reverse, paintBackdrop;
+  final Size? stageSize;
   @override
-  void paint(Canvas canvas, Size size) => drawing.paint(
-    canvas,
-    size,
-    timeline.value,
-    caster,
-    target,
-    hit: hit,
-    reverse: reverse,
-  );
+  void paint(Canvas canvas, Size size) {
+    final stage = stageSize ?? size;
+    final origin = size.center(Offset.zero) - stage.center(Offset.zero);
+    canvas.save();
+    canvas.translate(origin.dx, origin.dy);
+    drawing.paint(
+      canvas,
+      stage,
+      timeline.value,
+      caster,
+      target,
+      hit: hit,
+      reverse: reverse,
+      paintBackdrop: paintBackdrop,
+      paintBounds: -origin & size,
+    );
+    canvas.restore();
+  }
+
   @override
   bool shouldRepaint(SkillDrawingPainter old) =>
+      stageSize != old.stageSize ||
       drawing != old.drawing ||
       timeline != old.timeline ||
       caster != old.caster ||
       target != old.target ||
       hit != old.hit ||
-      reverse != old.reverse;
+      reverse != old.reverse ||
+      paintBackdrop != old.paintBackdrop;
 }
 
 class ProceduralSkillVfx extends StatefulWidget {
   const ProceduralSkillVfx({
     super.key,
     required this.vfxSpec,
+    this.skillName,
     this.tapToReplay = true,
   });
   final Map<String, dynamic> vfxSpec;
+  final String? skillName;
   final bool tapToReplay;
   @override
   State<ProceduralSkillVfx> createState() => _PreviewState();
@@ -374,12 +481,19 @@ class ProceduralSkillVfx extends StatefulWidget {
 class _PreviewState extends State<ProceduralSkillVfx>
     with SingleTickerProviderStateMixin {
   late final AnimationController timeline = AnimationController(vsync: this);
+  late Animation<double> progress;
   SkillDrawing? drawing;
   void load() {
-    drawing = SkillDrawing.parse(widget.vfxSpec);
+    drawing = SkillDrawing.forSkill(
+      widget.skillName ?? widget.vfxSpec['caption']?.toString() ?? '',
+      widget.vfxSpec,
+    );
+    timeline.stop();
     if (drawing != null) {
+      final clock = _PreviewClock(drawing!);
+      progress = timeline.drive(clock);
       timeline
-        ..duration = Duration(milliseconds: drawing!.durationMs)
+        ..duration = Duration(milliseconds: clock.total)
         ..forward(from: 0);
     }
   }
@@ -393,7 +507,11 @@ class _PreviewState extends State<ProceduralSkillVfx>
   @override
   void didUpdateWidget(ProceduralSkillVfx oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.vfxSpec['program'] != widget.vfxSpec['program']) load();
+    if (oldWidget.vfxSpec['program'] != widget.vfxSpec['program'] ||
+        oldWidget.vfxSpec['timeline'] != widget.vfxSpec['timeline'] ||
+        oldWidget.skillName != widget.skillName) {
+      load();
+    }
   }
 
   @override
@@ -416,14 +534,19 @@ class _PreviewState extends State<ProceduralSkillVfx>
             size.width * (d.self ? .5 : .18),
             size.height * .52,
           );
+          final target = d.self
+              ? start
+              : Offset(size.width * .78, size.height * .52);
+          if (d.shots != null && !MediaQuery.disableAnimationsOf(context)) {
+            return AnimatedBuilder(
+              animation: progress,
+              builder: (_, _) =>
+                  _previewStage(d, progress, size, start, target),
+            );
+          }
           return CustomPaint(
             size: size,
-            painter: SkillDrawingPainter(
-              d,
-              timeline,
-              start,
-              d.self ? start : Offset(size.width * .78, size.height * .52),
-            ),
+            painter: SkillDrawingPainter(d, progress, start, target),
           );
         },
       ),
