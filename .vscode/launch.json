@@ -5,6 +5,10 @@
             "name": "Web (Chrome - Fast)",
             "request": "launch",
             "type": "dart",
+            "env": {
+                "TEMP": "${workspaceFolder}/.flutter-temp",
+                "TMP": "${workspaceFolder}/.flutter-temp"
+            },
             "program": "lib/main.dart",
             "args": [
                 "-d",
@@ -16,6 +20,10 @@
             "name": "Web (Chrome - Default)",
             "request": "launch",
             "type": "dart",
+            "env": {
+                "TEMP": "${workspaceFolder}/.flutter-temp",
+                "TMP": "${workspaceFolder}/.flutter-temp"
+            },
             "program": "lib/main.dart",
             "args": [
                 "-d",
@@ -26,12 +34,20 @@
             "name": "Android Emulator",
             "request": "launch",
             "type": "dart",
+            "env": {
+                "TEMP": "${workspaceFolder}/.flutter-temp",
+                "TMP": "${workspaceFolder}/.flutter-temp"
+            },
             "program": "lib/main.dart"
         },
         {
             "name": "Profile Mode",
             "request": "launch",
             "type": "dart",
+            "env": {
+                "TEMP": "${workspaceFolder}/.flutter-temp",
+                "TMP": "${workspaceFolder}/.flutter-temp"
+            },
             "program": "lib/main.dart",
             "flutterMode": "profile"
         }

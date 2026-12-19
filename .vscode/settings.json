@@ -1,3 +1,7 @@
 {
-    "cmake.sourceDirectory": "D:/Project/youran/youran_ai/linux"
+    "cmake.sourceDirectory": "D:/Project/youran/youran_ai/linux",
+    "terminal.integrated.env.windows": {
+        "TEMP": "${workspaceFolder}\\.flutter-temp",
+        "TMP": "${workspaceFolder}\\.flutter-temp"
+    }
 }

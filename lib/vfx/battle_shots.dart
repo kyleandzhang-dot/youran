@@ -3,7 +3,8 @@ part of 'procedural_skill_vfx.dart';
 /// Presentation only. Coordinates are fractions of the initial actor gap and
 /// stage height. Never feeds back into turn order, hit detection or health.
 class BattleShots {
-  BattleShots._(this._keys, this.hit, this.cinema);
+  BattleShots._(this._keys, this.hit, this.cinema, this.beats);
+  final List<double> beats;
   final BattleCinema? cinema;
   final List<List<dynamic>> _keys;
   final double hit;
@@ -13,6 +14,7 @@ class BattleShots {
     double end,
     double hit, {
     Object? cinema,
+    List<double> beats = const [],
   }) {
     if (rows is! List || rows.length < 3 || rows.length > 14) return null;
     final keys = <List<dynamic>>[];
@@ -21,7 +23,8 @@ class BattleShots {
       if (row is! List ||
           row.length != 10 ||
           !const {'wide', 'caster', 'target', 'pair'}.contains(row[1]) ||
-          !const {'smooth', 'dash', 'cut', 'orbit', 'leap'}.contains(row[9])) {
+          (!const {'smooth', 'dash', 'cut', 'orbit', 'leap'}.contains(row[9]) &&
+              !battleMoveNames.contains(row[9]))) {
         return null;
       }
       const limits = <int, (double, double)>{
@@ -54,6 +57,7 @@ class BattleShots {
       [wide(0), ...keys, wide(end)],
       hit,
       BattleCinema.parse(cinema, hit, end),
+      List.unmodifiable(beats),
     );
   }
 
@@ -74,24 +78,77 @@ class BattleShots {
     final index = _keys.indexWhere((k) => k[0] > seconds);
     final a = _keys[index - 1], b = _keys[index];
     final linear = ((seconds - a[0]) / (b[0] - a[0]));
+    final x = linear.toDouble();
+    final smooth = x * x * (3 - 2 * x);
+    final arc = math.sin(math.pi * x);
+    final lateDash = math.pow(x, 4).toDouble();
+    final fast = 1 - math.pow(1 - x, 4).toDouble();
     final f = switch (b[9]) {
+      'stepIn' => x * .4 + smooth * .6,
+      'lunge' => lateDash,
+      'rush' => x * x,
+      'blink' => x < .52 ? 0.0 : 1.0,
+      'passThrough' => math.min(1.0, x * 1.6),
+      'backstep' => fast,
+      'feint' => smooth + .21 * math.sin(x * math.pi * 2),
+      'vault' => x,
+      'dive' => x * x * x,
+      'rise' => math.sqrt(x),
+      'land' => x * x * .8 + .2 * x,
+      'draw' => smooth * smooth,
+      'recover' => 1 - math.pow(1 - x, 2).toDouble(),
       'cut' => 0.0,
       'dash' => 1 - math.pow(1 - linear, 3).toDouble(),
       _ => linear * linear * (3 - 2 * linear),
     };
     double value(int k) => ui.lerpDouble(a[k], b[k], f)!;
     final gap = target.dx - caster.dx;
-    final reach = self ? 0.0 : value(3);
+    final motion = switch (b[9]) {
+      // Extra approach, lift, tilt and visibility. Offsets vanish at the keys.
+      'stepIn' => (.012, .023, 3.0, 1.0),
+      'lunge' => (-.046, .008, 13.0, 1.0),
+      'rush' => (.04, .025, 9.0, 1.0),
+      'blink' => (0.0, 0.0, 0.0, 1 - arc * arc),
+      'passThrough' => (.11, .03, 8.0, 1 - .49 * arc),
+      'backstep' => (-.05, .04, -9.0, 1.0),
+      'sidestep' => (-.105, .024, -11.0, 1 - .37 * arc),
+      'duck' => (.023, -.049, 15.0, 1.0),
+      'feint' => (.068, .016, 8 * math.cos(x * math.pi), 1.0),
+      'brace' => (-.024, -.031, 6.0, 1.0),
+      'vault' => (.058, .26, 14.0, 1.0),
+      'dive' => (-.03, .144, 18.0, 1.0),
+      'rise' => (.045, .213, -8.0, 1.0),
+      'hover' => (.0, .094, -3.0, 1.0),
+      'land' => (0.0, .095 - .18 * x, 7.0, 1.0),
+      'draw' => (-.076, -.017, -14.0, 1.0),
+      'sweep' => (.034, .011, 19 * math.sin(x * math.pi * 2), 1.0),
+      'recoil' => (-.066, .012, -12.0, 1.0),
+      'recover' => (0.0, .019, -6.0, 1.0),
+      'vanish' => (0.0, .072, 0.0, math.max(0.0, 1 - 1.5 * arc)),
+      _ => (0.0, 0.0, 0.0, 1.0),
+    };
+    final reach = self ? 0.0 : (value(3) + arc * motion.$1).clamp(-.12, 1.28);
     // A leap is a parabolic offset between keyframes. Endpoints stay exact.
     final lift = b[9] == 'leap' ? .17 * 4 * f * (1 - f) : 0.0;
     final displacement = Offset(
       gap * reach,
-      -size.height * math.min(.32, value(4) + lift),
+      -size.height * (value(4) + lift + arc * motion.$2).clamp(-.05, .32),
     );
     final reaction = landed && !self
         ? ((seconds - hit) / .06).clamp(0.0, 1.0)
         : 0.0;
-    final recoil = Offset(gap * value(7), -size.height * value(8)) * reaction;
+    var recoil = Offset(gap * value(7), -size.height * value(8)) * reaction;
+    // Additional visual contacts never advance the battle clock or deal damage.
+    if (landed && !self) {
+      for (final beat in beats) {
+        final v = (seconds - beat) / math.min(.15, _keys.last[0] - beat);
+        if (v > 0 && v < 1) {
+          recoil +=
+              Offset(gap * .052, -size.height * .016) *
+              (math.sin(v * math.pi) * (1 - v));
+        }
+      }
+    }
     final from = caster + displacement;
     final to = self ? from : target + recoil;
     final center = size.center(Offset.zero);
@@ -116,8 +173,11 @@ class BattleShots {
       recoil,
       z,
       Offset((delta.dx * z).clamp(-mx, mx), (delta.dy * z).clamp(-my, my)),
-      value(5) * math.pi / 180 * gap.sign,
-      value(6),
+      (value(5) + arc * motion.$3).clamp(-25.0, 25.0) *
+          math.pi /
+          180 *
+          gap.sign,
+      value(6) * motion.$4,
       reach > 1.03,
     );
   }

@@ -288,7 +288,7 @@ class _BattleCardHand extends StatefulWidget {
   final String? selectedSkillName;
   final ValueChanged<String> onSkillSelected;
   final ValueChanged<String> onSkillQuickCast;
-  final ValueChanged<String?> onDragStateChanged;
+  final void Function(String? key, bool ready) onDragStateChanged;
   final bool Function(YoranBattleSkill)? assistReady;
   final String Function(YoranBattleSkill)? assistStatus;
   final bool compact;
@@ -332,16 +332,17 @@ class _BattleCardHandState extends State<_BattleCardHand>
       _casting = false;
       _activeDragSkillName = _keyFor(skill);
     });
-    widget.onDragStateChanged(_keyFor(skill));
+    _ready = false;
+    widget.onDragStateChanged(_keyFor(skill), false);
     unawaited(HapticFeedback.selectionClick());
   }
 
   void _endDrag(YoranBattleSkill skill, DraggableDetails details) {
     if (!mounted) return;
-    final quick = !_cancelled && _shouldQuickCast(details);
+    final quick = !_cancelled && !details.wasAccepted && _shouldQuickCast();
     setState(() => _casting = details.wasAccepted || quick);
     _clearQuickDragPointer();
-    widget.onDragStateChanged(null);
+    widget.onDragStateChanged(null, false);
     if (quick) widget.onSkillQuickCast(_keyFor(skill));
     _settle.duration = Duration(milliseconds: _casting ? 185 : 235);
     _settle.forward(from: 0).whenCompleteOrCancel(() {
@@ -360,12 +361,18 @@ class _BattleCardHandState extends State<_BattleCardHand>
   void _updateQuickDrag(DragUpdateDetails details) {
     _quickDragLatestGlobal = details.globalPosition;
     final start = _quickDragStartGlobal;
-    if (start != null && mounted)
-      _travel.value = details.globalPosition - start;
+    if (start == null || !mounted) return;
+    _travel.value = details.globalPosition - start;
+    final ready = _shouldQuickCast();
+    if (ready != _ready) {
+      _ready = ready;
+      widget.onDragStateChanged(_activeDragSkillName, ready);
+    }
   }
 
-  bool _shouldQuickCast(DraggableDetails details) {
-    if (details.wasAccepted) return false;
+  bool _ready = false;
+
+  bool _shouldQuickCast() {
     final start = _quickDragStartGlobal;
     final end = _quickDragLatestGlobal;
     if (start == null || end == null) return false;

@@ -10,10 +10,17 @@ Widget duelPreview() => MaterialApp(
   home: YoranBattlePage(
     playerName: '沈清霜',
     enemyName: '玄甲将',
+    // Preview only. Keep the skill power at 100% to compare with the base 10.
+    equipment: const [
+      YoranBattleEquipment(id: 'blade', name: '试炼长刀', slot: 'handheld', quality: 10, enhancementLevel: 10),
+      YoranBattleEquipment(id: 'ring', name: '试炼戒指', slot: 'accessory', quality: 10),
+      YoranBattleEquipment(id: 'charm', name: '试炼玉佩', slot: 'accessory', quality: 10),
+    ],
     companions: [
       YoranBattleCompanion(
         id: 'wing',
         name: '羽衣',
+        star: 10,
         avatar: '',
         portrait: 'assets/images/red_wolf.png',
         skills: [

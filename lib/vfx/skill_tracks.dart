@@ -126,11 +126,28 @@ class _Motion {
     this.density,
     this.flight,
     this.tint,
+    this.path,
+    this.cycles,
+    this.onHit,
   );
   final Offset delta;
   final double spin, density;
   final double? endScale;
-  final bool flight;
+  final bool flight, onHit;
+  final SkillPath? path;
+  final int cycles;
+  double phase(double u) => cycles == 1 ? u : (u * cycles) % 1;
+
+  Offset position(
+    double u,
+    Offset caster,
+    Offset target,
+    Offset anchor,
+    double unit,
+    bool reverse,
+  ) =>
+      path?.sample(u, caster, target, anchor, unit, reverse) ??
+      (flight ? Offset.lerp(caster, target, u)! : anchor);
   final List<double>? tint;
 }
 
@@ -148,7 +165,7 @@ class _Track {
   );
   final String anchor;
   final _Motion motion;
-  final _Fx kind;
+  final Enum kind; // _Fx particle emitter or _Cue scene effect
   final double start, duration, scale, radians, gain;
   final Offset offset;
 }
@@ -188,6 +205,8 @@ class _TrackPlan {
   final List<double> primary, accent;
   final double dim, zoom, shake, freeze, duration, impact;
 
+  static final _pathsByName = SkillPath.values.asNameMap();
+
   static _TrackPlan? parse(Object? data) {
     if (data is! Map) return null;
     final rows = data['tracks'];
@@ -208,8 +227,23 @@ class _TrackPlan {
     }
 
     try {
-      final end = number(data['end'], 1.6, 5);
+      final end = number(data['end'], .4, 5);
       final hit = number(data['hit'], end * .2, end * .85);
+      final beats = <double>[];
+      if (data.containsKey('beats')) {
+        final times = data['beats'];
+        if (times is! List || times.length > 8) _invalid();
+        for (final instant in times) {
+          final value = number(instant, 0, end);
+          if (value <= 0 ||
+              value >= end ||
+              (value - hit).abs() < .0599 ||
+              (beats.isNotEmpty && value - beats.last < .0599)) {
+            _invalid();
+          }
+          beats.add(value);
+        }
+      }
       final tracks = <_Track>[];
       for (final row in rows) {
         if (row is! List ||
@@ -220,10 +254,10 @@ class _TrackPlan {
         }
         final anchor = row.length >= 9 ? row[8] : 'target';
         if (!const {'caster', 'target', 'pair'}.contains(anchor)) _invalid();
-        final index = skillEffectNames.indexOf(row[0] as String);
+        final kind = _trackKinds[row[0]];
         final begin = number(row[1], 0, end);
         final duration = number(row[2], .02, end);
-        if (index < 0 || begin + duration > end + .001) _invalid();
+        if (kind == null || begin + duration > end + .001) _invalid();
         final m = row.length == 10 ? row[9] : const {};
         if (m is! Map ||
             m.keys.any(
@@ -235,6 +269,9 @@ class _TrackPlan {
                 'density',
                 'flight',
                 'tint',
+                'path',
+                'cycles',
+                'onHit',
               }.contains(k),
             ) ||
             (m.containsKey('flight') && m['flight'] is! bool)) {
@@ -242,6 +279,16 @@ class _TrackPlan {
         }
         double prop(String key, double lo, double hi, [double fallback = 0]) =>
             m.containsKey(key) ? number(m[key], lo, hi) : fallback;
+        final path = _pathsByName[m['path']];
+        final cycles = m.containsKey('cycles') ? m['cycles'] : 1;
+        if ((m.containsKey('path') && (path == null || m['flight'] == true)) ||
+            cycles is! int ||
+            cycles < 1 ||
+            cycles > 9 ||
+            (cycles > 1 && duration / cycles < .0799) ||
+            (m.containsKey('onHit') && m['onHit'] is! bool)) {
+          _invalid();
+        }
         final motion = _Motion(
           Offset(prop('dx', -1280, 1280), prop('dy', -720, 720)),
           prop('spin', -720, 720) * math.pi / 180,
@@ -249,10 +296,13 @@ class _TrackPlan {
           prop('density', .3, 1.5, 1),
           m['flight'] == true,
           m.containsKey('tint') ? color(m['tint']) : null,
+          path,
+          cycles,
+          m['onHit'] == true,
         );
         tracks.add(
           _Track(
-            _Fx.values[index],
+            kind,
             begin,
             duration,
             Offset(number(row[3], 0, 1280) - 640, number(row[4], 0, 720) - 360),
@@ -274,7 +324,30 @@ class _TrackPlan {
         number(data['freeze'] ?? 0, 0, .15),
         end,
         hit / end,
-        BattleShots.parse(data["shots"], end, hit, cinema: data['cinema']),
+        BattleShots.parse(
+              data["shots"],
+              end,
+              hit,
+              cinema: data['cinema'],
+              beats: beats,
+            ) ??
+            (beats.isNotEmpty ||
+                    tracks.any(
+                      (e) =>
+                          e.kind is _Cue ||
+                          e.kind is _Mark ||
+                          e.motion.path != null,
+                    )
+                ? BattleShots.parse(
+                    [
+                      for (final sec in [0, hit, end])
+                        [sec, 'wide', 1, 0, 0, 0, 1, 0, 0, 'smooth'],
+                    ],
+                    end,
+                    hit,
+                    beats: beats,
+                  )
+                : null),
       );
     } on FormatException {
       return null;
@@ -294,8 +367,10 @@ class _TrackPlan {
     return _SpriteBatch.image != null;
   }
 
-  double _fade(double time) =>
-      math.min(1.0, math.min(time * 5, (duration - time) * 3)).clamp(0.0, 1.0);
+  double _fade(double time) {
+    final ramp = math.min(1.0, duration / 1.6);
+    return (math.min(time * 5, (duration - time) * 3) / ramp).clamp(0.0, 1.0);
+  }
 
   Color backdropAt(double progress) {
     final raw = duration * progress;
@@ -329,8 +404,11 @@ class _TrackPlan {
 
     for (var i = 0; i < tracks.length; i++) {
       final track = tracks[i];
-      final u = (t - track.start) / track.duration;
-      if (u < 0 || u >= 1) continue;
+      final elapsed = (t - track.start) / track.duration;
+      if (elapsed < 0 || elapsed >= 1 || (track.motion.onHit && !landed)) {
+        continue;
+      }
+      final u = track.motion.phase(elapsed);
       final anchor = switch (track.anchor) {
         'caster' => caster,
         'pair' => Offset.lerp(caster, target, .5)!,
@@ -339,7 +417,7 @@ class _TrackPlan {
       final motion = track.motion;
       final offset = track.offset + motion.delta * u;
       final center =
-          (motion.flight ? Offset.lerp(caster, target, u)! : anchor) +
+          motion.position(u, caster, target, anchor, unit, reverse) +
           jitter +
           Offset(offset.dx * sign, offset.dy) * unit;
       final radius =
@@ -348,10 +426,52 @@ class _TrackPlan {
           720;
       final angle = track.radians + motion.spin * u;
       final rgb = motion.tint ?? primary;
+      if (motion.path != null && track.kind == _Mark.sparkCore) {
+        // A trailing curve sampled from the same clock, even during a seek.
+        final ink = _EffectBrush.rgb(rgb);
+        var point = center;
+        for (int j = 1; j <= 12; j++) {
+          final v = math.max(0.0, u - j * .012);
+          final past =
+              motion.position(v, caster, target, anchor, unit, reverse) +
+              jitter +
+              Offset(
+                    (track.offset.dx + motion.delta.dx * v) * sign,
+                    track.offset.dy + motion.delta.dy * v,
+                  ) *
+                  unit;
+          final k = (13 - j) / 12;
+          canvas.drawLine(
+            point,
+            past,
+            Paint()
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = unit * (9 * k + 1)
+              ..color = ink.withValues(
+                alpha: (fade * k * track.gain).clamp(0, 1),
+              ),
+          );
+          point = past;
+          if (v == 0) break;
+        }
+      }
       canvas.save();
       canvas.translate(center.dx, center.dy);
       canvas.scale(sign * radius / 720, radius / 720);
       canvas.rotate(angle);
+      if (track.kind case final _Mark mark) {
+        _ContactArt(canvas, u, track.gain * fade, rgb, accent).mark(mark);
+        canvas.restore();
+        continue;
+      }
+      if (track.kind case final _Cue cue) {
+        if (cue.index < _Cue.split.index &&
+            (landed || cue.index < _Cue.jab.index)) {
+          _ContactArt(canvas, u, track.gain * fade, rgb, accent).paint(cue);
+        }
+        canvas.restore();
+        continue;
+      }
       _EffectBrush(
         canvas,
         u,
@@ -359,7 +479,7 @@ class _TrackPlan {
         rgb,
         accent,
         motion.density * detail,
-      ).draw(track.kind, i);
+      ).draw(track.kind as _Fx, i);
       canvas.restore();
     }
   }
