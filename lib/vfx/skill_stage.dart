@@ -68,10 +68,11 @@ Widget _previewStage(
       CustomPaint(painter: SkillDrawingPainter(d, clock, from, to)),
     ],
   );
+  final scene = d.feedbackFrame(stage, time, size, from, to);
   return pose.frame(
     d.self || cinema == null
-        ? stage
-        : cinema.impact(stage, time, size, to, false, d.cinemaAccent),
+        ? scene
+        : cinema.impact(scene, time, size, to, false, d.cinemaAccent),
   );
 }
 

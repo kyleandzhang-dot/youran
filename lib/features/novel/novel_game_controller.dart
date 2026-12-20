@@ -5040,7 +5040,7 @@ class NovelGameController extends ChangeNotifier {
           return <String, dynamic>{
             ...item,
             'star': star,
-            'skill_effect_multiplier': 1.0 + star * .03,
+            'skill_effect_multiplier': 1.0 + star * .05,
           };
         })
         .toList(growable: false);

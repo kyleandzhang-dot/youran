@@ -2289,7 +2289,7 @@ class _CharacterHeroStageState extends State<_CharacterHeroStage> {
         _localStar + 1,
       ).clamp(0, 10).toInt();
       setState(() => _localStar = nextStar);
-      _showCompanionMessage('升级成功 · 援战技能效果 +3%');
+      _showCompanionMessage('升级成功 · 援战技能效果 +5%');
     } catch (error) {
       if (!mounted) return;
       final message = error is NovelBackendException
@@ -2657,7 +2657,7 @@ class _CharacterStarUpgradeAction extends StatelessWidget {
                 Text(
                   fullStar
                       ? '满级'
-                      : '升级 $fragments/$_characterUpgradeFragmentsRequired · +3%',
+                      : '升级 $fragments/$_characterUpgradeFragmentsRequired · +5%',
                   maxLines: 1,
                   style: TextStyle(
                     color: foreground,

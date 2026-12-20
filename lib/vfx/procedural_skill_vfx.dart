@@ -7,10 +7,13 @@ import 'package:flutter/services.dart' show rootBundle;
 part 'dragon.dart';
 part 'skill_atlas.dart';
 part 'skill_tracks.dart';
+part 'skill_paths.dart';
 part 'skill_library.dart';
 part 'stellar_dust.dart';
 part 'particle_batch.dart';
 part 'battle_shots.dart';
+part 'battle_feedback.dart';
+part 'screen_feedback.dart';
 part 'skill_stage.dart';
 
 // Expressions compile once per skill. No dynamic code, recursion at render time

@@ -17,6 +17,13 @@ class _MissRolls implements math.Random {
   bool nextBool() => false;
 }
 
+class _AssistRolls extends _MissRolls {
+  _AssistRolls(this.percentile);
+  final int percentile;
+  @override
+  int nextInt(int max) => max == 100 ? percentile : 0;
+}
+
 void main() {
   for (final size in [
     const Size(1280, 720),
@@ -132,6 +139,16 @@ void main() {
         await tester.pump();
         await drag.moveBy(const Offset(4, -7));
         await tester.pump(const Duration(milliseconds: 170));
+        expect(find.text('继续上滑'), findsOneWidget);
+        await capture('drag-start');
+        await drag.moveBy(const Offset(0, -55));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 160));
+        expect(find.text('松手释放'), findsOneWidget);
+        await capture('drag-ready');
+        await drag.moveBy(const Offset(0, 55));
+        await tester.pump();
+        expect(find.text('继续上滑'), findsOneWidget);
         final raised = tester.getCenter(card);
         expect(raised.dy, lessThan(start.dy - 20));
         expect(raised.dx, closeTo(start.dx + 4, 4));
@@ -221,6 +238,7 @@ void main() {
     await tester.pump();
     await gesture.moveBy(const Offset(16, -60));
     await tester.pump(const Duration(milliseconds: 170));
+    expect(find.text('松手释放'), findsOneWidget);
     await gesture.up();
     await tester.pump();
     for (var i = 0; i < 20; i++) {
@@ -244,39 +262,69 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
-  testWidgets('dropping an assist uses one charge and returns control', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(844, 390));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(duelPreview());
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 2));
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.tap(find.byTooltip('羽衣 · 剩余1个限定技'));
-    await tester.pump();
-    final drag = await tester.startGesture(
-      tester.getCenter(find.text('天羽屠龙舞')),
+  for (final (roll, damage) in [(15, 55), (20, 35)]) {
+    testWidgets(
+      'assist uses full equipment at roll $roll and returns control',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(844, 390));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final demo = (duelPreview() as MaterialApp).home! as YoranBattlePage;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: YoranBattlePage(
+              random: _AssistRolls(roll),
+              equipment: demo.equipment,
+              companions: demo.companions,
+              skills: demo.skills,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.tap(find.byTooltip('羽衣 · 剩余1个限定技'));
+        await tester.pump();
+        final drag = await tester.startGesture(
+          tester.getCenter(find.text('天羽屠龙舞')),
+        );
+        await drag.moveBy(const Offset(0, -26));
+        await tester.pump();
+        await drag.moveTo(const Offset(440, 185));
+        await tester.pump(const Duration(milliseconds: 160));
+        expect(find.text('松手释放'), findsOneWidget);
+        await drag.up();
+        await tester.pump();
+        var cameraSeen = false;
+        for (var i = 0; i < 150; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          cameraSeen |= find
+              .byKey(const ValueKey('battle-shot-camera'))
+              .evaluate()
+              .isNotEmpty;
+        }
+        expect(cameraSeen, isTrue);
+        expect(find.byTooltip('羽衣 · 剩余0个限定技'), findsOneWidget);
+        final portrait = find.byKey(const ValueKey('assist-portrait-wing'));
+        expect(tester.widget<ClipOval>(portrait).clipBehavior, Clip.antiAlias);
+        expect(
+          find.descendant(of: portrait, matching: find.byType(ColorFiltered)),
+          findsOneWidget,
+        );
+        expect(find.text('松手释放'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('battle-enemy-target')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byTooltip('战斗记录'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(
+          find.textContaining('装备威力×2.30 · 援助暴击20% · 星级+50% · 伤害$damage'),
+          findsOneWidget,
+        );
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 2));
+      },
     );
-    await drag.moveBy(const Offset(0, -26));
-    await tester.pump();
-    await drag.moveTo(const Offset(440, 185));
-    await tester.pump(const Duration(milliseconds: 160));
-    expect(find.text('松手释放'), findsOneWidget);
-    await drag.up();
-    await tester.pump();
-    var cameraSeen = false;
-    for (var i = 0; i < 150; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-      cameraSeen |= find
-          .byKey(const ValueKey('battle-shot-camera'))
-          .evaluate()
-          .isNotEmpty;
-    }
-    expect(cameraSeen, isTrue);
-    expect(find.byTooltip('羽衣 · 剩余0个限定技'), findsOneWidget);
-    expect(find.byKey(const ValueKey('battle-enemy-target')), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 2));
-  });
+  }
 }

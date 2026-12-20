@@ -172,12 +172,12 @@ void main() {
     await tester.pump();
     expect(
       tester.widget<Slider>(find.byType(Slider)).value,
-      SkillDrawing.parse(effectSamples.first)!.impact,
+      SkillDrawing.parse(allSamples.first)!.impact,
     );
     await tester.tap(find.text('看战斗分镜'));
     await tester.pump();
     expect(find.byType(ProceduralSkillVfx), findsOneWidget);
-    await tester.tap(find.text('单项 · 110'));
+    await tester.tap(find.text('粒子 · 110'));
     await tester.pump();
     await tester.enterText(find.byType(TextField), 'prism');
     await tester.pump();
