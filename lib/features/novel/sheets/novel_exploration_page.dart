@@ -2330,7 +2330,11 @@ class _NovelExplorationPageState extends State<NovelExplorationPage> {
               stripImage: images.strip,
               spriteImages: images.sprites,
               playerImage: images.player,
-              playerPortraitUrl: widget.controller?.protagonist?.portraitUrl ?? '',
+              playerPortraitUrl: (widget.controller?.protagonist?.portraitUrl ?? '').trim().isNotEmpty
+                  ? widget.controller!.protagonist!.portraitUrl
+                  : widget.controller?.protagonist?.gender.trim() == '男'
+                      ? 'yoran:male-walk'
+                      : '',
               actorActivities: widget.controller?.actorActivities ?? const {},
               npcVitals: widget.controller?.npcVitals ?? const {},
               playerPose: widget.controller?.playerScenePose ?? 'stand',

@@ -1,0 +1,95 @@
+<!DOCTYPE html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>悠然 · 男性动作库</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5f0;color:#233d38;font:15px system-ui,"Microsoft YaHei"}main{max-width:990px;padding:22px;margin:auto}header,footer,nav,label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:23px;letter-spacing:1px}b{font-size:11px;letter-spacing:3px;color:#64827c}button{border:1px solid #d2dbd7;border-radius:10px;padding:10px 16px;background:white;color:inherit;font:inherit;cursor:pointer;touch-action:none;user-select:none}button.on,button:active{background:#1a6355;color:white;border-color:#1a6355}section{position:relative;height:min(57vh,510px);min-height:290px;overflow:hidden;border-radius:18px;background:linear-gradient(#bfdeda,#f8edcf 78%,#dbd6bf 78%);margin:14px 0 20px}#street{position:absolute;inset:20% 0 20%;background:repeating-linear-gradient(90deg,#c1d4cb 0 7px,#e0e8dc 7px 46px,#b1c8c1 46px 51px,#d3e0d7 51px 142px,#afc7c1 142px 148px,#e8e9d8 148px 193px);clip-path:polygon(0 15%,20% 15%,20% 26%,34% 26%,34% 3%,62% 3%,62% 17%,78% 17%,78% 0,100% 0,100% 100%,0 100%);opacity:.65}#road{position:absolute;inset:80% 0 0;background:repeating-linear-gradient(113deg,transparent 0 143px,#bbb69e60 144px 145px),linear-gradient(#eeebdc 48%,#d8d3bf 49%,#ebe6d7 50%);border-top:7px solid #fcf9e8}#feet{position:absolute;bottom:11%;left:50%;width:0;height:78%}#feet:before{content:"";position:absolute;bottom:-2%;width:16vh;height:4%;border-radius:100%;transform:translateX(-50%);background:#4e503c35;filter:blur(3px)}canvas{position:absolute;bottom:-3%;height:100%;transform-origin:45.4% 100%;left:0}output{font-variant-numeric:tabular-nums}input{accent-color:#1a6355}p{color:#62756e;font-size:13px;line-height:1.7}#badge{position:absolute;top:14px;left:16px;background:#ffffffa0;border-radius:20px;padding:6px 12px;font-size:12px}@media(max-width:550px){main{padding:12px}button{padding:9px 13px}section{height:51vh}}
+</style>
+
+<style>
+main{padding-top:12px}h1{margin:4px 0 10px}button{padding:9px 15px}section{height:min(52vh,465px);margin:10px 0 14px}#feet{height:84%;bottom:9%}#badge{font-size:13px}#readout{font-size:13px;color:#59736b}#seek{width:100%;margin:0 0 14px}nav{gap:6px}.tools{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px}.tools button,.upload{border:0;background:none;padding:6px;color:#22675d;font-size:14px;text-decoration:underline;cursor:pointer}#help{margin:12px 0}#flip{position:absolute;right:12px;top:12px;background:#ffffffaa;border:0;font-size:13px}#step{padding-inline:10px}#rate{width:95px}button:disabled{opacity:.4}#error{color:#863806}#feet canvas{pointer-events:none}
+@media(max-width:580px){header nav{width:100%;justify-content:space-between}nav button,footer button{padding:8px 10px;font-size:14px}section{height:43vh}footer{gap:12px}footer label{font-size:13px}main{padding:12px}h1{font-size:20px}}
+</style>
+<main><header><div><b>YORAN　/　MOTION 01</b><h1>男性动作库</h1></div>
+<nav id=modes><button data-mode=idle>待机</button><button data-mode=walk class=on>行走</button><button data-mode=run>跑步</button><button data-mode=attack>出拳</button><button data-mode=old>旧版行走</button></nav></header>
+<section><div id=street></div><div id=road></div><div id=feet></div><span id=badge>加载中</span><button id=flip>转向 ⇄</button></section>
+<input id=seek type=range min=0 max=999 value=0 aria-label=动作进度>
+<footer><nav><button id=play class=on>暂停</button><button id=step>单帧</button><button id=bones>骨骼</button><button id=left>←</button><button id=right>→</button></nav>
+<label>速度<input id=rate type=range min=20 max=150 value=100><output id=val>1.00 ×</output></label></footer>
+<p id=help>按住 A / D 行走，按 Shift 加速，松开待机。空格暂停，J 出拳。拖动进度条检查姿势。</p>
+<div class=tools><div id=readout>灰衣男生　·　右侧面模板</div><nav><label class=upload>试穿同姿势图片<input id=file hidden type=file accept="image/png,image/webp,image/jpeg"></label><button id=reset>还原</button><button id=export>导出动作图集</button></nav></div>
+<p>试穿图需与原图的身高、关节位置和朝向一致，使用透明或白色背景。图片只在本机处理。导出透明 PNG，每格 256 × 384，按行排列。</p><p id=error></p></main>
+<script src="hero-legacy.js"></script><script src="hero.js"></script><script>
+const $=id=>document.getElementById(id);
+const names={walk:'行走',run:'跑步',attack:'出拳',idle:'待机',old:'旧版行走'};
+const durations={walk:1.02,run:.68,attack:1.14,idle:3.4,old:1.02};
+let mode='walk',playing=true,bones=false,phase=0,dir=1,dist=0,rig,old,manual=false,custom=false;
+const surface=document.createElement('canvas');surface.width=256;surface.height=384;$('feet').append(surface);
+const ctx=surface.getContext('2d');
+function show(){
+ if(!rig)return;
+ ctx.clearRect(0,0,256,384);
+ ctx.drawImage(mode==='old'?old.pose(Math.floor(phase*24)):rig.render(mode,phase,bones),0,0);
+ surface.style.transform='translateX(-45.4%) scaleX('+dir+')';
+ $('street').style.backgroundPosition=dist*.54+'px 0';$('road').style.backgroundPosition=dist+'px 0';
+ $('seek').value=Math.floor(phase*1000);
+ $('badge').textContent=names[mode]+'　'+String(1+Math.floor(phase*24)).padStart(2,'0')+' / 24';
+}
+function play(v){playing=v;$('play').textContent=v?'暂停':'继续';$('play').classList.toggle('on',v)}
+function select(m){
+ if(!(['walk','old'].includes(m)&&['walk','old'].includes(mode)))phase=0;
+ mode=m;play(true);
+ for(let b of $('modes').children)b.classList.toggle('on',b.dataset.mode===m);
+ $('bones').disabled=m==='old';show()
+}
+for(let b of $('modes').children)b.onclick=()=>select(b.dataset.mode);
+$('play').onclick=()=>play(!playing);
+$('step').onclick=()=>{play(false);phase=((Math.floor(phase*24+1e-7)+1)%24)/24;show()};
+$('seek').oninput=e=>{play(false);phase=e.target.value/1000;show()};
+$('rate').oninput=e=>$('val').textContent=(e.target.value/100).toFixed(2)+' ×';
+$('flip').onclick=()=>{dir=-dir;show()};
+$('bones').onclick=()=>{bones=!bones;$('bones').classList.toggle('on',bones);show()};
+function hold(side,run){manual=true;dir=side;let m=run?'run':'walk';if(m!==mode)select(m);play(true)}
+function release(){if(manual){manual=false;select('idle')}}
+for(let id of ['left','right']){
+ $(id).onpointerdown=e=>{$(id).setPointerCapture(e.pointerId);hold(id==='left'?-1:1,mode==='run')};
+ $(id).onlostpointercapture=release
+}
+onkeydown=e=>{
+ if(e.code==='Space'){e.preventDefault();if(!e.repeat)play(!playing)}
+ if(e.code==='KeyJ'&&!e.repeat)select('attack');
+ if(['KeyA','ArrowLeft','KeyD','ArrowRight'].includes(e.code)){e.preventDefault();hold(['KeyA','ArrowLeft'].includes(e.code)?-1:1,e.shiftKey)}
+ if(e.key==='Shift'&&manual&&mode!=='run')select('run')
+};
+onkeyup=e=>{if(['KeyA','ArrowLeft','KeyD','ArrowRight'].includes(e.code))release();if(e.key==='Shift'&&manual)select('walk')};
+onblur=release;
+let last=performance.now();
+function animate(now){
+ const dt=Math.min(.06,(now-last)/1000)*Number($('rate').value)/100;last=now;
+ if(playing&&rig){
+  const cycles=dt/durations[mode];phase=(phase+cycles)%1;
+  const stride=mode==='old'?.45:(YoranHero.stride[mode]||0)/1536;
+  dist-=dir*cycles*stride*$('feet').clientHeight;show();
+ }
+ requestAnimationFrame(animate)
+}
+const image=new Image();
+function use(im,label){
+ const next=YoranHero.bind(im),prev=YoranLegacy.bind(im);
+ rig=next;old=prev;$('readout').textContent=label;$('error').textContent='';show()
+}
+image.onload=()=>{use(image,'灰衣男生　·　右侧面模板');requestAnimationFrame(animate)};
+image.src='hero-pose.png'
+$('reset').onclick=()=>{use(image,'灰衣男生　·　右侧面模板');$('file').value=''};
+$('file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ const url=URL.createObjectURL(file),im=new Image();
+ try{im.src=url;await im.decode();use(im,file.name)}
+ catch{$('error').textContent='无法载入该图片，请检查图片格式。'}
+ finally{URL.revokeObjectURL(url)}
+};
+$('export').onclick=()=>{
+ if(!rig)return;
+ const sheet=document.createElement('canvas');sheet.width=1536;sheet.height=1536;
+ const g=sheet.getContext('2d');
+ for(let i=0;i<24;i++)g.drawImage(mode==='old'?old.pose(i):rig.render(mode,i/24),i%6*256,Math.floor(i/6)*384);
+ const link=document.createElement('a');link.href=sheet.toDataURL();link.download='Yoran-'+mode+'-6x4.png';link.click()
+};
+</script></html>

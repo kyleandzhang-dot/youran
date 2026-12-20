@@ -238,7 +238,17 @@
         n={img,...portraitEffects(img),url:spec.url,x:(spec.u-.5)*X*1.8,z:(spec.v-.5)*Z*1.6,ready:false};
         sprites.set(spec.id,n);
         img.style.cssText='position:absolute;left:0;top:0;max-width:none;transform-origin:50% 100%;will-change:transform;visibility:hidden';
-        img.onload=()=>{if(sprites.get(spec.id)!==n)return;n.ready=true;n.settled=true;drawNpcs(0);notifyReady()};
+        img.onload=()=>{
+          if(sprites.get(spec.id)!==n)return;
+          if(spec.walkTemplate && window.YoranHero){
+            try{
+              const rig=window.YoranHero.player(img);
+              rig.surface.style.cssText=img.style.cssText;
+              img.replaceWith(rig.surface);
+              n.img=rig.surface;n.rig=rig;
+            }catch(error){console.warn('Unable to bind walking pose',error)}
+          }
+          n.ready=true;n.settled=true;drawNpcs(0);notifyReady()};
         img.onerror=()=>{if(sprites.get(spec.id)!==n)return;n.ready=false;n.settled=true;notifyReady()};
         // Retry as a regular image if the CDN disallows anonymous canvas access.
         const failed=img.onerror;
@@ -262,13 +272,25 @@
       const s=n.spec,tx=(s.u-.5)*X*1.8,rawZ=(s.v-.5)*Z*1.6;
       const tz=plate?.visible?clamp(rawZ,-20,43):rawZ;
       const k=1-Math.exp(-dt*18);
-      if(sprites===playerSprites){n.x=px;n.z=pz}
+      if(sprites===playerSprites){
+        if(n.rig){
+          const distance=dt>0?Math.hypot(px-n.x,pz-n.z):0;
+          if(n.rig.advance(distance,portraitHeight,dt,current?.[9]?.[5])&&n.caster){
+            const map=n.caster.material.map,c=map.image;
+            const ctx=c.getContext('2d');
+            ctx.clearRect(0,0,c.width,c.height);
+            ctx.drawImage(n.img,0,0,c.width,c.height);
+            map.needsUpdate=true;R.shadowMap.needsUpdate=true;
+          }
+        }
+        n.x=px;n.z=pz;
+      }
       else{n.x+=(tx-n.x)*k;n.z+=(tz-n.z)*k}
       if(!n.shadowChecked){makeNpcShadow(n);n.shadowChecked=true}
       npcPoint.set(n.x,Math.max(terrainY(n.x,n.z),sea)-drop(n.x,n.z),n.z).project(cam);
       const x=(npcPoint.x+1)*innerWidth/2,y=(1-npcPoint.y)*innerHeight/2;
       const height=portraitHeight*Math.cos(pitch)*innerHeight/dist;
-      const width=height*n.img.naturalWidth/n.img.naturalHeight;
+      const width=height*(n.img.naturalWidth||n.img.width)/(n.img.naturalHeight||n.img.height);
       n.img.style.width=width+'px';n.img.style.height=height+'px';
       n.img.style.visibility='visible';n.img.style.opacity=s.opacity??1;
       updateNpcShadow(n);
@@ -864,7 +886,7 @@
   function makeNpcShadow(n){
     // Never send a cross-origin portrait to WebGL without readable pixels.
     const canvas=document.createElement('canvas');
-    canvas.height=256;canvas.width=Math.max(1,Math.min(256,Math.round(256*n.img.naturalWidth/n.img.naturalHeight)));
+    canvas.height=256;canvas.width=Math.max(1,Math.min(256,Math.round(256*(n.img.naturalWidth||n.img.width)/(n.img.naturalHeight||n.img.height))));
     const ctx=canvas.getContext('2d');
     // Display the original image in screen space. Only its shadow uses a small mask.
     n.bottom=0;
@@ -1172,8 +1194,9 @@
     if(indoors)return;
     syncDistrict();
     syncBusiness();
-    const drive=args[9],url=drive?.[6];
-    if(url||playerSprites.size)syncNpcs(url?[{id:'player',url,u:args[0],v:args[1],facing:drive[7]}]:[],playerSprites);
+    const drive=args[9],walkTemplate=drive?.[6]==='yoran:male-walk';
+    const url=walkTemplate?'hero-pose.png':drive?.[6];
+    if(url||playerSprites.size)syncNpcs(url?[{id:'player',url,walkTemplate,u:args[0],v:args[1],facing:drive[7]}]:[],playerSprites);
     const nextNpcs=JSON.stringify(args[11]||[]);
     if(nextNpcs!==npcKey){npcKey=nextNpcs;syncNpcs(args[11])}
     setQuality(args[6]!==false);
