@@ -22,6 +22,8 @@ class NovelTopHud extends StatelessWidget {
     required this.onOpenProfile,
     required this.onOpenStore,
     required this.onOpenSettings,
+    this.onTogglePause,
+    this.paused = false,
   });
 
   final NovelGameController controller;
@@ -29,6 +31,8 @@ class NovelTopHud extends StatelessWidget {
   final VoidCallback onOpenProfile;
   final VoidCallback onOpenStore;
   final VoidCallback onOpenSettings;
+  final VoidCallback? onTogglePause;
+  final bool paused;
 
   @override
   Widget build(BuildContext context) {
@@ -42,33 +46,12 @@ class NovelTopHud extends StatelessWidget {
     final avatarSize = shortWide ? 32.0 : (compact ? 35.0 : 38.0);
     final buttonDimension = shortWide ? 34.0 : (compact ? 36.0 : 38.0);
 
-    // 横屏的故事时间收进右上角工具区，紧挨积分左侧。
-    // 直接读取 Controller 现有 storyClock，不新增 NovelTopHud 构造参数。
-    final storyClock = controller.storyClock;
     final showStoryTime = controller.desktopMode &&
         MediaQuery.orientationOf(context) == Orientation.landscape &&
         controller.storyStarted &&
         !controller.isCinematic &&
         MediaQuery.viewInsetsOf(context).bottom <= 0 &&
-        storyClock.enabled;
-    final storyDayLabel = showStoryTime
-        ? (storyClock.dayLabel.trim().isNotEmpty
-            ? storyClock.dayLabel.trim()
-            : '第${storyClock.dayIndex < 1 ? 1 : storyClock.dayIndex}天')
-        : '';
-    final storyPeriodLabel = showStoryTime
-        ? (storyClock.timeDescription.trim().isNotEmpty
-            ? storyClock.timeDescription.trim()
-            : switch (storyClock.periodKey) {
-                'morning' => '早晨',
-                'noon' => '中午',
-                'afternoon' => '下午',
-                'evening' => '傍晚',
-                'night' => '夜晚',
-                'midnight' => '深夜',
-                _ => '',
-              })
-        : '';
+        controller.storyClock.enabled;
 
     return AnimatedOpacity(
       opacity: generating ? .42 : 1,
@@ -80,7 +63,7 @@ class NovelTopHud extends StatelessWidget {
             Expanded(
               child: Row(
                 children: <Widget>[
-                  _TopIconButton(
+                  NovelHudIconButton(
                     tooltip: '菜单',
                     icon: Icons.menu_rounded,
                     assetPath: 'assets/images/icons/menu.png',
@@ -132,7 +115,8 @@ class NovelTopHud extends StatelessWidget {
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        _HealthBar(progress: controller.protagonistHp / 100),
+                                        Tooltip(message: '生命 ${controller.protagonistHp}% · ${controller.survivalState["condition"] ?? controller.protagonistCondition}',
+                                          child: _HealthBar(progress: controller.protagonistHp / 100)),
                                         if (controller.storyStarted) ...[
                                           const SizedBox(width: 8),
                                           NovelSurvivalIndicators(state: controller.survivalState, compact: shortWide),
@@ -155,21 +139,27 @@ class NovelTopHud extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                if (storyDayLabel.isNotEmpty) ...<Widget>[
-                  _NovelTopStoryTimeLabel(
-                    dayLabel: storyDayLabel,
-                    periodLabel: storyPeriodLabel,
-                    shortWide: shortWide,
+                if (showStoryTime) ...[
+                  NovelWorldClockControl(
+                    clock: controller.storyClock,
+                    paused: paused,
+                    onToggle: onTogglePause,
+                    compact: shortWide,
                   ),
-                  SizedBox(width: shortWide ? 6 : 8),
+                  SizedBox(width: shortWide ? 4 : 6),
                 ],
-                NovelScoreChip(
-                  score: controller.score,
-                  onTap: onOpenStore,
-                  compact: compact,
+                ValueListenableBuilder<int>(
+                  valueListenable: _novelPrimaryTabIndex,
+                  builder: (_, tab, child) =>
+                      tab == 0 || tab == 4 ? child! : const SizedBox.shrink(),
+                  child: NovelScoreChip(
+                    score: controller.score,
+                    onTap: onOpenStore,
+                    compact: compact,
+                  ),
                 ),
                 SizedBox(width: shortWide ? 0 : 2),
-                _TopIconButton(
+                NovelHudIconButton(
                   tooltip: '设置',
                   icon: Icons.settings_outlined,
                   assetPath: 'assets/images/icons/settings.png',
@@ -186,74 +176,142 @@ class NovelTopHud extends StatelessWidget {
   }
 }
 
-/// 横屏顶部右侧的轻量故事时间。
-/// 与积分处于同一工具区，只作为弱提示，不使用卡片、边框或独立悬浮层。
-class _NovelTopStoryTimeLabel extends StatelessWidget {
-  const _NovelTopStoryTimeLabel({
-    required this.dayLabel,
-    required this.periodLabel,
-    required this.shortWide,
-  });
+class NovelPauseOverlay extends StatelessWidget {
+  const NovelPauseOverlay({super.key, required this.onResume});
 
-  final String dayLabel;
-  final String periodLabel;
-  final bool shortWide;
+  final VoidCallback onResume;
 
   @override
   Widget build(BuildContext context) {
-    final day = dayLabel.trim();
-    final period = periodLabel.trim();
-    if (day.isEmpty) return const SizedBox.shrink();
+    const shadow = Shadow(color: Color(0x990D111A), blurRadius: 12);
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+        child: ColoredBox(
+          color: const Color(0x35101925),
+          child: Center(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              builder: (_, value, child) => Opacity(
+                opacity: value,
+                child: Transform.translate(offset: Offset(0, 5 * (1 - value)), child: child),
+              ),
+              child: TextButton(
+                onPressed: onResume,
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 68,
+                      height: 68,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0x39121A24),
+                        border: Border.all(color: const Color(0xCCFFF9EA)),
+                      ),
+                      child: const Icon(Icons.play_arrow_rounded,
+                          size: 40, color: Color(0xFFFFF8E8), shadows: [shadow]),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('继续游戏', style: TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 3,
+                      shadows: [shadow],
+                    )),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
-    return IgnorePointer(
-      child: Semantics(
-        label: period.isEmpty ? '故事时间 $day' : '故事时间 $day $period',
-        child: SizedBox(
-          width: shortWide ? 104 : 122,
-          child: Text.rich(
-            TextSpan(
-              children: <InlineSpan>[
-                TextSpan(
-                  text: day,
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(.76),
-                    fontWeight: FontWeight.w900,
+/// One hit area for the date, time and transport glyph in both HUD layouts.
+class NovelWorldClockControl extends StatelessWidget {
+  const NovelWorldClockControl({
+    super.key,
+    required this.clock,
+    required this.paused,
+    required this.onToggle,
+    this.stacked = false,
+    this.compact = false,
+  });
+
+  final NovelStoryClock clock;
+  final bool paused;
+  final VoidCallback? onToggle;
+  final bool stacked;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final day = clock.dayLabel.trim().isEmpty
+        ? '第${math.max(1, clock.dayIndex)}天'
+        : clock.dayLabel.trim();
+    final time = clock.timeDescription.trim().isNotEmpty
+        ? clock.timeDescription.trim()
+        : switch (clock.periodKey) {
+            'morning' => '早晨',
+            'noon' => '中午',
+            'afternoon' => '下午',
+            'evening' => '傍晚',
+            'night' => '夜晚',
+            'midnight' => '深夜',
+            _ => '',
+          };
+    final interactive = onToggle != null;
+    final action = paused ? '继续探索' : '暂停探索';
+    final color = paused ? const Color(0xFFFFDB94) : const Color(0xF5FFFFFF);
+    const shadow = [Shadow(color: Color(0x99000000), blurRadius: 4, offset: Offset(0, 1))];
+    const duration = Duration(milliseconds: 180);
+    return Semantics(
+      button: interactive,
+      label: '故事时间 $day $time${interactive ? "，$action" : ""}',
+      onTap: onToggle,
+      excludeSemantics: true,
+      child: MouseRegion(
+        cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onToggle,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              AnimatedDefaultTextStyle(
+                duration: duration,
+                style: TextStyle(
+                  color: color, fontFamily: 'YoranMono',
+                  fontFamilyFallback: const ['YoranSC'],
+                  fontSize: compact ? 10 : 11, height: 1.24,
+                  fontWeight: FontWeight.w800, letterSpacing: .35,
+                  fontFeatures: const [FontFeature.tabularFigures()], shadows: shadow,
+                ),
+                child: Text(
+                  time.isEmpty ? day : stacked ? '$day\n$time' : '$day  ·  $time',
+                  textAlign: TextAlign.right,
+                ),
+              ),
+              if (interactive) ...[
+                const SizedBox(width: 6),
+                AnimatedSwitcher(
+                  duration: duration,
+                  child: Icon(
+                    paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                    key: ValueKey(paused),
+                    size: compact ? 17 : 19, color: color, shadows: shadow,
                   ),
                 ),
-                if (period.isNotEmpty) ...<InlineSpan>[
-                  TextSpan(
-                    text: '  ·  ',
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(.28),
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                  TextSpan(
-                    text: period,
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(.48),
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
               ],
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              fontFamily: 'WenJinMinchoP0',
-              fontSize: shortWide ? 9.2 : 9.8,
-              height: 1,
-              letterSpacing: .34,
-              shadows: const <Shadow>[
-                Shadow(
-                  color: Color(0x8A000000),
-                  blurRadius: 5,
-                  offset: Offset(0, 1),
-                ),
-              ],
-            ),
+            ]),
           ),
         ),
       ),
@@ -263,6 +321,8 @@ class _NovelTopStoryTimeLabel extends StatelessWidget {
 
 /// Small optional steps belong below the existing main objective.
 class NovelQuickItemBar extends StatelessWidget {
+  static bool accepts(NovelInventoryItem item) => item.canReference && item.id.isNotEmpty;
+
   const NovelQuickItemBar({super.key, required this.items, required this.selectedId,
     required this.onSelected, required this.onDragging, this.enabled = true,
     this.axis = Axis.horizontal});
@@ -275,7 +335,8 @@ class NovelQuickItemBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final physical = items.where((i) => i.canReference && i.id.isNotEmpty).toList();
+    final physical = items.where(accepts).toList();
+    if (physical.isEmpty) return const SizedBox.shrink();
     const itemShadows = [Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(0, 1))];
     return SizedBox(
       height: axis == Axis.vertical ? 386 : 78,
@@ -285,17 +346,17 @@ class NovelQuickItemBar extends StatelessWidget {
         final slotWidth = axis == Axis.vertical
             ? math.min(56.0, width)
             : math.max(20.0, (width - gap * 5) / 6);
-        final slotCount = math.max(axis == Axis.vertical ? ((constraints.maxHeight + gap) / (slotWidth + gap)).round() : 6, physical.length);
         return ListView.separated(
           padding: EdgeInsets.zero,
           scrollDirection: axis,
-          itemCount: slotCount,
+          itemCount: physical.length,
           separatorBuilder: (_, __) => SizedBox(
             width: axis == Axis.horizontal ? gap : 0,
             height: axis == Axis.vertical ? gap : 0),
           itemBuilder: (context, index) {
-            final item = index < physical.length ? physical[index] : null;
-            final selected = item != null && item.id == selectedId;
+            final item = physical[index];
+            final selected = item.id == selectedId;
+            final name = inventoryTextOnly(item.inventoryDisplayName, fallback: '未命名物品');
             final tile = SizedBox(
               width: slotWidth,
               child: Column(children: [
@@ -309,11 +370,11 @@ class NovelQuickItemBar extends StatelessWidget {
                     border: Border.all(color: selected ? const Color(0xA6B1E8C7) : const Color(0x24FFFFFF), width: selected ? 1.5 : 1),
                     boxShadow: const [BoxShadow(color: Color(0x08000000), blurRadius: 3, offset: Offset(0, 1))],
                   ),
-                  child: item == null ? null : Stack(children: [
+                  child: Stack(children: [
                     Positioned.fill(child: Padding(padding: const EdgeInsets.fromLTRB(5, 4, 5, 17),
                       child: FittedBox(fit: BoxFit.scaleDown, child: NovelQuickItemIcon(item: item)))),
                     Positioned(left: 3, right: 3, bottom: 4,
-                      child: Text(item.inventoryDisplayName, maxLines: 1,
+                      child: Text(name, maxLines: 1,
                         overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white, fontSize: 9, height: 1.1, shadows: itemShadows))),
                     Positioned(top: 3, right: 4,
@@ -323,9 +384,8 @@ class NovelQuickItemBar extends StatelessWidget {
                 ),
               ]),
             );
-            if (item == null) return tile;
             final selectable = GestureDetector(onTap: enabled ? () => onSelected(item) : null, child: tile);
-            return Builder(builder:(slotContext) => Tooltip(message: '${item.name}：点击引用，拖给角色、地面或输入框',
+            return Builder(builder:(slotContext) => Tooltip(message: '$name：点击引用，拖给角色、地面或输入框',
               child: Draggable<NovelInventoryItem>(data: item,
                 affinity: axis == Axis.vertical ? Axis.horizontal : Axis.vertical,
                 maxSimultaneousDrags: enabled ? 1 : 0, rootOverlay: true,
@@ -749,7 +809,7 @@ class _NovelGoalHudState extends State<NovelGoalHud> {
                           feedbackLabel,
                           style: TextStyle(
                             color: feedbackAccent,
-                            fontFamily: 'MiSans',
+                            fontFamily: 'YoranUI', fontFamilyFallback: const ['YoranSC'],
                             fontSize: compact ? 9.2 : 9.6,
                             height: 1,
                             fontWeight: FontWeight.w700,
@@ -803,7 +863,7 @@ class _NovelGoalHudState extends State<NovelGoalHud> {
                             color: Colors.white.withOpacity(
                               completed || failed ? .86 : .94,
                             ),
-                            fontFamily: 'MiSans',
+                            fontFamily: 'YoranUI', fontFamilyFallback: const ['YoranSC'],
                             fontSize: compact ? 11.4 : 12.0,
                             height: 1.42,
                             fontWeight: FontWeight.w600,
@@ -916,7 +976,7 @@ class NovelLocationHud extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: Colors.white.withOpacity(.97),
-                      fontFamily: 'WenJinMinchoP0',
+                      fontFamily: 'YoranUI', fontFamilyFallback: const ['YoranSC'],
                       fontSize: compact ? 14.6 : 15.6,
                       height: 1.08,
                       fontWeight: FontWeight.w700,
@@ -1065,8 +1125,8 @@ class _NovelLocationMapGlyphPainter extends CustomPainter {
       false;
 }
 
-class _TopIconButton extends StatelessWidget {
-  const _TopIconButton({
+class NovelHudIconButton extends StatelessWidget {
+  const NovelHudIconButton({
     required this.tooltip,
     required this.icon,
     required this.onTap,
@@ -1534,114 +1594,108 @@ class _NovelScoreChipState extends State<NovelScoreChip>
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: _novelPrimaryTabIndex,
-      builder: (context, tabIndex, _) {
-        if (tabIndex != 0 && tabIndex != 4) return const SizedBox.shrink();
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final animating = _controller.isAnimating;
 
-        return AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) {
-            final animating = _controller.isAnimating;
-
-            return Transform.scale(
-              scale: animating ? _scale.value : 1,
-              alignment: Alignment.centerRight,
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: widget.onTap,
+        return Transform.scale(
+          scale: animating ? _scale.value : 1,
+          alignment: Alignment.centerRight,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: widget.onTap,
+              borderRadius: BorderRadius.circular(20),
+              splashColor: Colors.white.withOpacity(.04),
+              highlightColor: Colors.white.withOpacity(.02),
+              child: Container(
+                // 极简风的微透玻璃底，不再死黑
+                margin: EdgeInsets.symmetric(
+                  horizontal: widget.compact ? 2 : 4,
+                  vertical: widget.compact ? 4 : 5,
+                ),
+                padding: EdgeInsets.fromLTRB(
+                  widget.compact ? 3 : 4,
+                  3,
+                  widget.compact ? 5 : 6,
+                  3,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(.18), // 非常清透的底色，若隐若现
                   borderRadius: BorderRadius.circular(20),
-                  splashColor: Colors.white.withOpacity(.04),
-                  highlightColor: Colors.white.withOpacity(.02),
-                  child: Container(
-                    // 极简风的微透玻璃底，不再死黑
-                    margin: EdgeInsets.symmetric(
-                      horizontal: widget.compact ? 2 : 4,
-                      vertical: widget.compact ? 4 : 5,
-                    ),
-                    padding: EdgeInsets.fromLTRB(
-                      widget.compact ? 3 : 4,
-                      3,
-                      widget.compact ? 5 : 6,
-                      3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(.18), // 非常清透的底色，若隐若现
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: Colors.white.withOpacity(.12), // 极细的微白高光边，模拟玻璃折射
-                        width: 0.5,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        // 只增加横向占位，把星币完整收回玻璃条左边界以内。
-                        // 高度仍保持原来的 17 / 19，不改变外层玻璃条高度。
-                        SizedBox(
-                          width: widget.compact ? 31.0 : 34.0,
-                          height: widget.compact ? 17.0 : 19.0,
-                          child: OverflowBox(
-                            alignment: Alignment.center,
-                            minWidth: 0,
-                            minHeight: 0,
-                            maxWidth: widget.compact ? 34.0 : 37.0,
-                            maxHeight: 40,
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              width: animating
-                                  ? (widget.compact ? 34.0 : 37.0)
-                                  : (widget.compact ? 31.0 : 34.0),
-                              height: animating
-                                  ? (widget.compact ? 34.0 : 37.0)
-                                  : (widget.compact ? 31.0 : 34.0),
-                              child: Image.asset(
-                                'assets/images/xing.webp',
-                                fit: BoxFit.contain,
-                              ),
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(width: 3),
-                        
-                        // 2. 纯白极简字体，去掉所有浮夸的颜色和阴影
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 180),
-                          transitionBuilder: (child, animation) => FadeTransition(
-                            opacity: animation,
-                            child: ScaleTransition(
-                              scale: Tween<double>(begin: .86, end: 1).animate(animation),
-                              child: child,
-                            ),
-                          ),
-                          child: Text(
-                            '${widget.score.total}',
-                            key: ValueKey<int>(widget.score.total),
-                            style: TextStyle(
-                              color: Colors.white.withOpacity(.92), // 纯净的白色
-                              fontSize: animating
-                                  ? (widget.compact ? 13.2 : 14.5)
-                                  : (widget.compact ? 12.6 : 14),
-                              height: 1.1,
-                              fontWeight: FontWeight.w600, // 字重调得秀气一点
-                              letterSpacing: 0.3,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                  border: Border.all(
+                    color: Colors.white.withOpacity(.12), // 极细的微白高光边，模拟玻璃折射
+                    width: 0.5,
                   ),
                 ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    // 只增加横向占位，把星币完整收回玻璃条左边界以内。
+                    // 高度仍保持原来的 17 / 19，不改变外层玻璃条高度。
+                    SizedBox(
+                      width: widget.compact ? 31.0 : 34.0,
+                      height: widget.compact ? 17.0 : 19.0,
+                      child: OverflowBox(
+                        alignment: Alignment.center,
+                        minWidth: 0,
+                        minHeight: 0,
+                        maxWidth: widget.compact ? 34.0 : 37.0,
+                        maxHeight: 40,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          width: animating
+                              ? (widget.compact ? 34.0 : 37.0)
+                              : (widget.compact ? 31.0 : 34.0),
+                          height: animating
+                              ? (widget.compact ? 34.0 : 37.0)
+                              : (widget.compact ? 31.0 : 34.0),
+                          child: Image.asset(
+                            'assets/images/xing.webp',
+                            fit: BoxFit.contain,
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(width: 3),
+
+                    // 2. 纯白极简字体，去掉所有浮夸的颜色和阴影
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: ScaleTransition(
+                          scale: Tween<double>(begin: .86, end: 1).animate(animation),
+                          child: child,
+                        ),
+                      ),
+                      child: Text(
+                        '${widget.score.total}',
+                        key: ValueKey<int>(widget.score.total),
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(.92), // 纯净的白色
+                          fontSize: animating
+                              ? (widget.compact ? 13.2 : 14.5)
+                              : (widget.compact ? 12.6 : 14),
+                          height: 1.1,
+                          fontWeight: FontWeight.w600, // 字重调得秀气一点
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            );
-          },
+            ),
+          ),
         );
       },
     );
   }
 }
+
 class NovelTaskBadge extends StatelessWidget {
   const NovelTaskBadge({
     super.key,
@@ -2045,7 +2099,7 @@ class NovelSurvivalIndicators extends StatelessWidget {
       Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
         line('体温','${body.toStringAsFixed(1)}°C',warning:ready&&(body<35.5||body>38)),
         const SizedBox(height:3),
-        Tooltip(message:'体力即生命，归零死亡。每游戏小时行走消耗6点，休息恢复10点，睡眠恢复15点。饥渴时恢复降至四分之一，断粮或断水时停止恢复',child:line('体力','${stamina.ceil()}%',warning:ready&&stamina<20)),
+        Tooltip(message:'体力不足会降低速度。每游戏小时行走消耗6点，休息恢复10点，睡眠恢复15点。饥渴时恢复降至四分之一，断粮或断水时停止恢复',child:line('体力','${stamina.ceil()}%',warning:ready&&stamina<20)),
       ]),
     ]));
   }

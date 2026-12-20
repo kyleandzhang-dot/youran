@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youran_ai/features/novel/novel_tile_ground.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,7 @@ import 'package:youran_ai/features/novel/novel_scene_npc.dart';
 import 'package:youran_ai/features/novel/novel_scene_scale.dart';
 import 'package:youran_ai/features/novel/novel_backend.dart';
 import 'package:youran_ai/features/novel/novel_sheets.dart';
+import 'package:youran_ai/features/novel/novel_stage.dart';
 import 'package:youran_ai/features/novel/novel_game_controller.dart';
 import 'package:youran_ai/features/novel/novel_models.dart';
 import 'package:youran_ai/features/novel/novel_widgets.dart';
@@ -85,6 +88,57 @@ class _SceneController extends ChangeNotifier implements NovelGameController {
       throw UnimplementedError(invocation.memberName.toString());
 }
 
+class _PickupController extends _SceneController {
+  int calls = 0;
+  final response = Completer<JsonMap>();
+  @override
+  Future<JsonMap> performSceneInteraction({
+    String action = 'interact', String targetId = '', String message = '',
+    String itemId = '', JsonMap point = const {}, String groundItemId = '',
+  }) async {
+    expect(action, 'pickup');
+    expect(groundItemId, 'drop-1');
+    calls++;
+    if (calls == 1) return response.future;
+    novelSceneGroundItems.value = {'items': []};
+    return {'summary': '你捡起了鲜花 ×1', 'ground_items': []};
+  }
+}
+
+class _RewardController extends _SceneController {
+  int claims = 0;
+
+  @override
+  NovelSceneMapData get sceneMap => const NovelSceneMapData(
+    currentSceneId: 'scene-a',
+    currentScene: NovelSceneMapNode(sceneId: 'scene-a', sceneAsset: {
+      'status': 'ready',
+      'asset_package': {
+        'scene_id': 'scene-a',
+        'grid': {'width': 2, 'height': 2},
+        'floor': {'url': 'assets/images/portrait_male.png', 'mode': 'side_scroll_backdrop'},
+        'objects': [],
+      },
+    }),
+  );
+
+  @override
+  JsonMap get surroundingsData => const {
+    'visible': ['flower'],
+    'grid_nodes': [{'id': 'flower', 'label': '鲜花', 'collectible': true}],
+  };
+
+  @override
+  Future<JsonMap> claimSurroundReward(String nodeId) async {
+    claims++;
+    expect(nodeId, 'flower');
+    return {
+      'event': {'kind': 'claim', 'claimed': [nodeId]},
+      'reward': {'name': '鲜花', 'quantity': 2},
+    };
+  }
+}
+
 class _RainSceneController extends _SceneController {
   @override
   NovelWorldState get world => const NovelWorldState(weather: 'rain');
@@ -92,20 +146,79 @@ class _RainSceneController extends _SceneController {
 
 void main() {
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     // These tap fixtures use a fixed camera, independent of user defaults.
     tileControls.zoom=48/38;
     tileControls.depth=.41;
     tileControls.speed=1;
     tileControls.relief=1;
   });
+  testWidgets('pickup label and icon share the action, errors allow retry', (tester) async {
+    final controller = _PickupController();
+    final saved = novelSceneGroundItems.value;
+    addTearDown(() => novelSceneGroundItems.value = saved);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body:
+      NovelExplorationPage(backend: _UnusedBackend(), controller: controller,
+        keepMapVisible: true, movementEnabled: true, asLayer: true, canExitStory: true))));
+    final canvas = find.byWidgetPredicate((widget) => widget is CustomPaint &&
+        widget.painter.runtimeType.toString() == '_SceneAssetPainter');
+    for (var i = 0; i < 30 && canvas.evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final dynamic painter = tester.widget<CustomPaint>(canvas).painter;
+    final Offset player = painter.player;
+    novelSceneGroundItems.value = {'items': [
+      {'id': 'drop-1', 'scene_id': 'scene-a', 'x': player.dx / 32,
+       'y': player.dy / 16, 'item': {'name': '鲜花'}},
+    ]};
+    await tester.pump();
+    await tester.tap(find.text('拾取'));
+    await tester.pump();
+    expect(controller.calls, 1);
+    await tester.tap(find.text('处理中'), warnIfMissed: false);
+    expect(controller.calls, 1);
+    controller.response.completeError(const NovelBackendException('请走近后再拾取物品'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.textContaining('请走近后再拾取物品'), findsOneWidget);
+    await tester.tapAt(tester.getCenter(find.text('拾取')) - const Offset(0, 32));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(controller.calls, 2);
+    expect(find.textContaining('你捡起了鲜花'), findsOneWidget);
+    expect(find.text('拾取'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('pickup label uses the reward receipt even with a stale map', (tester) async {
+    final controller = _RewardController();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body:
+      NovelExplorationPage(backend: _UnusedBackend(), controller: controller,
+        keepMapVisible: true, movementEnabled: true, asLayer: true, canExitStory: true))));
+    for (var i = 0; i < 30 && find.text('拾取').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.tap(find.text('拾取'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(controller.claims, 1);
+    expect(find.textContaining('鲜花 ×2'), findsOneWidget);
+    expect(find.text('拾取'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('WASD and arrows move without canvas focus; text input and releasing keys stop movement', (tester) async {
     final controller = _SceneController();
     final focus = FocusNode();
     final text = TextEditingController();
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Column(children: [
       TextField(focusNode: focus, controller: text),
-      Expanded(child: NovelExplorationPage(backend: _UnusedBackend(), controller: controller,
-        asLayer: true, canExitStory: true, nearbySpeech: true, textInputFocusNode: focus)),
+      Expanded(child: ListenableBuilder(listenable: focus, builder: (_, __) =>
+        NovelExplorationPage(backend: _UnusedBackend(), controller: controller,
+          keepMapVisible: true, worldPaused: focus.hasFocus, movementEnabled: !focus.hasFocus,
+          asLayer: true, canExitStory: true, nearbySpeech: true, textInputFocusNode: focus))),
     ]))));
     final canvas = find.byWidgetPredicate((widget) => widget is CustomPaint &&
         widget.painter.runtimeType.toString() == '_SceneAssetPainter');
@@ -140,10 +253,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 160));
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyW);
     expect(painter().hearingOutline,hasLength(128));
+    final phase = painter().voicePhase;
+    await tester.pump(const Duration(milliseconds:120));
+    expect(painter().voicePhase, isNot(phase));
     expect(text.text, 'wasd');
     expect(painter().player, stoppedAtInput);
     focus.unfocus();
     await tester.pump();
+    await tester.pump(); // Rebuild movement controls after the focus notification.
     await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
     await tester.pump(const Duration(milliseconds: 160));
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
@@ -199,7 +316,8 @@ void main() {
     final active = ValueNotifier(true);
     Widget page(bool enabled, {bool external = true}) => MaterialApp(home: Scaffold(body: NovelExplorationPage(
       backend: _UnusedBackend(), controller: controller, asLayer: true, canExitStory: true,
-      movementEnabled: enabled, joystickIntent: external ? intent : null, joystickActive: external ? active : null,
+      worldPaused: !enabled, keepMapVisible: true, movementEnabled: enabled,
+      joystickIntent: external ? intent : null, joystickActive: external ? active : null,
     )));
     await tester.pumpWidget(page(true));
     final canvas = find.byWidgetPredicate((w) => w is CustomPaint && w.painter.runtimeType.toString() == '_SceneAssetPainter');
@@ -227,6 +345,89 @@ void main() {
     expect(painter().player, isNot(stopped));
     await tester.pumpWidget(const SizedBox.shrink());
     intent.dispose(); active.dispose(); controller.dispose();
+  });
+
+  testWidgets('Resting actor faces the player without standing up', (tester) async {
+    final controller = _SceneController();
+    controller.npcVitals = {'5': {'rest_until': 100}};
+    final stage = NovelStagePlan.parse({
+      'scene_id': 'scene-a', 'camera': 'medium', 'actors': {'5': 'face'},
+    }, '1', 'scene-a')!;
+    Widget page(NovelStagePlan? plan) => MaterialApp(home: NovelExplorationPage(
+      backend: _UnusedBackend(), controller: controller, asLayer: true,
+      canExitStory: plan == null, stage: plan, speechEnabled: false,
+      sceneCharacters: const [{'id': '5', 'name': '廖志玲',
+        'portrait_url': 'assets/images/portrait_female.png'}],
+    ));
+    await tester.pumpWidget(page(null));
+    final canvas = find.byWidgetPredicate((widget) => widget is CustomPaint &&
+        widget.painter.runtimeType.toString() == '_SceneAssetPainter');
+    for (var i = 0; i < 30; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 50));
+      if (canvas.evaluate().isNotEmpty &&
+          (tester.widget<CustomPaint>(canvas).painter as dynamic).npcs.single.pose == 'crouch') break;
+    }
+    final dynamic painter = tester.widget<CustomPaint>(canvas).painter;
+    final npc = painter.npcs.single;
+    final Offset position = npc.position;
+    final expected = position.dx > painter.player.dx ? 'W' : 'E';
+    npc.facing = expected == 'W' ? 'E' : 'W';
+    expect(npc.pose, 'crouch');
+    await tester.pumpWidget(page(stage));
+    await tester.pump(const Duration(milliseconds: 650));
+    expect(npc.facing, expected);
+    expect(npc.position, position);
+    expect(npc.pose, 'crouch');
+    expect(npc.stageMovement, isNotNull);
+    await tester.pumpWidget(page(null));
+    expect(npc.stageMovement, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
+  testWidgets('Stage movement owns the follower until skipped', (tester) async {
+    final controller = _SceneController();
+    final stage = NovelStagePlan.parse({
+      'scene_id': 'scene-a', 'camera': 'medium', 'actors': {'12': 'approach'},
+    }, '1', 'scene-a')!;
+    Widget page(NovelStagePlan? plan, {bool paused = false}) => MaterialApp(home: NovelExplorationPage(
+      backend: _UnusedBackend(), controller: controller, asLayer: true,
+      canExitStory: plan == null, stage: plan, worldPaused: paused,
+      sceneCharacters: const [{'id': '12', 'name': '小美',
+        'portrait_url': 'assets/images/portrait_female.png'}],
+    ));
+    await tester.pumpWidget(page(null));
+    final canvas = find.byWidgetPredicate((widget) => widget is CustomPaint &&
+        widget.painter.runtimeType.toString() == '_SceneAssetPainter');
+    for (var i = 0; i < 30 && canvas.evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final dynamic painter = tester.widget<CustomPaint>(canvas).painter;
+    final npc = painter.npcs.single;
+    final Offset player = painter.player;
+    npc.position = Offset(player.dx < 16 ? 29 : 3, player.dy);
+    final initial = (npc.position - player).distance;
+    controller.npcVitals = {'12': {'follow_id': 'player'}};
+    await tester.pumpWidget(page(stage));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect((npc.position - player).distance, lessThan(initial));
+    expect(npc.stageMovement, isNotNull);
+    expect(npc.target, isNull);
+    await tester.pumpWidget(page(null));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(npc.stageMovement, isNull);
+    expect(npc.followingPath, isTrue);
+    await tester.pumpWidget(page(null, paused: true));
+    final stopped = npc.position;
+    await tester.pump(const Duration(seconds: 10));
+    expect(npc.position, stopped);
+    await tester.pumpWidget(page(null));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(npc.position, isNot(stopped));
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
   });
 
   testWidgets('Following closes distance, dismissal cancels the route', (tester) async {

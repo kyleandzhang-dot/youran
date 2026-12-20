@@ -178,6 +178,7 @@ class ThreeProjection {
     this.size,
     this.zoom,
     this.pitch, {
+    this.curved = false,
     this.yaw = 0,
     this.aspect,
     this.target,
@@ -198,6 +199,14 @@ class ThreeProjection {
   final ThreeGround ground;
   final Offset player;
   final Size size;
+  final bool curved;
+  double _drop(Offset uv) {
+    if (!curved) return 0;
+    final x = math.max(0.0, (uv.dx - centerX).abs() * ground.width - 9);
+    final z = math.max(0.0, (uv.dy - player.dy).abs() * ground.length - 9);
+    return .00085 * x * x + .0015 * z * z;
+  }
+
   final double zoom, pitch, yaw;
   double get unit => size.height * zoom / 48;
   Offset project(Offset uv) {
@@ -209,7 +218,7 @@ class ThreeProjection {
       baseline +
           unit *
               ((x * s + z * c) * math.sin(pitch) -
-                  (ground.height(uv) - centerY) * math.cos(pitch)),
+                  (ground.height(uv) - _drop(uv) - centerY) * math.cos(pitch)),
     );
   }
 
@@ -265,6 +274,7 @@ class ThreeScene extends StatefulWidget {
     required this.image,
     required this.params,
     this.buildings = const [],
+    this.street,
     required this.editing,
     required this.paused,
     required this.onGround,
@@ -295,6 +305,7 @@ class ThreeScene extends StatefulWidget {
   final ui.Image image;
   final String params;
   final List buildings;
+  final Map<String, dynamic>? street;
   final bool editing, paused;
   final ValueChanged<ThreeGround> onGround;
   final ValueChanged<Object> onError;
@@ -402,7 +413,7 @@ class _ThreeSceneState extends State<ThreeScene> {
         }
         if (mounted)
           await c.runJavaScript(
-            'void tile.start(${widget.params},${jsonEncode(widget.buildings)})',
+            'void tile.start(${widget.params},${jsonEncode(widget.buildings)},${jsonEncode(widget.street)})',
           );
         return;
       }
@@ -421,7 +432,7 @@ class _ThreeSceneState extends State<ThreeScene> {
       }
       if (mounted)
         await c.runJavaScript(
-          'void tile.start(${widget.params},${jsonEncode(widget.buildings)})',
+          'void tile.start(${widget.params},${jsonEncode(widget.buildings)},${jsonEncode(widget.street)})',
         );
     } catch (e) {
       fail(e);

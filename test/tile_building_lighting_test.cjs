@@ -29,3 +29,18 @@ test('the legacy building brightness slider cannot make photo walls self-illumin
   const {ctx,face,mat}=context(1,lit);ctx.photoFinish(face);ctx.updateBlock(0);assert.equal(mat.emissiveIntensity,0);
  }
 });
+test('painted storefront correction precedes lighting and follows daylight and leaves night and editor models unchanged',()=>{
+ for(const [night,sceneBuilding,expected] of [[0,true,1],[1,true,0],[0,false,0]]){
+  const {ctx,face,mat}=context(night);
+  ctx.placed[0].sceneBuilding=sceneBuilding;
+  ctx.fitBuildingFoot=()=>{};
+  ctx.photoFinish(face);
+  const shader={fragmentShader:'#include <map_fragment>\n#include <opaque_fragment>'};
+  mat.onBeforeCompile(shader);
+  ctx.updateBlock(0);
+  assert.equal(shader.uniforms.facadeDaylight.value,expected);
+  assert.match(shader.fragmentShader,/diffuseColor.rgb=mix\(paint,neutral,facadeDaylight/);
+  assert(!shader.fragmentShader.includes('outgoingLight'));
+  assert.equal(mat.emissiveIntensity,0);
+ }
+});

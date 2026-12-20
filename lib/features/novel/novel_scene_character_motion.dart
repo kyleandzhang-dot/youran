@@ -3,6 +3,8 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'portrait_matte.dart';
+
 /// Original alternating-leg gait using only browser-compatible image draws.
 void paintNovelSceneCharacter(
   Canvas canvas,
@@ -199,14 +201,14 @@ Future<void> cacheNovelSceneAmbient(Image image) async {
   }
 }
 
-/// Treat only alpha-boundary pixels. Solid skin, clothes and hair are untouched.
+/// Clear trapped white backing before softening the new alpha boundaries.
 Future<Image> softenNovelSceneMatte(Image source) async {
   final data = await source.toByteData(format: ImageByteFormat.rawRgba);
   if (data == null) return source;
   final original = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-  final output = Uint8List.fromList(original);
   final w = source.width, h = source.height;
-  var changed = false;
+  var changed = clearPortraitWhiteIslands(original, w, h);
+  final output = Uint8List.fromList(original);
   for (var y = 1; y < h-1; y++) {
     for (var x = 1; x < w-1; x++) {
       final i = (y*w+x)*4, a = original[i+3];

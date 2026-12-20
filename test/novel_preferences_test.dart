@@ -160,7 +160,17 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
-      await choose(find.text('设置'));
+      await tester.tap(find.text('设置'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 65));
+      final panel = find.byWidgetPredicate(
+        (w) => w is Material && w.color == DreamTheme.panel && w.elevation == 10,
+      );
+      final moving = tester.getRect(panel);
+      expect(moving.left, lessThan(size.width));
+      expect(moving.right, greaterThan(size.width));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(panel).right, closeTo(size.width, .01));
       expect(find.text('偏好设置'), findsOneWidget);
       expect(
         find.byWidgetPredicate(

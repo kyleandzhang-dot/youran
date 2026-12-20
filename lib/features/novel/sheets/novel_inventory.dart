@@ -1,13 +1,16 @@
 part of '../novel_sheets.dart';
 
 const _inventoryInk = _characterInk;
-const _inventoryAccent = _characterBlue;
+const _inventoryAccent = DreamTheme.green;
 const _inventoryHighEnhancement = Color(0xFFFF9187);
-const _inventoryText = _characterText;
+const _inventoryText = Color(0xFFF2F2F4);
 const _inventoryTextSoft = _characterTextSoft;
-const _inventoryMuted = _characterTextMuted;
+const _inventoryMuted = Color(0xA8FFFFFF);
 const _inventoryLine = _characterLine;
 const _inventoryField = _characterInkSoft;
+
+String _itemName(NovelInventoryItem item) =>
+    inventoryTextOnly(item.inventoryDisplayName, fallback: '未命名物品');
 
 Future<void> showNovelInventorySheet(
   BuildContext context,
@@ -436,14 +439,19 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
     final itemUses = 2 + backQuality + (backEnhancement ~/ 5);
 
     final bonuses = <_EquipmentBonusValue>[
-      _EquipmentBonusValue('生命', hp, 170, '+$hp%'),
-      _EquipmentBonusValue('精力', energy, 170, '+$energy%'),
-      _EquipmentBonusValue('威力', attack, 170, '+$attack%'),
-      _EquipmentBonusValue('防护', defense, 65, '+$defense%'),
-      _EquipmentBonusValue('精准', hit, 45, '+$hit%'),
-      _EquipmentBonusValue('机动', dodge, 25, '+$dodge%'),
-      _EquipmentBonusValue('爆发', critical, 50, '+$critical%'),
-      _EquipmentBonusValue('携行', itemUses - 2, 12, '${itemUses}次'),
+      _EquipmentBonusValue(_InventoryGlyph.life, hp, 170, '+$hp%'),
+      _EquipmentBonusValue(_InventoryGlyph.energy, energy, 170, '+$energy%'),
+      _EquipmentBonusValue(_InventoryGlyph.power, attack, 170, '+$attack%'),
+      _EquipmentBonusValue(_InventoryGlyph.guard, defense, 65, '+$defense%'),
+      _EquipmentBonusValue(_InventoryGlyph.aim, hit, 45, '+$hit%'),
+      _EquipmentBonusValue(_InventoryGlyph.motion, dodge, 25, '+$dodge%'),
+      _EquipmentBonusValue(_InventoryGlyph.burst, critical, 50, '+$critical%'),
+      _EquipmentBonusValue(
+        _InventoryGlyph.capacity,
+        itemUses - 2,
+        12,
+        '${itemUses}次',
+      ),
     ];
 
     return Padding(
@@ -465,7 +473,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
             itemBuilder: (context, index) {
               final bonus = bonuses[index];
               return _EquipmentBonusMeter(
-                label: bonus.label,
+                glyph: bonus.glyph,
                 level: bonus.level,
                 valueText: bonus.valueText,
               );
@@ -484,7 +492,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
     if (rawSkills is List) {
       for (final raw in rawSkills) {
         if (raw is String) {
-          final name = raw.trim();
+          final name = inventoryTextOnly(raw);
           if (name.isNotEmpty && names.add(name)) {
             result.add(_GameStyleSkillView(name: name));
           }
@@ -492,13 +500,13 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
         }
         if (raw is Map) {
           final map = raw.map((key, value) => MapEntry(key.toString(), value));
-          final name = stringValue(map['name']).trim();
+          final name = inventoryTextOnly(stringValue(map['name']));
           if (name.isEmpty || !names.add(name)) continue;
           result.add(
             _GameStyleSkillView(
               name: name,
-              mastery: stringValue(map['mastery']).trim(),
-              description: stringValue(map['description']).trim(),
+              mastery: inventoryTextOnly(stringValue(map['mastery'])),
+              description: inventoryTextOnly(stringValue(map['description'])),
             ),
           );
         }
@@ -507,7 +515,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
     final rawAbilities = status['abilities'];
     if (rawAbilities is List) {
       for (final raw in rawAbilities) {
-        final name = stringValue(raw).trim();
+        final name = inventoryTextOnly(stringValue(raw));
         if (name.isNotEmpty && names.add(name)) {
           result.add(_GameStyleSkillView(name: name, isAbility: true));
         }
@@ -535,7 +543,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
         ?..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text(message),
+            content: Text(inventoryTextOnly(message)),
             duration: const Duration(seconds: 2),
           ),
         );
@@ -579,7 +587,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
         builder: (ctx, update) => AlertDialog(
           backgroundColor: _inventoryField,
           title: Text(
-            '回收${item.inventoryDisplayName}',
+            '回收${_itemName(item)}',
             style: const TextStyle(color: _inventoryText, fontSize: 18),
           ),
           content: Column(
@@ -614,7 +622,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                   ],
                 ),
               Text(
-                '获得 ${price * amount} ${item.raw["currency"]}，回收后无法撤销',
+                '获得 ${price * amount} ${inventoryTextOnly(stringValue(item.raw['currency']))}，回收后无法撤销',
                 style: const TextStyle(color: _inventoryTextSoft),
               ),
             ],
@@ -647,7 +655,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
       if (mounted)
         _showCharacterFloatingNotice(
           context,
-          '已回收 · +${price * amount} ${item.raw["currency"]}',
+          '已回收 · +${price * amount} ${inventoryTextOnly(stringValue(item.raw['currency']))}',
         );
     } catch (_) {
       if (mounted) _showCharacterFloatingNotice(context, '请刷新背包核对物品与余额');
@@ -695,7 +703,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
               final serial = ++flashSerial;
               setDialogState(() {
                 flashSuccess = success;
-                flashText = text;
+                flashText = inventoryTextOnly(text);
               });
               Future<void>.delayed(const Duration(milliseconds: 950), () {
                 if (!dialogContext.mounted || serial != flashSerial) return;
@@ -787,666 +795,412 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
               );
             }
 
-            final screen = MediaQuery.of(dialogContext).size;
-            final dialogHeight = math.min(
-              wearable ? 608.0 : 430.0,
-              screen.height * .90,
+            final media = MediaQuery.of(dialogContext);
+            final source = _inventoryItemImageSource(displayItem);
+            final model =
+                displayItem.proceduralModelKey.isNotEmpty ||
+                displayItem.hasGeneratedModel;
+            final description = inventoryTextOnly(displayItem.description);
+            final supply = inventoryTextOnly(displayItem.supplyEffectText);
+            final currency = inventoryTextOnly(
+              stringValue(item.raw['currency']),
+            );
+            final split =
+                media.size.width - media.padding.horizontal >= 560 &&
+                media.orientation == Orientation.landscape &&
+                (model || source.isNotEmpty);
+            final metadata = [
+              _displayTypeLabel(item),
+              if (quality > 0)
+                item.potionEffect.isNotEmpty ? 'Lv.$quality' : '品质 $quality',
+              if (wearable && enhancement > 0) '强化 +$enhancement',
+              '持有 ×${item.quantity}',
+            ].where((part) => part.isNotEmpty).join('  ·  ');
+            final preview = model || source.isNotEmpty
+                ? Container(
+                    height: split ? 148 : 114,
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(8),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      gradient: RadialGradient(
+                        colors: [
+                          _inventoryAccent.withValues(alpha: .10),
+                          const Color(0x06FFFFFF),
+                        ],
+                      ),
+                    ),
+                    child: model
+                        ? ItemModelPreview(
+                            modelKey: displayItem.proceduralModelKey,
+                            asset: displayItem.visualAsset,
+                            spec: displayItem.generatedModelSpec,
+                          )
+                        : _InventoryItemIcon(
+                            source: source,
+                            size: split ? 130 : 98,
+                          ),
+                  )
+                : null;
+            final details = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (description.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      description,
+                      style: const TextStyle(
+                        color: _inventoryTextSoft,
+                        fontSize: 15,
+                        height: 1.6,
+                      ),
+                    ),
+                  ),
+                if (supply.isNotEmpty && supply != description)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      supply,
+                      style: const TextStyle(
+                        color: _inventoryAccent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                if (!split && preview != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: preview,
+                  ),
+                if (item.raw['unit_price'] is int)
+                  effectRow('单价', '${item.raw["unit_price"]} $currency'),
+                if (wearable) ...[
+                  const SizedBox(height: 8),
+                  effectRow('基础效果', _baseEquipmentEffect(item)),
+                  effectRow(
+                    '强化效果',
+                    _enhancementEffectForLevel(item, enhancement),
+                    valueColor: enhancement <= 0
+                        ? _inventoryMuted
+                        : enhanceTone,
+                  ),
+                  if (affixes.isNotEmpty) ...[
+                    const Divider(color: _inventoryLine, height: 22),
+                    for (final affix in affixes)
+                      effectRow(
+                        _affixDisplayNames[affix.key] ?? '属性',
+                        '+${affix.value}%',
+                        valueColor: _inventoryAccent,
+                      ),
+                  ],
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Image.asset(
+                        'assets/images/enhance_stone.webp',
+                        width: 20,
+                        height: 20,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '玄石 ×$enhanceStoneQuantity',
+                          style: const TextStyle(
+                            color: _inventoryText,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        enhancement >= 10 ? '已满级' : '成功率 $enhancementRate%',
+                        style: const TextStyle(
+                          color: _inventoryMuted,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                TextButtonTheme(
+                  data: TextButtonThemeData(
+                    style: TextButton.styleFrom(
+                      foregroundColor: _inventoryAccent,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      backgroundColor: const Color(0x0DFFFFFF),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      if (item.canReference &&
+                          item.potionEffect.isEmpty &&
+                          !wearable &&
+                          !displayItem.hasGeneratedModel)
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: _inventoryAccent,
+                          ),
+                          onPressed: generatingModel
+                              ? null
+                              : () async {
+                                  setDialogState(() => generatingModel = true);
+                                  try {
+                                    await widget.controller.generateItemModel(
+                                      item,
+                                    );
+                                    if (!dialogContext.mounted) return;
+                                    final updated = widget
+                                        .controller
+                                        .inventory
+                                        .storyItems
+                                        .where((entry) => entry.id == item.id)
+                                        .firstOrNull;
+                                    setDialogState(() {
+                                      displayItem = updated ?? item;
+                                    });
+                                  } catch (error) {
+                                    if (dialogContext.mounted)
+                                      showFlash(
+                                        success: false,
+                                        text: error is NovelBackendException
+                                            ? error.message
+                                            : '外观生成失败，请稍后重试',
+                                      );
+                                  } finally {
+                                    if (dialogContext.mounted)
+                                      setDialogState(
+                                        () => generatingModel = false,
+                                      );
+                                  }
+                                },
+                          icon: generatingModel
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : null,
+                          label: Text(generatingModel ? '正在生成外观…' : '生成物品外观'),
+                        ),
+                      if (item.selfUseLabel.isNotEmpty &&
+                          widget.controller.sceneSpatialSnapshot != null)
+                        TextButton(
+                          child: Text('${item.selfUseLabel} ×1'),
+                          onPressed:
+                              enhancing || generatingModel || busy.isNotEmpty
+                              ? null
+                              : () async {
+                                  Navigator.of(dialogContext).pop();
+                                  setState(() => busy = item.id);
+                                  try {
+                                    final result = await widget.controller
+                                        .useOwnSupply(item);
+                                    if (mounted)
+                                      _showCharacterFloatingNotice(
+                                        context,
+                                        inventoryTextOnly(
+                                          stringValue(result['summary']),
+                                        ),
+                                      );
+                                  } catch (error) {
+                                    if (mounted)
+                                      _showCharacterFloatingNotice(
+                                        context,
+                                        inventoryTextOnly('$error'),
+                                      );
+                                  } finally {
+                                    if (mounted) setState(() => busy = '');
+                                  }
+                                },
+                        ),
+                      if (item.raw['recycle_price'] is int && !item.isEquipped)
+                        TextButton(
+                          onPressed: enhancing || generatingModel
+                              ? null
+                              : () => _recycle(dialogContext, item),
+                          child: Text(
+                            '回收 · ${item.raw["recycle_price"]} ${inventoryTextOnly(stringValue(item.raw['currency']))} / 件',
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             );
 
-            return Center(
-              child: Material(
-                color: Colors.transparent,
+            return SafeArea(
+              child: Center(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: SizedBox(
-                    width: 396,
-                    height: dialogHeight,
-                    child: Stack(
-                      children: <Widget>[
-                        Container(
-                          decoration: BoxDecoration(
-                            color: _inventoryInk,
-                            border: Border.all(color: _inventoryLine, width: 1),
-                            borderRadius: BorderRadius.circular(14),
-                            boxShadow: const <BoxShadow>[
-                              BoxShadow(
-                                color: Color(0x30000000),
-                                blurRadius: 32,
-                                offset: Offset(0, 14),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            children: <Widget>[
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  18,
-                                  15,
-                                  10,
-                                  10,
-                                ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: <Widget>[
-                                          Text(
-                                            item.inventoryDisplayName,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: _inventoryText,
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w900,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 5),
-                                          Wrap(
-                                            crossAxisAlignment:
-                                                WrapCrossAlignment.center,
-                                            spacing: 7,
-                                            runSpacing: 4,
-                                            children: <Widget>[
-                                              Text(
-                                                wearable
-                                                    ? '品质 $quality · ${affixes.length}条词条'
-                                                    : item
-                                                          .potionEffect
-                                                          .isNotEmpty
-                                                    ? '等级 Lv.$quality'
-                                                    : '品质 $quality',
-                                                style: TextStyle(
-                                                  color: _inventoryMuted,
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                              if (wearable && enhancement > 0)
-                                                Text(
-                                                  '强化 +$enhancement',
-                                                  style: const TextStyle(
-                                                    color: _inventoryAccent,
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              Text(
-                                                _displayTypeLabel(item),
-                                                style: TextStyle(
-                                                  color: _inventoryTextSoft,
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    IconButton(
-                                      tooltip: '关闭',
-                                      visualDensity: VisualDensity.compact,
-                                      padding: EdgeInsets.zero,
-                                      constraints:
-                                          const BoxConstraints.tightFor(
-                                            width: 32,
-                                            height: 32,
-                                          ),
-                                      onPressed: enhancing
-                                          ? null
-                                          : () => Navigator.of(
-                                              dialogContext,
-                                            ).pop(),
-                                      icon: Icon(
-                                        Icons.close_rounded,
-                                        size: 19,
-                                        color: enhancing
-                                            ? _inventoryMuted
-                                            : _inventoryTextSoft,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Container(height: 1, color: _inventoryLine),
-                              Expanded(
-                                child: SingleChildScrollView(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    18,
-                                    12,
-                                    18,
-                                    12,
-                                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 12,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: split ? 624 : 412,
+                      maxHeight: 600,
+                    ),
+                    child: Material(
+                      color: _inventoryInk,
+                      textStyle: const TextStyle(
+                        fontFamily: 'YoranUI',
+                        fontFamilyFallback: ['YoranSC'],
+                        color: _inventoryText,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        side: const BorderSide(color: _inventoryLine),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 16, 8, 12),
+                            child: Row(
+                              children: [
+                                Expanded(
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      if (displayItem
-                                          .supplyEffectText
-                                          .isNotEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            bottom: 10,
-                                          ),
-                                          child: Text(
-                                            displayItem.supplyEffectText,
-                                            style: const TextStyle(
-                                              color: _inventoryAccent,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ),
-                                      if (displayItem
-                                              .proceduralModelKey
-                                              .isNotEmpty ||
-                                          displayItem.hasGeneratedModel) ...[
-                                        SizedBox(
-                                          height: 170,
-                                          width: double.infinity,
-                                          child: ItemModelPreview(
-                                            modelKey:
-                                                displayItem.proceduralModelKey,
-                                            asset: displayItem.visualAsset,
-                                            spec:
-                                                displayItem.generatedModelSpec,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 8),
-                                      ],
-                                      if (displayItem
-                                              .proceduralModelKey
-                                              .isEmpty &&
-                                          !displayItem.hasGeneratedModel)
-                                        Container(
-                                          height: 136,
-                                          alignment: Alignment.center,
-                                          margin: const EdgeInsets.only(
-                                            bottom: 16,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: _inventoryField,
-                                            borderRadius: BorderRadius.circular(
-                                              10,
-                                            ),
-                                          ),
-                                          child: _InventoryItemIcon(
-                                            item: displayItem,
-                                            size: 112,
-                                          ),
-                                        ),
-                                      if (item.canReference &&
-                                          item.potionEffect.isEmpty &&
-                                          !wearable &&
-                                          !displayItem.hasGeneratedModel)
-                                        TextButton.icon(
-                                          style: TextButton.styleFrom(
-                                            foregroundColor: _inventoryAccent,
-                                          ),
-                                          onPressed: generatingModel
-                                              ? null
-                                              : () async {
-                                                  setDialogState(
-                                                    () =>
-                                                        generatingModel = true,
-                                                  );
-                                                  try {
-                                                    await widget.controller
-                                                        .generateItemModel(
-                                                          item,
-                                                        );
-                                                    if (!dialogContext.mounted)
-                                                      return;
-                                                    final updated = widget
-                                                        .controller
-                                                        .inventory
-                                                        .storyItems
-                                                        .where(
-                                                          (entry) =>
-                                                              entry.id ==
-                                                              item.id,
-                                                        )
-                                                        .firstOrNull;
-                                                    setDialogState(() {
-                                                      displayItem =
-                                                          updated ?? item;
-                                                    });
-                                                  } catch (error) {
-                                                    if (dialogContext.mounted)
-                                                      showFlash(
-                                                        success: false,
-                                                        text:
-                                                            error
-                                                                is NovelBackendException
-                                                            ? error.message
-                                                            : '外观生成失败，请稍后重试',
-                                                      );
-                                                  } finally {
-                                                    if (dialogContext.mounted)
-                                                      setDialogState(
-                                                        () => generatingModel =
-                                                            false,
-                                                      );
-                                                  }
-                                                },
-                                          icon: generatingModel
-                                              ? const SizedBox(
-                                                  width: 14,
-                                                  height: 14,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                      ),
-                                                )
-                                              : const Icon(
-                                                  Icons.view_in_ar_rounded,
-                                                  size: 18,
-                                                ),
-                                          label: Text(
-                                            generatingModel
-                                                ? '正在生成外观…'
-                                                : '生成物品外观',
-                                          ),
-                                        ),
-                                      if (item.selfUseLabel.isNotEmpty && widget.controller.sceneSpatialSnapshot != null)
-                                        TextButton.icon(
-                                          icon: Icon(item.selfUseLabel == '用药' ? Icons.medical_services_outlined : item.selfUseLabel == '饮用' ? Icons.water_drop_rounded : Icons.restaurant_rounded, size: 18),
-                                          label: Text('${item.selfUseLabel} ×1'),
-                                          onPressed: enhancing || generatingModel || busy.isNotEmpty ? null : () async {
-                                            Navigator.of(dialogContext).pop();
-                                            setState(() => busy = item.id);
-                                            try {
-                                              final result = await widget.controller.useOwnSupply(item);
-                                              if (mounted) _showCharacterFloatingNotice(context, stringValue(result['summary']));
-                                            } catch (error) {
-                                              if (mounted) _showCharacterFloatingNotice(context, '$error');
-                                            } finally {
-                                              if (mounted) setState(() => busy = '');
-                                            }
-                                          },
-                                        ),
-                                      if (item.raw['recycle_price'] is int &&
-                                          !item.isEquipped)
-                                        TextButton.icon(
-                                          onPressed:
-                                              enhancing || generatingModel
-                                              ? null
-                                              : () => _recycle(
-                                                  dialogContext,
-                                                  item,
-                                                ),
-                                          icon: const Icon(
-                                            Icons.recycling_outlined,
-                                            size: 18,
-                                          ),
-                                          label: Text(
-                                            '回收 · ${item.raw["recycle_price"]} ${item.raw["currency"]} / 件',
-                                          ),
-                                        ),
-                                      if (item.raw['unit_price'] is int)
-                                        Text(
-                                          '单价 ${item.raw["unit_price"]} ${item.raw["currency"]}',
-                                          style: const TextStyle(
-                                            color: _inventoryTextSoft,
-                                            fontSize: 13,
-                                          ),
-                                        ),
+                                    children: [
                                       Text(
-                                        item.description.trim().isEmpty
-                                            ? '暂无详细描述'
-                                            : item.description.trim(),
-
-                                        style: TextStyle(
-                                          color: _inventoryTextSoft,
-                                          fontSize: 14,
-                                          height: 1.48,
+                                        _itemName(displayItem),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 21,
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.25,
                                         ),
                                       ),
-                                      if (item.quantity > 1) ...<Widget>[
-                                        const SizedBox(height: 5),
-                                        Text(
-                                          '持有 ×${item.quantity}',
-                                          style: TextStyle(
-                                            color: _inventoryMuted,
-                                            fontSize: 10,
-                                          ),
+                                      const SizedBox(height: 5),
+                                      Text(
+                                        metadata,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          color: _inventoryMuted,
+                                          height: 1.35,
                                         ),
-                                      ],
-                                      if (wearable) ...<Widget>[
-                                        const SizedBox(height: 12),
-                                        Container(
-                                          height: 1,
-                                          color: _inventoryField,
-                                        ),
-                                        const SizedBox(height: 9),
-                                        effectRow(
-                                          '基础效果',
-                                          _baseEquipmentEffect(item),
-                                        ),
-                                        AnimatedSwitcher(
-                                          duration: const Duration(
-                                            milliseconds: 180,
-                                          ),
-                                          child: Container(
-                                            key: ValueKey<int>(enhancement),
-                                            child: effectRow(
-                                              '强化效果',
-                                              _enhancementEffectForLevel(
-                                                item,
-                                                enhancement,
-                                              ),
-                                              valueColor: enhancement <= 0
-                                                  ? _inventoryMuted
-                                                  : enhanceTone,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 10),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 9,
-                                            vertical: 7,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: _inventoryField,
-                                            borderRadius: BorderRadius.circular(
-                                              4,
-                                            ),
-                                            border: Border.all(
-                                              color: enhanceStoneQuantity > 0
-                                                  ? _inventoryLine
-                                                  : _inventoryHighEnhancement
-                                                        .withValues(alpha: .28),
-                                            ),
-                                          ),
-                                          child: Row(
-                                            children: <Widget>[
-                                              SizedBox(
-                                                width: 19,
-                                                height: 19,
-                                                child: Image.asset(
-                                                  'assets/images/enhance_stone.webp',
-                                                  fit: BoxFit.contain,
-                                                  errorBuilder: (_, __, ___) =>
-                                                      Icon(
-                                                        Icons.diamond_outlined,
-                                                        size: 15,
-                                                        color: _inventoryAccent,
-                                                      ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 7),
-                                              Text(
-                                                '玄石 ×$enhanceStoneQuantity',
-                                                style: TextStyle(
-                                                  color:
-                                                      enhanceStoneQuantity > 0
-                                                      ? _inventoryText
-                                                      : _inventoryHighEnhancement,
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w900,
-                                                ),
-                                              ),
-                                              const Spacer(),
-                                              Text(
-                                                enhancement >= 10
-                                                    ? '已满级'
-                                                    : '成功率 $enhancementRate%',
-                                                style: TextStyle(
-                                                  color: _inventoryMuted,
-                                                  fontSize: 9.6,
-                                                  fontWeight: FontWeight.w800,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(height: 8),
-                                        SizedBox(
-                                          width: double.infinity,
-                                          height: 40,
-                                          child: FilledButton(
-                                            style: FilledButton.styleFrom(
-                                              backgroundColor: enhancement >= 10
-                                                  ? _inventoryField
-                                                  : enhanceStoneQuantity <= 0
-                                                  ? _inventoryField
-                                                  : enhanceTone.withValues(
-                                                      alpha: .18,
-                                                    ),
-                                              foregroundColor:
-                                                  enhancement >= 10 ||
-                                                      enhanceStoneQuantity <= 0
-                                                  ? _inventoryMuted
-                                                  : _inventoryText,
-                                              disabledBackgroundColor:
-                                                  _inventoryField,
-                                              disabledForegroundColor:
-                                                  _inventoryMuted,
-                                              side: BorderSide(
-                                                color: canEnhance
-                                                    ? enhanceTone.withValues(
-                                                        alpha: .72,
-                                                      )
-                                                    : Colors.transparent,
-                                                width: 1,
-                                              ),
-                                              elevation: 0,
-                                              padding: EdgeInsets.zero,
-                                              shape:
-                                                  const RoundedRectangleBorder(
-                                                    borderRadius:
-                                                        BorderRadius.all(
-                                                          Radius.circular(4),
-                                                        ),
-                                                  ),
-                                            ),
-                                            onPressed: canEnhance
-                                                ? enhanceNow
-                                                : null,
-                                            child: enhancing
-                                                ? SizedBox.square(
-                                                    dimension: 16,
-                                                    child:
-                                                        CircularProgressIndicator(
-                                                          strokeWidth: 1.6,
-                                                          color: _inventoryText,
-                                                        ),
-                                                  )
-                                                : Text(
-                                                    enhancement >= 10
-                                                        ? '已满级'
-                                                        : '强化',
-                                                    style: TextStyle(
-                                                      fontSize: 11.5,
-                                                      fontWeight:
-                                                          FontWeight.w900,
-                                                      letterSpacing: .5,
-                                                    ),
-                                                  ),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 12),
-                                        Text(
-                                          '附加词条',
-                                          style: TextStyle(
-                                            color: _inventoryMuted,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 5),
-                                        if (affixes.isEmpty)
-                                          Text(
-                                            '无额外词条',
-                                            style: TextStyle(
-                                              color: _inventoryMuted,
-                                              fontSize: 10.8,
-                                            ),
-                                          )
-                                        else
-                                          ...affixes.map((affix) {
-                                            final label =
-                                                _affixDisplayNames[affix.key] ??
-                                                '属性';
-                                            return Padding(
-                                              padding: const EdgeInsets.only(
-                                                bottom: 3,
-                                              ),
-                                              child: Row(
-                                                children: <Widget>[
-                                                  Expanded(
-                                                    child: Text(
-                                                      label,
-                                                      style: TextStyle(
-                                                        color:
-                                                            _inventoryTextSoft,
-                                                        fontSize: 11,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  Text(
-                                                    '+${affix.value}%',
-                                                    style: TextStyle(
-                                                      color: _inventoryAccent,
-                                                      fontSize: 11,
-                                                      fontWeight:
-                                                          FontWeight.w900,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            );
-                                          }),
-                                      ],
+                                      ),
                                     ],
                                   ),
                                 ),
-                              ),
-                              if (wearable) ...<Widget>[
-                                Container(height: 1, color: _inventoryLine),
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    18,
-                                    10,
-                                    18,
-                                    12,
+                                IconButton(
+                                  tooltip: '关闭',
+                                  onPressed: enhancing
+                                      ? null
+                                      : () => Navigator.pop(dialogContext),
+                                  icon: const Icon(
+                                    LucideIcons.x,
+                                    size: 20,
+                                    color: _inventoryTextSoft,
                                   ),
-                                  child: SizedBox(
-                                    width: double.infinity,
-                                    height: 42,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Divider(height: 1, color: _inventoryLine),
+                          Flexible(
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.fromLTRB(
+                                20,
+                                14,
+                                20,
+                                18,
+                              ),
+                              child: split
+                                  ? Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        SizedBox(width: 156, child: preview),
+                                        const SizedBox(width: 18),
+                                        Expanded(child: details),
+                                      ],
+                                    )
+                                  : details,
+                            ),
+                          ),
+                          if (flashText.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                                vertical: 5,
+                              ),
+                              child: Text(
+                                flashText,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: flashSuccess == true
+                                      ? _inventoryAccent
+                                      : _inventoryHighEnhancement,
+                                ),
+                              ),
+                            ),
+                          if (wearable)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: enhanceTone,
+                                        side: BorderSide(
+                                          color: canEnhance
+                                              ? enhanceTone
+                                              : _inventoryLine,
+                                        ),
+                                        minimumSize: const Size(0, 44),
+                                        disabledForegroundColor:
+                                            _inventoryMuted,
+                                      ),
+                                      onPressed: canEnhance ? enhanceNow : null,
+                                      child: Text(
+                                        enhancing
+                                            ? '强化中…'
+                                            : enhancement >= 10
+                                            ? '已满级'
+                                            : '强化',
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
                                     child: FilledButton(
                                       style: FilledButton.styleFrom(
-                                        backgroundColor: item.isEquipped
-                                            ? _inventoryLine
-                                            : _inventoryAccent,
-                                        foregroundColor: item.isEquipped
-                                            ? _inventoryTextSoft
-                                            : _inventoryField,
-                                        side: BorderSide(
-                                          color: item.isEquipped
-                                              ? _inventoryLine
-                                              : Colors.transparent,
-                                          width: 1,
-                                        ),
-                                        elevation: 0,
-                                        shape: const RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.all(
-                                            Radius.circular(6),
-                                          ),
-                                        ),
+                                        backgroundColor: _inventoryAccent,
+                                        foregroundColor: DreamTheme.onGreen,
+                                        minimumSize: const Size(0, 44),
                                       ),
                                       onPressed: busy.isNotEmpty || enhancing
                                           ? null
                                           : () {
-                                              Navigator.of(dialogContext).pop();
+                                              Navigator.pop(dialogContext);
                                               unawaited(_toggleWear(item));
                                             },
                                       child: Text(
                                         item.isEquipped ? '卸下' : '穿戴',
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: 1.2,
-                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        Positioned(
-                          left: 28,
-                          right: 28,
-                          top: 66,
-                          child: IgnorePointer(
-                            child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 180),
-                              transitionBuilder: (child, animation) {
-                                final curved = CurvedAnimation(
-                                  parent: animation,
-                                  curve: Curves.easeOutCubic,
-                                );
-                                return FadeTransition(
-                                  opacity: animation,
-                                  child: ScaleTransition(
-                                    scale: Tween<double>(
-                                      begin: .88,
-                                      end: 1,
-                                    ).animate(curved),
-                                    child: child,
-                                  ),
-                                );
-                              },
-                              child: flashText.isEmpty
-                                  ? const SizedBox.shrink()
-                                  : Center(
-                                      key: ValueKey<int>(flashSerial),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: 8,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color:
-                                              (flashSuccess == true
-                                                      ? _inventoryAccent
-                                                      : const Color(0xffff9187))
-                                                  .withValues(alpha: .94),
-                                          borderRadius: BorderRadius.circular(
-                                            99,
-                                          ),
-                                          boxShadow: const <BoxShadow>[
-                                            BoxShadow(
-                                              color: Color(0x30000000),
-                                              blurRadius: 12,
-                                              offset: Offset(0, 5),
-                                            ),
-                                          ],
-                                        ),
-                                        child: Text(
-                                          flashText,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            color: Color(0xFF11131A),
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w900,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
+                                ],
+                              ),
                             ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1485,12 +1239,17 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
     required bool collapsed,
     required bool dense,
   }) {
-    final name = host?.name.trim().isNotEmpty == true
-        ? host!.name
-        : widget.controller.protagonistName;
+    final name = inventoryTextOnly(
+      host?.name.trim().isNotEmpty == true
+          ? host!.name
+          : widget.controller.protagonistName,
+      fallback: '主角',
+    );
     final status = host?.status ?? const <String, dynamic>{};
     final state = widget.controller.inventory.protagonistState;
-    final rawLevel = stringValue(state['level'] ?? status['level']).trim();
+    final rawLevel = inventoryTextOnly(
+      stringValue(state['level'] ?? status['level']),
+    );
     final level = rawLevel.isEmpty
         ? 'Lv.1'
         : int.tryParse(rawLevel) != null
@@ -1498,18 +1257,15 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
         : rawLevel;
     final metadata = [
       level,
-      stringValue(status['identity'] ?? host?.persona['identity']).trim(),
+      inventoryTextOnly(
+        stringValue(status['identity'] ?? host?.persona['identity']),
+      ),
 
-      widget.controller.protagonistCondition.trim(),
+      inventoryTextOnly(widget.controller.protagonistCondition),
     ].where((s) => s.isNotEmpty).join(' · ');
     final portrait = host?.portraitUrl.trim() ?? '';
     final avatar = host?.avatarUrl.trim() ?? '';
     final skills = _skills(host);
-    final height = collapsed
-        ? 90.0
-        : dense
-        ? 115.0
-        : 176.0;
     final textStyle = TextStyle(
       color: _inventoryText,
       fontSize: dense ? 13 : 14,
@@ -1518,46 +1274,40 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: height,
-          child: _InventoryPlate(
-            child: Stack(
-              fit: StackFit.expand,
+        InkWell(
+          onTap: collapsed
+              ? () => setState(() => _profileOpen = !_profileOpen)
+              : null,
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
               children: [
-                const DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.bottomLeft,
-                      end: Alignment.topRight,
-                      colors: [
-                        Color(0xFF20262F),
-                        Color(0xFF252E35),
-                        Color(0xFF263A39),
-                      ],
-                    ),
+                Container(
+                  width: dense ? 48 : 60,
+                  height: dense ? 48 : 60,
+                  clipBehavior: Clip.antiAlias,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0x66000000),
                   ),
-                ),
-                Positioned(
-                  top: 3,
-                  bottom: 0,
-                  right: 0,
-                  width: height * .98,
+                  foregroundDecoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white24),
+                  ),
                   child: NovelArtwork(
-                    url: portrait.isEmpty ? avatar : portrait,
+                    url: avatar.isEmpty ? portrait : avatar,
+                    alignment: Alignment.topCenter,
                     assetCandidates: [
                       host?.gender == '女'
-                          ? 'assets/images/portrait_female.png'
-                          : 'assets/images/portrait_male.png',
+                          ? 'assets/images/female.webp'
+                          : 'assets/images/male.webp',
                     ],
-                    fit: BoxFit.cover,
-                    alignment: Alignment.topCenter,
                     fallbackText: name,
                   ),
                 ),
-                Positioned(
-                  left: dense ? 13 : 18,
-                  right: height * .72,
-                  bottom: collapsed ? 14 : 18,
+                const SizedBox(width: 13),
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1566,51 +1316,33 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: dense ? 20 : 26,
-                          fontWeight: FontWeight.w600,
-                          fontFamily: 'WenJinMinchoP0',
-                          color: Colors.white,
+                          fontSize: dense ? 18 : 22,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1,
+                          color: _inventoryText,
                         ),
                       ),
-                      if (metadata.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          metadata,
-                          maxLines: collapsed ? 1 : 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: dense ? 12 : 13,
-                            color: Colors.white.withValues(alpha: .92),
-                          ),
+                      const SizedBox(height: 4),
+                      Text(
+                        metadata,
+                        maxLines: collapsed ? 1 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: _inventoryMuted,
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ),
                 if (collapsed)
-                  Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: () => setState(() => _profileOpen = !_profileOpen),
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 10),
-                          child: CircleAvatar(
-                            radius: 13,
-                            backgroundColor: Colors.black38,
-                            child: Icon(
-                              _profileOpen
-                                  ? LucideIcons.chevronUp
-                                  : LucideIcons.chevronDown,
-                              size: 16,
-                              color: Colors.white,
-                              semanticLabel: _profileOpen ? '收起角色信息' : '展开角色信息',
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  Icon(
+                    _profileOpen
+                        ? LucideIcons.chevronUp
+                        : LucideIcons.chevronDown,
+                    size: 18,
+                    color: _inventoryMuted,
+                    semanticLabel: _profileOpen ? '收起角色信息' : '展开角色信息',
                   ),
               ],
             ),
@@ -1637,11 +1369,16 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                   padding: const EdgeInsets.symmetric(vertical: 5),
                   child: Row(
                     children: [
-                      _InventoryItemIcon(item: item, size: 38),
-                      const SizedBox(width: 10),
+                      if (_inventoryItemImageSource(item).isNotEmpty) ...[
+                        _InventoryItemIcon(
+                          source: _inventoryItemImageSource(item),
+                          size: 38,
+                        ),
+                        const SizedBox(width: 10),
+                      ],
                       Expanded(
                         child: Text(
-                          item.inventoryDisplayName,
+                          _itemName(item),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: textStyle,
@@ -1652,12 +1389,6 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                           ' +${_equipmentEnhancement(item)}',
                           style: textStyle.copyWith(color: _inventoryAccent),
                         ),
-                      const SizedBox(width: 6),
-                      Icon(
-                        LucideIcons.chevronRight,
-                        size: 16,
-                        color: _inventoryMuted,
-                      ),
                     ],
                   ),
                 ),
@@ -1678,13 +1409,10 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                 padding: const EdgeInsets.symmetric(vertical: 7),
                 child: Row(
                   children: [
-                    Icon(
-                      skill.isAbility
-                          ? LucideIcons.feather
-                          : LucideIcons.bookOpen,
-                      size: 16,
-                      color: _inventoryAccent,
-                    ),
+                    (skill.isAbility
+                            ? _InventoryGlyph.ability
+                            : _InventoryGlyph.skill)
+                        .icon(size: 18),
                     const SizedBox(width: 9),
                     Expanded(
                       child: Column(
@@ -1794,42 +1522,40 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
             ),
           )
         else
-          const Spacer(),
-        if (widget.controller.inventory.currencyLabel.isNotEmpty)
-          Flexible(
-            flex: 2,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+          const Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox.square(
+                dimension: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: _inventoryAccent,
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          flex: 2,
+          child: FittedBox(
+            alignment: Alignment.centerRight,
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.controller.inventory.currencyLabel.isNotEmpty) ...[
                   Text(
-                    widget.controller.inventory.currencyLabel,
+                    inventoryTextOnly(
+                      widget.controller.inventory.currencyLabel,
+                    ),
                     style: const TextStyle(color: _inventoryText, fontSize: 14),
                   ),
                   const SizedBox(width: 10),
-                  NovelScoreChip(score: widget.controller.score, compact: true),
                 ],
-              ),
+                NovelScoreChip(score: widget.controller.score, compact: true),
+              ],
             ),
           ),
-        if (loading)
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: SizedBox.square(
-              dimension: 16,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: _inventoryAccent,
-              ),
-            ),
-          )
-        else
-          IconButton(
-            onPressed: _refresh,
-            tooltip: '刷新背包',
-            icon: Icon(LucideIcons.refreshCw, size: 17, color: _inventoryMuted),
-          ),
+        ),
         if (!widget.embedded)
           IconButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -1840,55 +1566,64 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
     ),
   );
 
-  Widget _filters() => Container(
-    height: 46,
-    decoration: const BoxDecoration(
-      border: Border(bottom: BorderSide(color: _inventoryLine)),
-    ),
-    child: Row(
-      children: [
-        for (var i = 0; i < _categories.length; i++)
-          Expanded(
-            flex: i == 1 ? 4 : 3,
-            child: Semantics(
-              selected: _filterIndex == i,
-              button: true,
-              child: InkWell(
-                onTap: () => setState(() => _filterIndex = i),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          _categories[i],
-                          style: TextStyle(
-                            color: _filterIndex == i
-                                ? _inventoryAccent
-                                : _inventoryMuted,
-                            fontWeight: _filterIndex == i
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            fontSize: 14,
-                            letterSpacing: 1,
+  Widget _filters() => ClipRRect(
+    borderRadius: BorderRadius.circular(99),
+    child: BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 334),
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: const Color(0xDB0C0F12),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: _inventoryLine),
+        ),
+        child: Row(
+          children: [
+            for (var i = 0; i < _categories.length; i++)
+              Expanded(
+                flex: i == 1 ? 4 : 3,
+                child: Semantics(
+                  key: ValueKey('inventory-filter-${_categories[i]}'),
+                  selected: _filterIndex == i,
+                  button: true,
+                  child: Material(
+                    color: _filterIndex == i
+                        ? _inventoryAccent
+                        : Colors.transparent,
+                    animationDuration: const Duration(milliseconds: 180),
+                    shape: const StadiumBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => setState(() => _filterIndex = i),
+                      child: SizedBox(
+                        height: 40,
+                        child: Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _categories[i],
+                              style: TextStyle(
+                                color: _filterIndex == i
+                                    ? _inventoryInk
+                                    : _inventoryTextSoft,
+                                fontWeight: _filterIndex == i
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                                fontSize: 13,
+                                letterSpacing: .7,
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                    const SizedBox(height: 11),
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      width: _filterIndex == i ? 32 : 0,
-                      height: 2,
-                      color: _inventoryAccent,
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
+          ],
+        ),
+      ),
     ),
   );
 
@@ -1901,12 +1636,6 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (!loading) ...[
-              Icon(
-                Icons.inventory_2_outlined,
-                size: (height * .20).clamp(42, 66),
-                color: _inventoryMuted.withValues(alpha: .55),
-              ),
-              const SizedBox(height: 8),
               Text(
                 everything ? '暂无物品' : '暂无${_categories[_filterIndex]}',
                 style: TextStyle(
@@ -1943,6 +1672,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
     required bool dense,
     Widget? profile,
   }) {
+    final compact = dense && MediaQuery.sizeOf(context).height <= 400;
     final filtered = backpack
         .where((item) => _filterIndex == 0 || _category(item) == _filterIndex)
         .toList();
@@ -1951,62 +1681,92 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
       children: [
         _header(backpack.length, dense),
         if (_loadError.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              _loadError,
-              style: const TextStyle(color: _inventoryMuted, fontSize: 13),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _loadError,
+                  style: const TextStyle(color: _inventoryMuted, fontSize: 13),
+                ),
+              ),
+              TextButton(
+                onPressed: _refresh,
+                style: TextButton.styleFrom(foregroundColor: _inventoryAccent),
+                child: const Text('重试'),
+              ),
+            ],
           ),
-        if (profile == null) _filters(),
         Expanded(
-          child: RefreshIndicator(
-            onRefresh: _refresh,
-            color: _inventoryAccent,
-            backgroundColor: _inventoryInk,
-            child: CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                if (profile != null) ...[
-                  SliverToBoxAdapter(child: profile),
-                  SliverToBoxAdapter(child: _filters()),
-                ],
-                if (filtered.isEmpty)
-                  SliverLayoutBuilder(
-                    builder: (context, box) => SliverToBoxAdapter(
-                      child: _empty(
-                        math.max(
-                          204.0,
-                          box.viewportMainAxisExtent -
-                              box.precedingScrollExtent,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              RefreshIndicator(
+                onRefresh: _refresh,
+                color: _inventoryAccent,
+                backgroundColor: _inventoryInk,
+                child: CustomScrollView(
+                  key: ValueKey(_filterIndex),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    if (profile != null) ...[
+                      SliverToBoxAdapter(child: profile),
+                    ],
+                    if (filtered.isEmpty)
+                      SliverLayoutBuilder(
+                        builder: (context, box) => SliverToBoxAdapter(
+                          child: _empty(
+                            math.max(
+                              204.0,
+                              box.viewportMainAxisExtent -
+                                  box.precedingScrollExtent -
+                                  84,
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      SliverPadding(
+                        padding: EdgeInsets.only(
+                          top: compact
+                              ? 6
+                              : dense
+                              ? 10
+                              : 16,
+                        ),
+                        sliver: SliverLayoutBuilder(
+                          builder: (context, box) {
+                            final columns = box.crossAxisExtent >= 428 ? 2 : 1;
+                            const gap = 12.0;
+                            return SliverGrid.builder(
+                              itemCount: filtered.length,
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: columns,
+                                    crossAxisSpacing: gap,
+                                    mainAxisSpacing: compact ? 6 : 8,
+                                    mainAxisExtent: compact
+                                        ? 54
+                                        : dense
+                                        ? 64
+                                        : 74,
+                                  ),
+                              itemBuilder: (context, index) =>
+                                  _tile(filtered[index], dense),
+                            );
+                          },
                         ),
                       ),
-                    ),
-                  )
-                else
-                  SliverPadding(
-                    padding: EdgeInsets.only(top: dense ? 14 : 22, bottom: 28),
-                    sliver: SliverLayoutBuilder(
-                      builder: (context, box) {
-                        final columns = box.crossAxisExtent >= 580 ? 2 : 1;
-                        const gap = 12.0;
-                        return SliverGrid.builder(
-                          itemCount: filtered.length,
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: columns,
-                                crossAxisSpacing: gap,
-                                mainAxisSpacing: 8,
-                                mainAxisExtent: dense ? 78 : 90,
-                              ),
-                          itemBuilder: (context, index) =>
-                              _tile(filtered[index], dense),
-                        );
-                      },
-                    ),
-                  ),
-              ],
-            ),
+                    const SliverToBoxAdapter(child: SizedBox(height: 84)),
+                  ],
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 12,
+                child: Center(child: _filters()),
+              ),
+            ],
           ),
         ),
       ],
@@ -2016,7 +1776,8 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
   Widget _tile(NovelInventoryItem item, bool dense) {
     final wearable = _isWearable(item);
     final enhancement = _equipmentEnhancement(item);
-    final side = dense ? 58.0 : 68.0;
+    final source = _inventoryItemImageSource(item);
+    final side = dense ? 34.0 : 42.0;
     final price = item.raw['unit_price'];
     final label = _category(item) == 1
         ? '任务道具'
@@ -2030,13 +1791,13 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
       if (item.raw['quality_name'] != null)
         '${item.raw['quality_name']} Q${_inventoryItemQuality(item)}',
       if (enhancement > 0) '强化 +$enhancement',
-      if (price is int) '$price ${item.raw["currency"]} / 件',
+      if (price is int)
+        '$price ${inventoryTextOnly(stringValue(item.raw['currency']))} / 件',
     ].join('  ·  ');
     return Material(
-      color: const Color(0x09FFFFFF),
-      shape: const RoundedRectangleBorder(
-        side: BorderSide(color: _inventoryLine),
-      ),
+      color: const Color(0x0BFFFFFF),
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => _showItemDetail(item),
         hoverColor: _inventoryAccent.withValues(alpha: .06),
@@ -2044,26 +1805,17 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
           padding: EdgeInsets.symmetric(horizontal: dense ? 10 : 14),
           child: Row(
             children: [
-              Container(
-                width: side,
-                height: side,
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [_inventoryField, _inventoryInk],
-                  ),
-                ),
-                child: _InventoryItemIcon(item: item, size: side),
-              ),
-              SizedBox(width: dense ? 12 : 16),
+              if (source.isNotEmpty) ...[
+                _InventoryItemIcon(source: source, size: side),
+                const SizedBox(width: 10),
+              ],
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      item.inventoryDisplayName,
+                      _itemName(item),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -2075,7 +1827,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      detail,
+                      inventoryTextOnly(detail),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -2102,20 +1854,19 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                   onPressed: busy.isEmpty ? () => _toggleWear(item) : null,
                   style: TextButton.styleFrom(
                     foregroundColor: _inventoryAccent,
-                    minimumSize: const Size(50, 44),
+                    backgroundColor: _inventoryAccent.withValues(alpha: .12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    textStyle: Theme.of(context).textTheme.labelMedium
+                        ?.copyWith(fontWeight: FontWeight.w700, fontSize: 12),
+                    minimumSize: const Size(48, 32),
                   ),
                   child: Text(
                     busy.isNotEmpty && busy == item.id ? '处理中' : '穿戴',
                   ),
-                )
-              else ...[
-                const SizedBox(width: 10),
-                const Icon(
-                  LucideIcons.chevronRight,
-                  size: 15,
-                  color: _inventoryMuted,
                 ),
-              ],
             ],
           ),
         ),
@@ -2149,76 +1900,69 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
         return Material(
           color: _inventoryInk,
           child: DecoratedBox(
-            decoration: const BoxDecoration(color: _inventoryInk),
+            decoration: const BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(-.22, -.6),
+                radius: 1.15,
+                colors: [Color(0xFF282F36), Color(0xFF171B22)],
+              ),
+            ),
             child: SafeArea(
               child: Padding(
                 padding: EdgeInsets.only(right: rail),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    border: Border(
-                      right: BorderSide(
-                        color: widget.embedded
-                            ? _inventoryLine
-                            : Colors.transparent,
-                      ),
-                    ),
-                  ),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1160),
-                      child: LayoutBuilder(
-                        builder: (context, box) {
-                          final dense =
-                              box.maxHeight <= 540 || box.maxWidth < 840;
-                          final margin = dense ? 14.0 : 32.0;
-                          final split =
-                              box.maxWidth >= 640 ||
-                              box.maxHeight <= 500 && box.maxWidth >= 555;
-                          final profile = _profile(
-                            host,
-                            equipped,
-                            collapsed: !split,
-                            dense: dense,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1160),
+                    child: LayoutBuilder(
+                      builder: (context, box) {
+                        final dense =
+                            box.maxHeight <= 540 || box.maxWidth < 840;
+                        final margin = dense ? 14.0 : 32.0;
+                        final split =
+                            box.maxWidth >= 640 ||
+                            box.maxHeight <= 500 && box.maxWidth >= 555;
+                        final profile = _profile(
+                          host,
+                          equipped,
+                          collapsed: !split,
+                          dense: dense,
+                        );
+                        final inset = EdgeInsets.symmetric(horizontal: margin);
+                        if (!split)
+                          return Padding(
+                            padding: inset,
+                            child: _items(
+                              backpack,
+                              dense: true,
+                              profile: profile,
+                            ),
                           );
-                          final inset = EdgeInsets.symmetric(
-                            horizontal: margin,
-                          );
-                          if (!split)
-                            return Padding(
-                              padding: inset,
-                              child: _items(
-                                backpack,
-                                dense: true,
-                                profile: profile,
-                              ),
-                            );
-                          return Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SizedBox(
-                                width: (box.maxWidth * .32).clamp(230.0, 364.0),
-                                child: SingleChildScrollView(
-                                  primary: false,
-                                  padding: EdgeInsets.fromLTRB(
-                                    margin,
-                                    dense ? 16 : 34,
-                                    margin,
-                                    24,
-                                  ),
-                                  child: profile,
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SizedBox(
+                              width: (box.maxWidth * .32).clamp(230.0, 364.0),
+                              child: SingleChildScrollView(
+                                primary: false,
+                                padding: EdgeInsets.fromLTRB(
+                                  margin,
+                                  dense ? 16 : 34,
+                                  margin,
+                                  24,
                                 ),
+                                child: profile,
                               ),
-                              VerticalDivider(color: _inventoryLine, width: 1),
-                              Expanded(
-                                child: Padding(
-                                  padding: inset.copyWith(top: dense ? 2 : 16),
-                                  child: _items(backpack, dense: dense),
-                                ),
+                            ),
+
+                            Expanded(
+                              child: Padding(
+                                padding: inset.copyWith(top: dense ? 2 : 16),
+                                child: _items(backpack, dense: dense),
                               ),
-                            ],
-                          );
-                        },
-                      ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -2231,29 +1975,13 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
   }
 }
 
-/// Keep the centre clear for artwork and labels. Only the coastline varies.
-class _InventoryPlate extends StatelessWidget {
-  const _InventoryPlate({required this.child});
-  final Widget child;
-  @override
-  Widget build(BuildContext context) => Container(
-    clipBehavior: Clip.antiAlias,
-    decoration: BoxDecoration(
-      color: _inventoryField,
-      borderRadius: BorderRadius.zero,
-      border: Border.all(color: _inventoryLine),
-    ),
-    child: child,
-  );
-}
-
 class _EquipmentBonusMeter extends StatelessWidget {
   const _EquipmentBonusMeter({
-    required this.label,
+    required this.glyph,
     required this.level,
     required this.valueText,
   });
-  final String label;
+  final _InventoryGlyph glyph;
   final int level;
   final String valueText;
   @override
@@ -2263,18 +1991,25 @@ class _EquipmentBonusMeter extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(fontSize: 13, color: _inventoryMuted),
-              ),
-            ),
+            glyph.icon(size: 14, color: _inventoryMuted),
+            const SizedBox(width: 5),
             Text(
-              valueText,
-              style: TextStyle(
-                fontSize: 13,
-                color: level > 0 ? _inventoryAccent : _inventoryText,
-                fontWeight: FontWeight.w600,
+              glyph.label,
+              style: const TextStyle(fontSize: 13, color: _inventoryMuted),
+            ),
+            const SizedBox(width: 3),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  valueText,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: level > 0 ? _inventoryAccent : _inventoryText,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ),
           ],
@@ -2291,8 +2026,6 @@ class _EquipmentBonusMeter extends StatelessWidget {
     );
   }
 }
-
-/// A small canvas rucksack for an empty category, drawn at a 200-unit scale.
 
 String _inventoryItemImageSource(NovelInventoryItem item) {
   if (item.visualAsset.isNotEmpty) return item.visualAsset;
@@ -2311,38 +2044,22 @@ String _inventoryItemImageSource(NovelInventoryItem item) {
 }
 
 class _InventoryItemIcon extends StatelessWidget {
-  const _InventoryItemIcon({required this.item, required this.size});
+  const _InventoryItemIcon({required this.source, required this.size});
 
-  final NovelInventoryItem item;
+  final String source;
   final double size;
 
   @override
   Widget build(BuildContext context) {
-    final source = _inventoryItemImageSource(item);
-    final fallback = Icon(
-      switch (item.supplyLabel.isNotEmpty ? item.supplyKind : item.itemType) {
-        'drink' => LucideIcons.droplet,
-        'food' || 'energy_food' => LucideIcons.utensils,
-        'armor' || 'upper' || 'wearable' => LucideIcons.shirt,
-        'back' => LucideIcons.backpack,
-        'accessory' => LucideIcons.gem,
-        'quest' || 'quest_item' || 'key_item' => LucideIcons.scrollText,
-        _ => LucideIcons.package,
-      },
-      size: size * .54,
-      color: _inventoryMuted,
-    );
-    if (source.isEmpty)
-      return SizedBox.square(dimension: size, child: fallback);
     final errorBuilder = (BuildContext _, Object __, StackTrace? ___) =>
-        fallback;
+        const SizedBox.shrink();
 
     return Container(
       width: size,
       height: size,
       padding: EdgeInsets.all(size * .10),
       child: source.startsWith(ItemModelRaster.prefix)
-          ? ItemModelIcon(source: source, fallback: fallback)
+          ? ItemModelIcon(source: source)
           : source.startsWith('http://') || source.startsWith('https://')
           ? Image.network(
               source,
@@ -2368,13 +2085,13 @@ int _inventoryItemQuality(NovelInventoryItem item) {
 
 class _EquipmentBonusValue {
   const _EquipmentBonusValue(
-    this.label,
+    this.glyph,
     this.rawValue,
     this.maxValue,
     this.valueText,
   );
 
-  final String label;
+  final _InventoryGlyph glyph;
   final int rawValue;
   final int maxValue;
   final String valueText;

@@ -54,11 +54,12 @@ void main() {
       );
       await tester.tap(find.text('私聊'));
       await tester.tap(find.text('行为'));
+      await tester.tap(find.text('切磋'));
       await tester.tap(find.byTooltip('关闭'));
       await show(10);
       expect(tester.getRect(find.byType(NovelNpcPanel)).left, greaterThan(10));
       await tester.tapAt(const Offset(2, 2));
-      expect(selected, ['private', 'interaction', 'close', 'close']);
+      expect(selected, ['private', 'interaction', 'challenge', 'close', 'close']);
       expect(tester.takeException(), isNull);
     });
   }

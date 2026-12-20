@@ -30,7 +30,7 @@ abstract final class DreamTheme {
   static Color get panel => light ? Colors.white : const Color(0xff191a1a);
   static Color get field => light ? const Color(0xfff3f5f4) : const Color(0xff252626);
   static Color get ink => light ? const Color(0xff202523) : Colors.white;
-  static Color get text => light ? ink : const Color(0xfff5f1e6);
+  static Color get text => light ? ink : const Color(0xfff2f2f4);
   static Color get muted => light ? const Color(0xff636c67) : const Color(0xffa5a7a7);
   static Color get line => light ? const Color(0xffe3e7e5) : const Color(0x20ffffff);
   // App-wide accents. Keep text on white darker than filled buttons.

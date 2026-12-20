@@ -339,7 +339,6 @@ class HttpNovelBackend implements NovelBackend, NovelDoorBackend, NovelRecycleBa
 
     return NovelHistoryResult(
       messages: messages,
-      isFirstPlay: boolValue(root['is_first_play']),
       currentScore: intValue(root['current_score']),
       currentTurn: intValue(root['current_turn']),
       currentTask: asJsonMap(root['current_task']).isEmpty
@@ -1323,6 +1322,8 @@ class HttpNovelBackend implements NovelBackend, NovelDoorBackend, NovelRecycleBa
     required String sessionId,
     required List<JsonMap> consumptions,
     required String outcome,
+    int rounds = 0,
+    double? healthPercent,
     String battleId = '',
   }) async {
     final numericSessionId = int.tryParse(sessionId);
@@ -1346,6 +1347,8 @@ class HttpNovelBackend implements NovelBackend, NovelDoorBackend, NovelRecycleBa
         'session_id': numericSessionId,
         'battle_id': battleId.trim(),
         'outcome': outcome.trim(),
+        'rounds': rounds,
+      if (healthPercent != null) 'health_percent': healthPercent,
         'consumptions': normalized,
       },
     );

@@ -15,6 +15,7 @@ import 'novel_game_controller.dart';
 import 'novel_display_mode.dart';
 import 'novel_socket_service.dart';
 import 'novel_models.dart';
+import 'inventory_text.dart';
 import 'novel_movement_fade.dart';
 import 'item_models/item_model_icon.dart';
 import 'item_models/item_model_raster.dart';
@@ -80,6 +81,15 @@ class NovelViewportMetrics {
 
   bool get isLandscape => size.width > size.height;
   bool get narrowWidth => size.width <= 600;
+  bool get portraitPhone => narrowWidth && !isLandscape;
+
+  static const joystickSize = 124.0;
+  double get joystickBottom => portraitPhone ? 94.0 : 48.0;
+  double get landscapeEntryBottom => joystickBottom + joystickSize + 12.0;
+  double get joystickLeft => portraitPhone ? (size.width - joystickSize) / 2 : 84.0;
+  double get readingInset =>
+      portraitPhone ? (size.height * .14).clamp(78.0, 144.0).toDouble() : 0.0;
+
   bool get phoneWidth => size.width <= 430;
   bool get shortViewport => size.height < 520;
   bool get ultraShortViewport => size.height < 400;

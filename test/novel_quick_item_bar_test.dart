@@ -70,24 +70,20 @@ void main() {
     expect(reference?.id,'real-water-id');
     expect(find.text('2'),findsOneWidget);
   });
-  testWidgets('Vertical rail stacks slots and keeps name inside its slot', (tester) async {
+  testWidgets('Vertical rail only creates occupied slots and keeps labels inside', (tester) async {
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:SizedBox(width:52,height:362,
       child:NovelQuickItemBar(axis:Axis.vertical,items:const [water],selectedId:'',onSelected:(_) {},onDragging:(_) {})))));
     final first=tester.getRect(find.byKey(const ValueKey('novel-quick-slot-0')));
-    final second=tester.getRect(find.byKey(const ValueKey('novel-quick-slot-1')));
+    expect(find.byKey(const ValueKey('novel-quick-slot-1')),findsNothing);
     final name=tester.getRect(find.text('清水'));
-    expect(second.top,greaterThan(first.bottom));
-    expect(second.left,first.left);
     expect(name.bottom,lessThan(first.bottom));
     expect(name.top,greaterThan(first.center.dy));
     expect(tester.takeException(),isNull);
   });
-  testWidgets('Six outlined slots remain visible when empty', (tester) async {
+  testWidgets('Empty inventory hides the entire quick bar', (tester) async {
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:SizedBox(width:408,
       child:NovelQuickItemBar(items:const [],selectedId:'',onSelected:(_) {},onDragging:(_) {})))));
-    for (var i=0;i<6;i++) {
-      expect(find.byKey(ValueKey('novel-quick-slot-$i')),findsOneWidget);
-    }
+    expect(find.byType(ListView), findsNothing);
     expect(find.text('?'),findsNothing);
     expect(tester.takeException(),isNull);
   });
@@ -99,7 +95,10 @@ void main() {
     expect(count.center.dx,greaterThan(slot.center.dx));
     expect(count.center.dy,lessThan(slot.center.dy));
     expect(find.text('×2'),findsNothing);
-    expect(find.text('?'),findsNWidgets(2));
+    // The fallback question mark has a white outline and a green fill.
+    expect(find.text('?'), findsNWidgets(2));
+    final box = tester.widget<AnimatedContainer>(find.byKey(const ValueKey('novel-quick-slot-0')));
+    expect((box.decoration as BoxDecoration).color, const Color(0x09F4F7EF));
     expect(tester.takeException(),isNull);
   });
   testWidgets('Quick bar shows quest items and excludes equipment and potions', (tester) async {

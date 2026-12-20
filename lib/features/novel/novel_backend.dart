@@ -229,6 +229,8 @@ abstract class NovelBackend {
     required String sessionId,
     required List<JsonMap> consumptions,
     required String outcome,
+    int rounds = 0,
+    double? healthPercent,
     String battleId = '',
   }) {
     throw const NovelBackendException('当前后端不支持战斗道具结算');

@@ -544,6 +544,43 @@ int _novelReaderPageCount(
 class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
     with SingleTickerProviderStateMixin {
   Timer? _revealTimer;
+  Timer? _introTimer;
+  bool _introPaused = false;
+  (int, int, int)? _introPage;
+
+  void _scheduleIntro() {
+    if (!controller.isPrologue || controller.prologueFinished ||
+        !controller.storyStarted || controller.isGenerating ||
+        panel.isExploring || !panel.active || controller.tts.enabled ||
+        _revealing || _swipeTransitioning || _swipeVisualOffset != 0 ||
+        panel.focusNode.hasFocus || _introPaused || controller.sentences.isEmpty) {
+      _introTimer?.cancel();
+      _introPage = null;
+      return;
+    }
+    final page = (controller.currentSentenceIndex, _mixedPageIndex, _narrationPageIndex);
+    if (_introPage == page) return;
+    _introPage = page;
+    _introTimer?.cancel();
+    _introTimer = Timer(const Duration(milliseconds: 2400), () {
+      if (!mounted) return;
+      _introPage = null;
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+          ModalRoute.of(context)?.isCurrent == false || panel.focusNode.hasFocus ||
+          _revealing || _swipeTransitioning || _introPaused ||
+          !panel.active || panel.isExploring || controller.isGenerating ||
+          controller.tts.enabled || !controller.isPrologue || controller.prologueFinished ||
+          page != (controller.currentSentenceIndex, _mixedPageIndex, _narrationPageIndex)) {
+        _scheduleIntro();
+        return;
+      }
+      if (_canMoveNextReaderPage) {
+        _advanceReaderPage();
+      } else {
+        controller.finishPrologue();
+      }
+    });
+  }
   int _visibleLength = 0;
   String _lastIdentity = '';
   String _lastSentenceIdentity = '';
@@ -1601,6 +1638,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
     panel.textController.removeListener(_handleInputTextChanged);
     panel.controller.settings.removeListener(_handleRevealSettingsChanged);
     panel.controller.tts.removeListener(_handleTtsModeChanged);
+    _introTimer?.cancel();
     _swipeController.dispose();
     _displayTextNotifier.dispose();
     super.dispose();
@@ -1611,6 +1649,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
     final movieReading = controller.tts.enabled;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
+        _scheduleIntro();
         controller.setReaderRevealing(
           !movieReading && panel.active && _revealing,
         );
@@ -1805,14 +1844,18 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
         const choiceBottomGap = 2.0;
         final contentChoiceGap = shortViewport ? 4.0 : (compact ? 5.0 : 6.0);
         final dialogGap = shortViewport ? 10.0 : (compact ? 18.0 : 24.0);
-        final panelBottom = footerBottom + footerHeight + dialogGap;
+        // Keep the text above the input area even while the composer is hidden.
+        final readingInset = panel.isExploring ? 0.0 : viewport.readingInset;
+        final panelBottom = footerBottom + math.max(
+          readingInset,
+          footerHeight + dialogGap,
+        );
         final dialogueBottom = panelBottom + (panel.illustratedReading ? (shortWide ? 8.0 : (compact ? 12.0 : 18.0)) : 0.0);
 
-        final choiceContentBottom = footerBottom +
-            footerHeight +
-            choiceBottomGap +
-            choiceDockHeight +
-            contentChoiceGap;
+        final choiceContentBottom = footerBottom + math.max(
+          readingInset,
+          footerHeight + choiceBottomGap + choiceDockHeight + contentChoiceGap,
+        );
         final choiceContentTop =
             MediaQuery.paddingOf(context).top + viewport.topContentReserve;
         final choiceAvailableContentHeight =
@@ -2026,8 +2069,9 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                     left: 0,
                     right: narrationRightSafeWidth,
                     top: 0,
-                    bottom: footerHeight + footerBottom +
-                        (compact ? 18.0 : 24.0),
+                    bottom: footerBottom + math.max(
+                      readingInset, footerHeight + (compact ? 18.0 : 24.0),
+                    ),
                     child: AnimatedOpacity(
                       duration: const Duration(milliseconds: 180),
                       curve: Curves.easeOutCubic,
@@ -2209,6 +2253,32 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                     ),
                   ),
                 ),
+              if (controller.isPrologue && !controller.prologueFinished &&
+                  !panel.isExploring && !movieReading && panel.active)
+                Positioned(
+                  top: 10,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: Material(
+                      color: const Color(0x560F1218),
+                      borderRadius: BorderRadius.circular(24),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        IconButton(
+                          tooltip: _introPaused ? '自动播放' : '暂停播放',
+                          color: Colors.white,
+                          iconSize: 19,
+                          icon: Icon(_introPaused ? Icons.play_arrow_rounded : Icons.pause_rounded),
+                          onPressed: () => setState(() => _introPaused = !_introPaused),
+                        ),
+                        TextButton(
+                          onPressed: controller.finishPrologue,
+                          child: const Text('跳过', style: TextStyle(color: Colors.white, fontSize: 13)),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ),
               if (!movieReading)
                 Positioned(
                   key: const ValueKey<String>('novel-story-input-footer'),
@@ -2242,7 +2312,12 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                 Positioned(
                   left: compact ? 60 : 100,
                   right: compact ? 60 : 100,
-                  bottom: composerBottom + footerHeight + 10,
+                  bottom: composerBottom + 10 + math.max(
+                    footerHeight,
+                    viewport.portraitPhone && !keyboardActive
+                        ? viewport.joystickBottom + NovelViewportMetrics.joystickSize
+                        : 0.0,
+                  ),
                   child: Center(child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 420),
                     child: _NovelSceneChatLog(controller: controller,
@@ -2300,7 +2375,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                   left: compact ? 16 : 30,
                   right: compact ? 16 : 30,
                   bottom: math.max(
-                    compact ? 20.0 : 30.0,
+                    math.max(readingInset, compact ? 20.0 : 30.0),
                     MediaQuery.paddingOf(context).bottom +
                         (compact ? 16.0 : 24.0),
                   ).toDouble(),
@@ -3197,7 +3272,7 @@ class _SpeakerIdentityState extends State<_SpeakerIdentity> {
           widget.name,
           style: const TextStyle(
             color: Color(0xFFF9FAFC),
-            fontFamily: 'WenJinMinchoP0',
+            fontFamily: 'YoranUI', fontFamilyFallback: const ['YoranSC'],
             fontSize: 14.4,
             fontWeight: FontWeight.w800,
             letterSpacing: 1.10,

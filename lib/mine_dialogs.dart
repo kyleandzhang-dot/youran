@@ -786,7 +786,7 @@ class MineDialogs {
                           child: Text(
                             '系统公告',
                             style: TextStyle(
-                              fontFamily: 'WenJinMinchoP0',
+                              fontWeight: FontWeight.w700, letterSpacing: 1.1,
                               fontSize: 24,
                               color: DreamTheme.text,
                             ),
@@ -2477,7 +2477,7 @@ class _RedeemDialogState extends State<_RedeemDialog> {
                                 '激活码',
                                 style: TextStyle(
                                   color: _textPrimary,
-                                  fontFamily: 'WenJinMinchoP0',
+                                  fontWeight: FontWeight.w700, letterSpacing: 1.1,
                                   fontSize: 23,
                                 ),
                               ),

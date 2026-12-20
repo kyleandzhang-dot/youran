@@ -11,6 +11,20 @@ import 'package:youran_ai/features/novel/novel_scene_proximity.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Rolling street keeps feet level and taps aligned at a distance', () {
+    final ground = ThreeGround({
+      'width': 230.4, 'length': 102.4, 'heights': List.filled(65 * 33, 0),
+    });
+    ThreeProjection view(bool curved) => ThreeProjection(
+      ground, const Offset(.5, .5), const Size(1280, 640), .56, .53,
+      target: const [0, 9, -10], curved: curved,
+    );
+    final street = view(true), flat = view(false);
+    const near = Offset(.52, .55), far = Offset(.78, .25);
+    expect(street.project(near), flat.project(near));
+    expect(street.project(far).dy, greaterThan(flat.project(far).dy));
+    expect((street.inverse(street.project(far)) - far).distance, lessThan(.001));
+  });
   test('Walk packet preserves model yaw and keeps the front lobe on the face across camera turns', () {
     final image=(ui.PictureRecorder());
     ui.Canvas(image);

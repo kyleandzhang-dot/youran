@@ -19,8 +19,6 @@ class NovelDeveloperPreviewActions {
     required this.setParallaxStrength,
     required this.setBackgroundPreview,
     required this.clearBackgroundPreview,
-    required this.previewCharacterSetup,
-    required this.previewOpening,
     required this.previewSceneArrival,
     required this.previewStoryBrewing,
     required this.previewLoading,
@@ -55,6 +53,8 @@ class NovelDeveloperPreviewActions {
     this.restoreStatus,
     this.openNpcWorld,
     this.testSceneNpcs,
+    this.sceneTools,
+    this.showFps,
   });
 
   final NovelWeatherEffect? Function() weatherOverride;
@@ -67,8 +67,6 @@ class NovelDeveloperPreviewActions {
   final void Function(Uint8List bytes, String fileName) setBackgroundPreview;
   final VoidCallback clearBackgroundPreview;
 
-  final Future<void> Function() previewCharacterSetup;
-  final Future<void> Function() previewOpening;
   final Future<void> Function() previewSceneArrival;
   final Future<void> Function() previewStoryBrewing;
   final Future<void> Function() previewLoading;
@@ -101,6 +99,8 @@ class NovelDeveloperPreviewActions {
   final Future<void> Function()? restoreStatus;
   final Future<void> Function()? openNpcWorld;
   final Future<void> Function()? testSceneNpcs;
+  final NovelSceneDeveloperControls? sceneTools;
+  final ValueNotifier<bool>? showFps;
   final Future<void> Function() previewRisk;
 
   // 正文（旁白层）正则标记样式预览：把 （）* 【】 [] "" 全部标记的实际渲染
@@ -411,6 +411,33 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
             ),
           ),
           const SizedBox(height: 18),
+          if (actions.showFps case final fps?)
+            ValueListenableBuilder<bool>(
+              valueListenable: fps,
+              builder: (_, enabled, _) => SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('显示帧率', style: TextStyle(fontSize: 14)),
+                value: enabled,
+                onChanged: (value) => fps.value = value,
+              ),
+            ),
+          if (actions.sceneTools case final tools?) ...[
+            const _DeveloperSectionTitle(
+              title: '探索视角与调试',
+              subtitle: '进入探索场景后可用，全景需要三维自由视角。',
+            ),
+            Wrap(spacing: 10, runSpacing: 8, children: [
+              OutlinedButton(
+                onPressed: tools.canToggleView ? () => _openPreview(tools.toggleView) : null,
+                child: Text(tools.overview ? '跟随角色' : '全景'),
+              ),
+              OutlinedButton(
+                onPressed: tools.canInspect ? () => _openPreview(tools.openConsole) : null,
+                child: const Text('探索控制台'),
+              ),
+            ]),
+            const SizedBox(height: 18),
+          ],
           if (actions.testSceneNpcs != null) ...[
             const _DeveloperSectionTitle(title: 'NPC 测试 · 雨中荷塘',
               subtitle: '第二场景 · 三位固定角色 · 本地模型。每次进入重新生成，不写入主线存档。'),
@@ -1038,18 +1065,6 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
             padding: EdgeInsets.zero,
             child: Column(
               children: <Widget>[
-                _DeveloperPreviewRow(
-                  title: '角色确认',
-                  subtitle: '首次进入世界前的角色确认页',
-                  onTap: () => _openPreview(actions.previewCharacterSetup),
-                ),
-                _DeveloperPreviewDivider(),
-                _DeveloperPreviewRow(
-                  title: '故事开场',
-                  subtitle: '序章文字与背景过场',
-                  onTap: () => _openPreview(actions.previewOpening),
-                ),
-                _DeveloperPreviewDivider(),
                 _DeveloperPreviewRow(
                   title: '更换场景',
                   subtitle: '预览中央场景名，以及左上角地点与目标的淡出、恢复',

@@ -81,6 +81,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
   Stopwatch? _speechHoldWatch;
   Timer? _speechLimitTimer;
 
+  final GlobalKey _inventoryAnchor = GlobalKey();
   final LayerLink _inventoryLink = LayerLink();
   OverlayEntry? _inventoryOverlay;
   bool _inventoryRefreshing = false;
@@ -189,7 +190,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
       // 先记住用户是否真的在输入。临时 disable 会让 TextField 自己失焦，
       // 但这不应被解释成用户主动放弃输入。
       _restoreFocusWhenEnabled = widget.focusNode.hasFocus;
-      _closeInventoryPicker();
+      _removeInventoryOverlay();
     } else if (!oldWidget.enabled && widget.enabled && _restoreFocusWhenEnabled) {
       _restoreFocusWhenEnabled = false;
       _requestInputFocusAfterFrame();
@@ -312,14 +313,20 @@ class _NovelInputBarState extends State<NovelInputBar> {
     _inventoryOverlay?.markNeedsBuild();
   }
 
-  void _closeInventoryPicker({bool focusInput = false}) {
+  void _removeInventoryOverlay() {
     final entry = _inventoryOverlay;
     _inventoryOverlay = null;
-    if (entry != null && entry.mounted) entry.remove();
-    if (entry != null && mounted) setState(() {});
-    if (entry != null && focusInput) {
-      _requestInputFocusAfterFrame();
-    }
+    // An inserted entry can still be waiting for its first frame.
+    entry?.remove();
+    entry?.dispose();
+  }
+
+  void _closeInventoryPicker({bool focusInput = false}) {
+    if (_inventoryOverlay == null) return;
+    _removeInventoryOverlay();
+    if (!mounted) return;
+    setState(() {});
+    if (focusInput) _requestInputFocusAfterFrame();
   }
 
   Future<void> _refreshInventoryPicker() async {
@@ -347,10 +354,19 @@ class _NovelInputBarState extends State<NovelInputBar> {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null || widget.gameController == null) return;
 
-    _inventoryOverlay = OverlayEntry(
+    final entry = OverlayEntry(
       builder: (overlayContext) {
-        final screenWidth = MediaQuery.sizeOf(overlayContext).width;
-        final panelWidth = math.min(318.0, math.max(244.0, screenWidth - 24));
+        if (!mounted || _inventoryOverlay == null) return const SizedBox.shrink();
+        final media = MediaQuery.of(overlayContext);
+        final anchor = _inventoryAnchor.currentContext?.findRenderObject();
+        if (anchor is! RenderBox || !anchor.hasSize) return const SizedBox.shrink();
+        final origin = anchor.localToGlobal(Offset.zero);
+        final left = media.padding.left + 12;
+        final right = media.size.width - media.padding.right - 12;
+        final panelWidth = math.min(318.0, math.max(0.0, right - left));
+        final panelLeft = (origin.dx - 10).clamp(left, math.max(left, right - panelWidth));
+        final panelHeight = math.min(origin.dy - media.padding.top - 16,
+            media.size.height - media.viewInsets.bottom - 92).clamp(132.0, 340.0);
         final items = _referenceableInventoryItems();
         final visibleItems = [
           if(widget.currencyBalance>0 && widget.onReferenceCurrency!=null)
@@ -379,105 +395,50 @@ class _NovelInputBarState extends State<NovelInputBar> {
               showWhenUnlinked: false,
               targetAnchor: Alignment.topLeft,
               followerAnchor: Alignment.bottomLeft,
-              offset: const Offset(-10, -8),
+              offset: Offset(panelLeft - origin.dx, -8),
               child: Material(
                 color: Colors.transparent,
                 child: Container(
                   width: panelWidth,
-                  constraints: const BoxConstraints(maxHeight: 300),
-                  decoration: const BoxDecoration(
-                    // 引用物品恢复原来的浅色面板：它是一个短暂的选择器，
-                    // 用白色填充比深色悬浮卡更清爽，也更容易扫读物品列表。
-                    color: Color(0xFFFFFFFF),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: Color(0x1F000000),
-                        blurRadius: 18,
-                        offset: Offset(0, 8),
-                      ),
-                    ],
+                  constraints: BoxConstraints(maxHeight: panelHeight),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFCFAFBF9),
+                    border: Border.all(color: const Color(0x80FFFFFF)),
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: const [BoxShadow(color: Color(0x26000000),blurRadius: 20,offset: Offset(0,6))],
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(13, 11, 9, 8),
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  const Text(
-                                    '引用物品',
-                                    style: TextStyle(
-                                      color: Color(0xFF1C2227),
-                                      fontSize: 14.5,
-                                      height: 1.1,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: .35,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    widget.onReferenceCurrency!=null ? '选择金额或物品加入对话' : items.isEmpty
-                                        ? '当前没有可引用的物品'
-                                        : selectedCount > 0
-                                            ? '已选择 $selectedCount 件 · 再次点击取消'
-                                            : '只显示可在本次行动中使用的普通物品',
-                                    style: const TextStyle(
-                                      color: Color(0xFF7B848B),
-                                      fontSize: 10.2,
-                                      height: 1.2,
-                                      fontWeight: FontWeight.w500,
-                                      letterSpacing: .1,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                        padding: const EdgeInsets.fromLTRB(18, 6, 6, 2),
+                        child: Row(children: [
+                          const Text('引用物品', style: TextStyle(color:Color(0xFF232B28),
+                            fontSize:16,letterSpacing:.6,fontWeight:FontWeight.w700)),
+                          const Spacer(),
+                          if (_inventoryRefreshing)
+                            const SizedBox.square(dimension:14,child:CircularProgressIndicator(strokeWidth:1.5,color:Color(0xFF35704A)))
+                          else if (selectedCount > 0)
+                            Text('已选 $selectedCount',style:const TextStyle(color:Color(0xFF35704A),fontSize:12)),
+                          IconButton(
+                            onPressed: _closeInventoryPicker,
+                            style: IconButton.styleFrom(
+                              foregroundColor: const Color(0xFF56645B),
+                              overlayColor: const Color(0xFF35704A),
+                              splashFactory: NoSplash.splashFactory,
                             ),
-                            if (_inventoryRefreshing) ...<Widget>[
-                              const SizedBox.square(
-                                dimension: 13,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 1.4,
-                                  color: Color(0xFF7C8B96),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                            ],
-                            Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                onTap: _closeInventoryPicker,
-                                borderRadius: BorderRadius.zero,
-                                splashColor: const Color(0x0A000000),
-                                highlightColor: const Color(0x05000000),
-                                child: const SizedBox(
-                                  width: 32,
-                                  height: 32,
-                                  child: Center(
-                                    child: Icon(
-                                      Icons.close,
-                                      size: 18,
-                                      color: Color(0xFF59636B),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                            icon: const Icon(Icons.close, size: 18, semanticLabel: '关闭引用物品'),
+                          ),
+                        ]),
                       ),
                       if (visibleItems.isEmpty && !_inventoryRefreshing)
                         const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 28),
+                          padding: EdgeInsets.symmetric(vertical: 18),
                           child: Text(
-                            '背包里暂无可引用的物品',
+                            '暂无可引用的物品',
                             style: TextStyle(
-                              color: Color(0xFF8B949B),
-                              fontSize: 11,
+                              color: Color(0xFF657169),
+                              fontSize: 13,
                             ),
                           ),
                         )
@@ -492,9 +453,8 @@ class _NovelInputBarState extends State<NovelInputBar> {
                             itemBuilder: (context, index) {
                               final item = visibleItems[index];
                               return _InventoryReferenceTile(
-                                name: item.name,
-                                typeLabel: widget.onReferenceQuantity==null ? _referenceItemTypeLabel(item) : '持有 ${item.quantity}',
-                                description: item.description,
+                                name: inventoryTextOnly(item.inventoryDisplayName, fallback:'未命名物品'),
+                                typeLabel: widget.onReferenceQuantity==null ? '${_referenceItemTypeLabel(item)} · 持有 ${item.quantity}' : '持有 ${item.quantity}',
                                 referenced: _isItemReferenced(item),
                                 onTap: item.itemType=='currency' ? (){
                                   _closeInventoryPicker();
@@ -513,7 +473,8 @@ class _NovelInputBarState extends State<NovelInputBar> {
         );
       },
     );
-    overlay.insert(_inventoryOverlay!);
+    overlay.insert(entry);
+    _inventoryOverlay = entry;
     if (mounted) setState(() {});
     unawaited(_refreshInventoryPicker());
   }
@@ -880,17 +841,14 @@ class _NovelInputBarState extends State<NovelInputBar> {
 
   Widget _buildReferencedItemChip(NovelInventoryItem item) {
     return _ReferencedInventoryChip(
-      name: _referenceName(item),
-      description: item.description,
+      name: inventoryTextOnly(_referenceName(item),fallback:'未命名物品'),
       onRemove: () => _removeInventoryReference(item),
     );
   }
 
   @override
   void dispose() {
-    final inventoryEntry = _inventoryOverlay;
-    _inventoryOverlay = null;
-    if (inventoryEntry != null && inventoryEntry.mounted) inventoryEntry.remove();
+    _removeInventoryOverlay();
     _speechSessionId++;
     _micHeld = false;
     _speechLimitTimer?.cancel();
@@ -990,7 +948,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
           onClear: widget.onClearTargetActor,
         ),
       if (widget.moneyReference.isNotEmpty)
-        _ReferencedInventoryChip(name: widget.moneyReference, description: '仅引用金额，不会扣款', onRemove: () => widget.onRemoveMoney?.call()),
+        _ReferencedInventoryChip(name: widget.moneyReference, onRemove: () => widget.onRemoveMoney?.call()),
       for (final item in referencedItems) ...[
         _buildReferencedItemChip(item),
         if (widget.isExploring && widget.onSendItem == null && gameController != null &&
@@ -1061,6 +1019,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
             Padding(
               padding: const EdgeInsets.only(bottom: 1),
               child: CompositedTransformTarget(
+                key: _inventoryAnchor,
                 link: _inventoryLink,
                 child: Tooltip(
                   message: '引用物品',
@@ -1080,19 +1039,13 @@ class _NovelInputBarState extends State<NovelInputBar> {
                         highlightColor: Colors.white.withOpacity(.035),
                         hoverColor: Colors.white.withOpacity(.025),
                         child: Center(
-                          child: AnimatedDefaultTextStyle(
-                            duration: const Duration(milliseconds: 140),
-                            style: TextStyle(
-                              color: inventoryPickerOpen
-                                  ? Colors.white.withOpacity(.96)
-                                  : Colors.white.withOpacity(
-                                      interactionEnabled && !speechBusy ? .58 : .24,
-                                    ),
-                              fontSize: shortViewport ? 18 : 20,
-                              height: 1,
-                              fontWeight: FontWeight.w300,
+                          child: Icon(
+                            Icons.add_rounded,
+                            size: shortViewport ? 19 : 21,
+                            color: Colors.white.withValues(
+                              alpha: inventoryPickerOpen ? .96 :
+                                  interactionEnabled && !speechBusy ? .65 : .24,
                             ),
-                            child: const Text('+'),
                           ),
                         ),
                       ),
@@ -1107,6 +1060,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
             child: Focus(
               onKeyEvent: _handleInputKey,
               child: TextField(
+                onTapOutside: (_) => widget.focusNode.unfocus(),
                 controller: widget.controller,
                 focusNode: widget.focusNode,
                 enabled: _typingEnabled && !speaking && !_speechFinishing,
@@ -1137,7 +1091,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
                                       : widget.targetActorMode == 'interaction' ? '对$targetActorName做什么？' : '对$targetActorName说…')
                                   : (widget.luckyCardActive
                                       ? '运气已加持…'
-                                      : '你想要说什么…'),
+                                      : showVoiceHint && !_hasText ? '对附近的人说…' : '你想要说什么…'),
                   hintStyle: TextStyle(
                     color: speechBusy
                         ? Colors.white.withOpacity(.58)
@@ -1249,29 +1203,6 @@ class _NovelInputBarState extends State<NovelInputBar> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (showVoiceHint)
-            Padding(
-              padding: EdgeInsets.only(left: avatarLeft, bottom: 5),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xB01A2428),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.graphic_eq_rounded, size: 15, color: Color(0xFFBDEAE1)),
-                      SizedBox(width: 5),
-                      Flexible(child: Text('声波内可听见', maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: Color(0xFFF1FBF9), fontSize: 11.5, height: 1.2))),
-                    ]),
-                  ),
-                ),
-              ),
-            ),
           // 上方引用物品/目标的标签区
           AnimatedContainer(
             duration: const Duration(milliseconds: 160),
@@ -1427,254 +1358,82 @@ class _NovelInputBarState extends State<NovelInputBar> {
   }
 }
 
-class _InventoryReferenceTile extends StatefulWidget {
+class _InventoryReferenceTile extends StatelessWidget {
   const _InventoryReferenceTile({
-    required this.name,
-    required this.typeLabel,
-    required this.description,
-    required this.referenced,
-    required this.onTap,
+    required this.name, required this.typeLabel,
+    required this.referenced, required this.onTap,
   });
 
   final String name;
   final String typeLabel;
-  final String description;
   final bool referenced;
   final VoidCallback onTap;
 
   @override
-  State<_InventoryReferenceTile> createState() => _InventoryReferenceTileState();
-}
-
-class _InventoryReferenceTileState extends State<_InventoryReferenceTile> {
-  bool _pressed = false;
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final active = widget.referenced;
-    final description = widget.description.trim();
-    final background = _pressed
-        ? const Color(0xFFEEF1EE)
-        : active
-            ? NovelPalette.accent.withOpacity(.10)
-            : _hovered
-                ? const Color(0xFFF5F7F5)
-                : const Color(0xFFFAFBFA);
-
-    return MouseRegion(
-      onEnter: (_) {
-        if (!_hovered && mounted) setState(() => _hovered = true);
-      },
-      onExit: (_) {
-        if (_hovered && mounted) setState(() => _hovered = false);
-      },
-      child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            curve: Curves.easeOutCubic,
-            // 恢复原来的浅白填充，不再使用深灰黑卡片。
-            color: background,
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: widget.onTap,
-                onHighlightChanged: (value) {
-                  if (mounted) setState(() => _pressed = value);
-                },
-                borderRadius: BorderRadius.zero,
-                splashColor: const Color(0x0A000000),
-                highlightColor: const Color(0x05000000),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            AnimatedDefaultTextStyle(
-                              duration: const Duration(milliseconds: 120),
-                              style: TextStyle(
-                                color: const Color(0xFF1C2227),
-                                fontSize: 12.2,
-                                height: 1.15,
-                                fontWeight:
-                                    active ? FontWeight.w700 : FontWeight.w600,
-                                letterSpacing: .2,
-                              ),
-                              child: Text(
-                                widget.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              widget.typeLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Color(0xFF7B848B),
-                                fontSize: 9.8,
-                                height: 1.1,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 140),
-                        child: active
-                            ? Row(
-                                key: const ValueKey<String>('active'),
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Icon(
-                                    Icons.check_rounded,
-                                    size: 14,
-                                    color: NovelPalette.accentDark,
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    '已引用',
-                                    style: TextStyle(
-                                      color: NovelPalette.accentDark,
-                                      fontSize: 9.6,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : const SizedBox(
-                                key: ValueKey<String>('inactive'),
-                                width: 1,
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+  Widget build(BuildContext context) => Semantics(
+    selected: referenced,
+    button: true,
+    child: Material(
+      color: referenced ? const Color(0xFFDEF3DC) : const Color(0xFFEEF1EE),
+      borderRadius: BorderRadius.circular(11),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(children: [
+            Expanded(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(name,maxLines:1,overflow:TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xFF232B28),fontSize:14,fontWeight:FontWeight.w600)),
+                const SizedBox(height:3),
+                Text(typeLabel,maxLines:1,overflow:TextOverflow.ellipsis,
+                  style: const TextStyle(color:Color(0xFF657169),fontSize:12)),
+              ],
+            )),
+            if (referenced)
+              const Text('已引用',style:TextStyle(color:Color(0xFF35704A),fontSize:12,fontWeight:FontWeight.w600))
+            else
+              const Icon(Icons.add,size:17,color:Color(0xFF657169)),
+          ]),
+        ),
       ),
-    );
-  }
+    ),
+  );
 }
 
-class _ReferencedInventoryChip extends StatefulWidget {
-  const _ReferencedInventoryChip({
-    required this.name,
-    required this.description,
-    required this.onRemove,
-  });
-
+class _ReferencedInventoryChip extends StatelessWidget {
+  const _ReferencedInventoryChip({required this.name,required this.onRemove});
   final String name;
-  final String description;
   final VoidCallback onRemove;
 
   @override
-  State<_ReferencedInventoryChip> createState() => _ReferencedInventoryChipState();
-}
-
-class _ReferencedInventoryChipState extends State<_ReferencedInventoryChip> {
-  bool _pressed = false;
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    // 这里刻意不使用 Tooltip：Tooltip 会创建 OverlayPortal；在桌面端 hover、
-    // 父级布局同时变化时，部分 Flutter 版本会触发 debugNeedsLayout 断言。
-    // 引用标签只做 paint 层的颜色反馈，不在 hover 时改变尺寸或创建新 Overlay。
-    final background = _pressed
-        ? Colors.white.withOpacity(.10)
-        : (_hovered ? Colors.white.withOpacity(.07) : Colors.white.withOpacity(.035));
-    final borderColor = Colors.white.withOpacity(
-      _pressed ? .24 : (_hovered ? .19 : .12),
-    );
-    final foreground = Colors.white.withOpacity(
-      _pressed || _hovered ? .96 : .82,
-    );
-
-    return MouseRegion(
-      onEnter: (_) {
-        if (!_hovered && mounted) setState(() => _hovered = true);
-      },
-      onExit: (_) {
-        if (_hovered && mounted) setState(() => _hovered = false);
-      },
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: widget.onRemove,
-          onHighlightChanged: (value) {
-            if (mounted && _pressed != value) setState(() => _pressed = value);
-          },
-          borderRadius: BorderRadius.circular(7),
-          splashColor: Colors.white.withOpacity(.045),
-          highlightColor: Colors.white.withOpacity(.025),
-          hoverColor: Colors.transparent,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            curve: Curves.easeOutCubic,
-            height: 26,
-            padding: const EdgeInsets.symmetric(horizontal: 9),
-            decoration: BoxDecoration(
-              // 输入框上方的引用标签保持“透明玻璃”而非实体白块。
-              color: background,
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: borderColor, width: .7),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 136),
-                  child: AnimatedDefaultTextStyle(
-                    duration: const Duration(milliseconds: 110),
-                    style: TextStyle(
-                      color: foreground,
-                      fontSize: 10.4,
-                      height: 1,
-                      fontWeight: FontWeight.w600,
-                      shadows: const <Shadow>[
-                        Shadow(
-                          color: Color(0x99000000),
-                          blurRadius: 4,
-                          offset: Offset(0, 1),
-                        ),
-                      ],
-                    ),
-                    child: Text(
-                      widget.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  '×',
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(
-                      _pressed || _hovered ? .90 : .52,
-                    ),
-                    fontSize: 12.5,
-                    height: 1,
-                    fontWeight: FontWeight.w400,
-                    shadows: const <Shadow>[
-                      Shadow(color: Color(0x77000000), blurRadius: 3),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+  Widget build(BuildContext context) => Semantics(
+    button:true,
+    label:'取消引用',
+    child:Material(
+      color:const Color(0xF5FAFCF8),
+      shape:const StadiumBorder(side:BorderSide(color:Color(0xAAFFFFFF))),
+      clipBehavior:Clip.antiAlias,
+      child:InkWell(
+        onTap:onRemove,
+        child:Padding(
+          padding:const EdgeInsets.symmetric(horizontal:11),
+          child:Row(mainAxisSize:MainAxisSize.min,children:[
+            Container(width:5,height:5,decoration:const BoxDecoration(color:Color(0xFF35704A),shape:BoxShape.circle)),
+            const SizedBox(width:7),
+            ConstrainedBox(constraints:const BoxConstraints(maxWidth:136),
+              child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,
+                style:const TextStyle(color:Color(0xFF25332A),fontSize:13,fontWeight:FontWeight.w600))),
+            const SizedBox(width:7),
+            const Icon(Icons.close,size:14,color:Color(0xFF56645B)),
+          ]),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _TargetActorContextChip extends StatelessWidget {

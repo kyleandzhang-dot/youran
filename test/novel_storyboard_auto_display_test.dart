@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:youran_ai/features/novel/novel_text_parser.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,11 +33,51 @@ class _Bgm implements NovelBgmService {
 }
 class _Settings extends ChangeNotifier implements NovelSettingsService {
   @override
+  String? get fontFamily => null;
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
 
 void main() {
+  test('序章分镜独立分页、对白署名、末镜不发送空请求', () async {
+    final c = NovelGameController(scenarioId:'1', sessionId:'1', backend:_Backend(),
+        socket:_Socket(), bgm:_Bgm(), settings:_Settings());
+    final msg = NovelMessage.fromJson({
+      'id':'42', 'role':'assistant', 'content':'车站',
+      'custom_attributes':{
+        'is_prologue':true,
+        'sentence_items': [
+          for (var i=0; i<8; i++) {
+            'type':i==7?'dialogue':'narration', 'speakerReason':'prologue',
+            'speakerName':i==7?'站长':'', 'currentSentence':'镜头$i',
+            'storySourceStartSegment':i, 'storySourceEndSegment':i,
+          },
+        ],
+        'storyboard':{'sheet_count':2,'shot_count':8,'sheets':[
+          for(var page=0;page<2;page++) {
+            'sheet_index':page+1,'image_url':'https://test/intro$page.png',
+            'storyboard':{'shots':[for(var i=0;i<4;i++) {
+              'shot_id':page*4+i+1,'sheet_index':page+1,
+              'panel_index':i,'reveal_after_segment':page*4+i,
+            }]},
+          }
+        ]},
+      },
+    });
+    c.messages = [msg];
+    c.sentences = const NovelTextParser().buildSentences(message:msg, isGenerating:false);
+    expect(c.sentences, hasLength(8));
+    expect(c.sentences.last.speakerName,'站长');
+    for (var i=1; i<=8; i++) {
+      expect(c.currentStoryboardShotId,i);
+      expect(c.storyboardImageUrlForShot(i),'https://test/intro${(i-1)~/4}.png');
+      c.goNext();
+    }
+    await c.continueStory();
+    expect(c.isGenerating,isFalse);
+    c.dispose();
+  });
   for (final panelCount in [4, 8]) {
   testWidgets('$panelCount-panel image shows while idle without a reader callback', (tester) async {
     final c=NovelGameController(scenarioId:'1',sessionId:'1',backend:_Backend(),

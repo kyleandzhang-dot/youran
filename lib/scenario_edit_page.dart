@@ -21,30 +21,19 @@ import 'world_cover.dart';
 Color get _editorInk => DreamTheme.page;
 Color get _editorInkSoft => DreamTheme.panel;
 Color get _editorSurface => DreamTheme.panel;
-Color get _editorFieldBg => DreamTheme.light ? const Color(0xfff6f7f6) : const Color(0xff1c1d1d);
+Color get _editorFieldBg => DreamTheme.field;
 Color get _editorAccent => DreamTheme.accent;
 Color get _editorText => DreamTheme.ink;
 Color get _editorTextSoft => DreamTheme.text;
 Color get _editorMuted => DreamTheme.muted;
 Color get _editorLine => DreamTheme.line;
 
-const BorderRadius _editorRadius = BorderRadius.all(Radius.circular(8));
-const BorderRadius _editorRadiusLg = BorderRadius.all(Radius.circular(12));
+const BorderRadius _editorRadius = BorderRadius.all(Radius.circular(12));
+const BorderRadius _editorRadiusLg = BorderRadius.all(Radius.circular(18));
 
-enum ScenarioEditorSection {
-  overview,
-  characters,
-  story,
-  bgm,
-  lorebook,
-}
+enum ScenarioEditorSection { overview, characters, story, bgm, lorebook }
 
-enum ScenarioMediaKind {
-  cover,
-  avatar,
-  portrait,
-  bgm,
-}
+enum ScenarioMediaKind { cover, avatar, portrait, bgm }
 
 class ScenarioMediaTarget {
   const ScenarioMediaTarget({
@@ -59,25 +48,22 @@ class ScenarioMediaTarget {
 }
 
 class ScenarioMediaUploadResult {
-  const ScenarioMediaUploadResult({
-    required this.url,
-    this.r2Key,
-  });
+  const ScenarioMediaUploadResult({required this.url, this.r2Key});
 
   final String url;
   final String? r2Key;
 }
 
-typedef ScenarioMediaPicker = Future<ScenarioMediaUploadResult?> Function(
-  BuildContext context,
-  ScenarioMediaTarget target,
-);
+typedef ScenarioMediaPicker =
+    Future<ScenarioMediaUploadResult?> Function(
+      BuildContext context,
+      ScenarioMediaTarget target,
+    );
 
 /// Connect this callback to the application's actual TTS synthesis/playback service.
 /// The editor deliberately does not invent a TTS endpoint or provider-specific voice IDs.
-typedef ScenarioVoicePreview = Future<void> Function(
-  ScenarioVoicePreviewRequest request,
-);
+typedef ScenarioVoicePreview =
+    Future<void> Function(ScenarioVoicePreviewRequest request);
 
 class ScenarioVoicePreviewRequest {
   const ScenarioVoicePreviewRequest({
@@ -119,7 +105,7 @@ class ScenarioEditPage extends StatefulWidget {
 
 class _ScenarioEditPageState extends State<ScenarioEditPage> {
   static Color get _pageBg => _editorInk;
-  static const Color _danger = Color(0xFFE0554A);
+  static Color get _danger => DreamTheme.error;
 
   late final ScenarioEditorApi _api;
 
@@ -152,7 +138,23 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
   List<Map<String, dynamic>> _bgmList = <Map<String, dynamic>>[];
   final Set<int> _changedBgmIndexes = <int>{};
   final Set<int> _uploadingBgmIndexes = <int>{};
-  final AudioPlayer _bgmPreviewPlayer = AudioPlayer();
+  AudioPlayer? _bgmPreviewPlayerInstance;
+  AudioPlayer get _bgmPreviewPlayer =>
+      _bgmPreviewPlayerInstance ??= _createBgmPlayer();
+  AudioPlayer _createBgmPlayer() {
+    final player = AudioPlayer();
+    _bgmPreviewCompleteSubscription = player.processingStateStream.listen((
+      state,
+    ) {
+      if (state != ProcessingState.completed || !mounted) return;
+      setState(() {
+        _previewBgmIndex = null;
+        _previewBgmPlaying = false;
+      });
+    });
+    return player;
+  }
+
   StreamSubscription<ProcessingState>? _bgmPreviewCompleteSubscription;
   int? _previewBgmIndex;
   bool _previewBgmPlaying = false;
@@ -162,14 +164,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
   void initState() {
     super.initState();
     _api = widget.api ?? ScenarioEditorApi();
-    _bgmPreviewCompleteSubscription =
-        _bgmPreviewPlayer.processingStateStream.listen((state) {
-      if (state != ProcessingState.completed || !mounted) return;
-      setState(() {
-        _previewBgmIndex = null;
-        _previewBgmPlaying = false;
-      });
-    });
+
     _load();
   }
 
@@ -183,7 +178,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     _responseStyleController.dispose();
     _mainStoryController.dispose();
     _bgmPreviewCompleteSubscription?.cancel();
-    _bgmPreviewPlayer.dispose();
+    _bgmPreviewPlayerInstance?.dispose();
     super.dispose();
   }
 
@@ -191,10 +186,9 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       .asMap()
       .entries
       .where((entry) => entry.value['role']?.toString() != 'companion')
-      .map((entry) => <String, dynamic>{
-            ...entry.value,
-            '__realIndex': entry.key,
-          })
+      .map(
+        (entry) => <String, dynamic>{...entry.value, '__realIndex': entry.key},
+      )
       .toList();
 
   List<Map<String, dynamic>> get _plotPoints {
@@ -368,12 +362,17 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       'json_data': jsonData,
       'custom_attributes': customAttributes,
       'voice':
-          jsonData['voice'] ?? customAttributes['voice'] ?? source['voice'] ?? '',
-      'voice_speed': jsonData['voice_speed'] ??
+          jsonData['voice'] ??
+          customAttributes['voice'] ??
+          source['voice'] ??
+          '',
+      'voice_speed':
+          jsonData['voice_speed'] ??
           customAttributes['voice_speed'] ??
           source['voice_speed'] ??
           1.0,
-      'voice_pitch': jsonData['voice_pitch'] ??
+      'voice_pitch':
+          jsonData['voice_pitch'] ??
           customAttributes['voice_pitch'] ??
           source['voice_pitch'] ??
           1.1,
@@ -410,10 +409,24 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       _bgm('daily_fast', '日常', '欢快', '快节奏', 'normal', 'high', normal['high']),
       _bgm('combat_slow', '冲突', '对峙', '慢节奏', 'combat', 'low', combat['low']),
       _bgm('combat_fast', '冲突', '高潮', '快节奏', 'combat', 'high', combat['high']),
-      _bgm('emotion_slow', '情感', '忧伤', '慢节奏', 'emotional', 'low',
-          emotional['low']),
-      _bgm('emotion_fast', '情感', '爆发', '快节奏', 'emotional', 'high',
-          emotional['high']),
+      _bgm(
+        'emotion_slow',
+        '情感',
+        '忧伤',
+        '慢节奏',
+        'emotional',
+        'low',
+        emotional['low'],
+      ),
+      _bgm(
+        'emotion_fast',
+        '情感',
+        '爆发',
+        '快节奏',
+        'emotional',
+        'high',
+        emotional['high'],
+      ),
     ];
   }
 
@@ -563,11 +576,13 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       'initial_config': _parseMap(c['initial_config']),
       'voice':
           jsonData['voice'] ?? customAttributes['voice'] ?? c['voice'] ?? '',
-      'voice_speed': jsonData['voice_speed'] ??
+      'voice_speed':
+          jsonData['voice_speed'] ??
           customAttributes['voice_speed'] ??
           c['voice_speed'] ??
           1.0,
-      'voice_pitch': jsonData['voice_pitch'] ??
+      'voice_pitch':
+          jsonData['voice_pitch'] ??
           customAttributes['voice_pitch'] ??
           c['voice_pitch'] ??
           1.1,
@@ -731,10 +746,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     return converted;
   }
 
-  Future<Uint8List?> _cropSquareCover(
-    BuildContext context,
-    Uint8List bytes,
-  ) {
+  Future<Uint8List?> _cropSquareCover(BuildContext context, Uint8List bytes) {
     return showDialog<Uint8List>(
       context: context,
       barrierDismissible: false,
@@ -887,10 +899,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: Text(
-                '取消',
-                style: TextStyle(color: DreamTheme.muted),
-              ),
+              child: Text('取消', style: TextStyle(color: DreamTheme.muted)),
             ),
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, controller.text),
@@ -961,7 +970,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
 
   void _updatePlotPoint(int index, String field, dynamic value) {
     final points = _plotPoints;
-    points[index] = <String, dynamic>{...points[index], field: value};
+    points[index][field] = value;
     if (field == 'goal') points[index]['state'] = value;
     if (field == 'player_facing_problem') points[index]['tension'] = value;
     if (field == 'completion_condition') points[index]['exit'] = value;
@@ -1034,6 +1043,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
+      constraints: const BoxConstraints(maxWidth: 960),
       builder: (_) => _CharacterEditorSheet(
         character: _deepCopyMap(_characters[realIndex]),
         onPickMedia: _mediaPicker,
@@ -1109,53 +1119,58 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     final displayId = _id.isEmpty ? widget.scenarioId : _id;
     final action = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 520),
       backgroundColor: Colors.transparent,
       builder: (sheetContext) {
         return SafeArea(
-          child: Container(
-            margin: const EdgeInsets.all(12),
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-            decoration: BoxDecoration(
-              color: _editorInkSoft,
-              borderRadius: _editorRadiusLg,
-              border: Border.all(color: _editorLine),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 16),
-                  decoration: BoxDecoration(
-                    color: DreamTheme.ink.withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(99),
+          child: SingleChildScrollView(
+            child: Container(
+              margin: const EdgeInsets.all(12),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              decoration: BoxDecoration(
+                color: _editorInkSoft,
+                borderRadius: _editorRadiusLg,
+                border: Border.all(color: _editorLine),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: DreamTheme.ink.withOpacity(0.15),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
                   ),
-                ),
-                _menuRow(
-                  icon: Icons.restart_alt_rounded,
-                  title: '重置剧情',
-                  subtitle: '清空对话记录，重新开始体验',
-                  onTap: () => Navigator.pop(sheetContext, 'reset'),
-                ),
-                const SizedBox(height: 10),
-                _menuRow(
-                  icon: Icons.delete_outline_rounded,
-                  title: '删除剧本',
-                  subtitle: '永久删除该剧本及所有设定数据',
-                  danger: true,
-                  onTap: () => Navigator.pop(sheetContext, 'delete'),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  '梦境 ID · $displayId',
-                  style: TextStyle(
-                    color: DreamTheme.ink.withOpacity(0.28),
-                    fontSize: 10.5,
-                    fontFamily: 'Courier',
+                  _menuRow(
+                    icon: LucideIcons.rotateCcw,
+                    title: '重置剧情',
+                    subtitle: '清空对话记录，重新开始体验',
+                    onTap: () => Navigator.pop(sheetContext, 'reset'),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 10),
+                  _menuRow(
+                    icon: LucideIcons.trash2,
+                    title: '删除剧本',
+                    subtitle: '永久删除该剧本及所有设定数据',
+                    danger: true,
+                    onTap: () => Navigator.pop(sheetContext, 'delete'),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    '梦境 ID · $displayId',
+                    style: TextStyle(
+                      color: _editorMuted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -1179,7 +1194,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         decoration: BoxDecoration(
-          color: DreamTheme.ink.withOpacity(0.03),
+          color: _editorFieldBg,
           borderRadius: _editorRadius,
           border: Border.all(
             color: danger ? _danger.withOpacity(0.22) : _editorLine,
@@ -1197,25 +1212,19 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                     title,
                     style: TextStyle(
                       color: danger ? _danger : DreamTheme.text,
-                      fontSize: 14,
+                      fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     subtitle,
-                    style: TextStyle(
-                      color: DreamTheme.muted,
-                      fontSize: 11.5,
-                    ),
+                    style: TextStyle(color: DreamTheme.muted, fontSize: 13),
                   ),
                 ],
               ),
             ),
-            Icon(
-              Icons.chevron_right_rounded,
-              color: DreamTheme.muted,
-            ),
+            Icon(Icons.chevron_right_rounded, color: DreamTheme.muted),
           ],
         ),
       ),
@@ -1247,18 +1256,12 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
         ),
         content: Text(
           description,
-          style: TextStyle(
-            color: DreamTheme.muted,
-            height: 1.5,
-          ),
+          style: TextStyle(color: DreamTheme.muted, height: 1.5),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(
-              '取消',
-              style: TextStyle(color: DreamTheme.muted),
-            ),
+            child: Text('取消', style: TextStyle(color: DreamTheme.muted)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
@@ -1344,6 +1347,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       },
       child: Theme(
         data: ThemeData(
+          fontFamily: "YoranUI",
+          fontFamilyFallback: const ["YoranSC"],
           useMaterial3: true,
           brightness: brightness,
           colorScheme: scheme,
@@ -1358,8 +1363,9 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           body: SafeArea(
             child: LayoutBuilder(
               builder: (context, box) {
-                final wide = box.maxWidth >= 860;
-                final compact = box.maxHeight < 500;
+                final compact = _phoneLandscape;
+                final wide =
+                    box.maxWidth >= 730 || (compact && box.maxWidth >= 460);
                 final ready = !_loading && _error == null;
                 return Stack(
                   children: [
@@ -1367,10 +1373,10 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                       children: [
                         Padding(
                           padding: EdgeInsets.symmetric(
-                            horizontal: wide ? 20 : 6,
+                            horizontal: wide && !compact ? 12 : 4,
                           ),
                           child: SizedBox(
-                            height: compact ? 48 : 62,
+                            height: compact ? 48 : 54,
                             child: Row(
                               children: [
                                 IconButton(
@@ -1384,21 +1390,22 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                                     color: _editorText,
                                   ),
                                 ),
-                                if (wide) const SizedBox(width: 6),
-                                Flexible(
-                                  flex: wide ? 0 : 1,
-                                  fit: wide ? FlexFit.loose : FlexFit.tight,
-                                  child: Text(
-                                    '编辑梦境',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      color: _editorText,
-                                      fontSize: 17,
+                                if (wide && !compact) const SizedBox(width: 6),
+                                if (!compact || !wide)
+                                  Flexible(
+                                    flex: wide ? 0 : 1,
+                                    fit: wide ? FlexFit.loose : FlexFit.tight,
+                                    child: Text(
+                                      '编辑梦境',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        color: _editorText,
+                                        fontSize: 17,
+                                      ),
                                     ),
                                   ),
-                                ),
                                 if (wide)
                                   Expanded(
                                     child: Center(
@@ -1467,25 +1474,19 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                         Expanded(
                           child: !ready
                               ? (_loading ? _buildLoading() : _buildError())
-                              : SingleChildScrollView(
-                                  key: PageStorageKey(_section),
-                                  keyboardDismissBehavior:
-                                      ScrollViewKeyboardDismissBehavior.onDrag,
-                                  padding: EdgeInsets.fromLTRB(
-                                    wide ? 36 : 18,
-                                    compact
-                                        ? 16
-                                        : wide
-                                        ? 38
-                                        : 24,
-                                    wide ? 36 : 18,
-                                    56,
-                                  ),
-                                  child: Align(
-                                    alignment: Alignment.topCenter,
-                                    child: ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: 1020,
+                              : Align(
+                                  alignment: Alignment.topCenter,
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 1092,
+                                    ),
+                                    child: Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: compact
+                                            ? 12
+                                            : wide
+                                            ? 36
+                                            : 18,
                                       ),
                                       child: _buildCurrentSection(),
                                     ),
@@ -1514,7 +1515,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
   Widget _navigation() {
     return LayoutBuilder(
       builder: (context, box) {
-        final showIcons = box.maxWidth >= 500;
+        final showIcons = box.maxWidth >= 590;
         final narrow = box.maxWidth < 370;
         return Row(
           mainAxisSize: MainAxisSize.min,
@@ -1566,7 +1567,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                                 item.$2,
                                 maxLines: 1,
                                 style: TextStyle(
-                                  fontSize: narrow ? 13 : 14,
+                                  fontSize: narrow ? 14 : 15,
                                   color: item.$1 == _section
                                       ? _editorText
                                       : _editorMuted,
@@ -1605,30 +1606,35 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     final bgmCount = _configuredBgmCount;
     final loreCount = _loreEntries.length;
     return <(ScenarioEditorSection, String, IconData, String?)>[
-      (ScenarioEditorSection.overview, '基础', LucideIcons.slidersHorizontal, null),
+      (
+        ScenarioEditorSection.overview,
+        '基础',
+        LucideIcons.slidersHorizontal,
+        null,
+      ),
       (
         ScenarioEditorSection.characters,
         '角色',
         LucideIcons.users,
-        charCount > 0 ? '$charCount' : null
+        charCount > 0 ? '$charCount' : null,
       ),
       (
         ScenarioEditorSection.story,
         '剧情',
         LucideIcons.route,
-        plotCount > 0 ? '$plotCount' : null
+        plotCount > 0 ? '$plotCount' : null,
       ),
       (
         ScenarioEditorSection.bgm,
         '配乐',
         LucideIcons.music,
-        bgmCount > 0 ? '$bgmCount/6' : null
+        bgmCount > 0 ? '$bgmCount/6' : null,
       ),
       (
         ScenarioEditorSection.lorebook,
         '知识库',
         LucideIcons.bookOpen,
-        loreCount > 0 ? '$loreCount' : null
+        loreCount > 0 ? '$loreCount' : null,
       ),
     ];
   }
@@ -1647,11 +1653,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.cloud_off_rounded,
-                size: 48,
-                color: DreamTheme.muted,
-              ),
+              Icon(Icons.cloud_off_rounded, size: 48, color: DreamTheme.muted),
               const SizedBox(height: 16),
               Text(
                 _error!,
@@ -1676,18 +1678,37 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     );
   }
 
+  bool get _phoneLandscape {
+    final size = MediaQuery.sizeOf(context);
+    return size.width > size.height && size.height <= 500;
+  }
+
+  Widget _scrollSection(Widget child, {String pane = 'main'}) {
+    final compact = _phoneLandscape;
+    return SingleChildScrollView(
+      key: PageStorageKey((_section, pane)),
+      primary: false,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsets.only(
+        top: compact ? 8 : 24,
+        bottom: compact ? 20 : 56,
+      ),
+      child: child,
+    );
+  }
+
   Widget _buildCurrentSection() {
     switch (_section) {
       case ScenarioEditorSection.overview:
         return _buildOverviewSection();
       case ScenarioEditorSection.characters:
-        return _buildCharactersSection();
+        return _scrollSection(_buildCharactersSection());
       case ScenarioEditorSection.story:
         return _buildStorySection();
       case ScenarioEditorSection.bgm:
-        return _buildBgmSection();
+        return _scrollSection(_buildBgmSection());
       case ScenarioEditorSection.lorebook:
-        return _buildLorebookSection();
+        return _scrollSection(_buildLorebookSection());
     }
   }
 
@@ -1765,7 +1786,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           minLines: 1,
           maxLines: 3,
           style: TextStyle(
-            fontFamily: 'WenJinMinchoP0',
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.1,
             fontSize: MediaQuery.sizeOf(context).width >= 720 ? 29 : 22,
             color: _editorText,
             height: 1.45,
@@ -1863,8 +1885,11 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     );
     return LayoutBuilder(
       builder: (context, box) {
-        final wide = box.maxWidth >= 700;
-        final side = (box.maxWidth * .24).clamp(184.0, 242.0);
+        final wide = box.maxWidth >= (_phoneLandscape ? 480 : 700);
+        final side = (box.maxWidth * .25).clamp(
+          _phoneLandscape ? 136.0 : 184.0,
+          242.0,
+        );
         final body = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1881,7 +1906,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
               const SizedBox(height: 22),
               tags(),
             ],
-            const SizedBox(height: 26),
+            SizedBox(height: _phoneLandscape ? 12 : 26),
             writing('世界观与背景', _descriptionController, '故事发生在哪里？这里有哪些规则？', 4),
             const SizedBox(height: 24),
             writing('开场白', _openingController, '玩家进入梦境后看到的第一段话', 6),
@@ -1917,19 +1942,26 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
             ),
           ],
         );
-        if (!wide) return body;
+        if (!wide) return _scrollSection(body);
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
               width: side,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [cover(side), const SizedBox(height: 24), tags()],
+              child: _scrollSection(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    cover(side),
+                    SizedBox(height: _phoneLandscape ? 12 : 24),
+                    tags(),
+                  ],
+                ),
+                pane: 'cover',
               ),
             ),
-            SizedBox(width: box.maxWidth * .05),
-            Expanded(child: body),
+            SizedBox(width: _phoneLandscape ? 20 : box.maxWidth * .05),
+            Expanded(child: _scrollSection(body)),
           ],
         );
       },
@@ -1958,9 +1990,9 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 final gap = box.maxWidth < 600 ? 12.0 : 22.0;
                 final columns = box.maxWidth < 300
                     ? 1
-                    : box.maxWidth < 630
+                    : box.maxWidth < (_phoneLandscape ? 480 : 630)
                     ? 2
-                    : box.maxWidth < 900
+                    : box.maxWidth < (_phoneLandscape ? 660 : 900)
                     ? 3
                     : 4;
                 final width = (box.maxWidth - (columns - 1) * gap) / columns;
@@ -2004,7 +2036,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
         name.isEmpty ? '？' : name.characters.first,
         style: TextStyle(
           fontSize: 46,
-          fontFamily: 'WenJinMinchoP0',
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.1,
           color: _editorMuted,
         ),
       ),
@@ -2026,7 +2059,12 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              height: (width * 1.1).clamp(166.0, 294.0),
+              height: MediaQuery.orientationOf(context) == Orientation.landscape
+                  ? (MediaQuery.sizeOf(context).height * .34).clamp(
+                      120.0,
+                      294.0,
+                    )
+                  : (width * 1.1).clamp(166.0, 294.0),
               clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 color: _editorFieldBg,
@@ -2120,10 +2158,12 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
 
   Widget _buildStorySection() {
     if (_mode != 'novel') {
-      return _sectionCard(
-        title: '剧情流程',
-        subtitle: '该模块主要用于互动小说模式',
-        child: _emptyState('当前不是互动小说模式', '仅在互动小说模式下需要配置分幕剧情节点'),
+      return _scrollSection(
+        _sectionCard(
+          title: '剧情流程',
+          subtitle: '该模块主要用于互动小说模式',
+          child: _emptyState('当前不是互动小说模式', '仅在互动小说模式下需要配置分幕剧情节点'),
+        ),
       );
     }
 
@@ -2136,7 +2176,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
         child: _editorTextField(
           controller: _mainStoryController,
           hint: '用几段话说明主线目标、关键转折和结局方向…',
-          minLines: wide ? 12 : 5,
+          minLines: wide ? (_phoneLandscape ? 5 : 10) : 3,
           maxLines: wide ? 24 : 12,
         ),
       );
@@ -2155,8 +2195,12 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
             foregroundColor: _editorAccent,
             shape: const RoundedRectangleBorder(borderRadius: _editorRadius),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            textStyle:
-                const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            textStyle: const TextStyle(
+              fontFamily: "YoranUI",
+              fontFamilyFallback: ["YoranSC"],
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
         child: points.isEmpty
@@ -2174,25 +2218,31 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 780;
+        final wide = constraints.maxWidth >= (_phoneLandscape ? 480 : 610);
         if (!wide) {
-          return Column(
-            children: [
-              buildMainStory(false),
-              const SizedBox(height: 14),
-              buildPlotPoints(),
-            ],
+          return _scrollSection(
+            Column(
+              children: [
+                buildMainStory(false),
+                const SizedBox(height: 14),
+                buildPlotPoints(),
+              ],
+            ),
           );
         }
 
-        final outlineWidth =
-            (constraints.maxWidth * .36).clamp(240.0, 380.0).toDouble();
+        final outlineWidth = (constraints.maxWidth * .36)
+            .clamp(_phoneLandscape ? 154.0 : 240.0, 380.0)
+            .toDouble();
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(width: outlineWidth, child: buildMainStory(true)),
-            const SizedBox(width: 32),
-            Expanded(child: buildPlotPoints()),
+            SizedBox(
+              width: outlineWidth,
+              child: _scrollSection(buildMainStory(true), pane: 'outline'),
+            ),
+            const SizedBox(width: 18),
+            Expanded(child: _scrollSection(buildPlotPoints())),
           ],
         );
       },
@@ -2205,179 +2255,156 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     final goalValue = clean(point['goal']).isNotEmpty
         ? clean(point['goal'])
         : clean(point['state']);
-    final scene = clean(point['scene']);
-    final problem = clean(point['player_facing_problem']).isNotEmpty
-        ? clean(point['player_facing_problem'])
-        : clean(point['tension']);
-    final completion = clean(point['completion_condition']).isNotEmpty
-        ? clean(point['completion_condition'])
-        : clean(point['exit']);
-    final hook = clean(point['hook']);
     final pacing = clean(point['pacing']);
     final paceLabel = switch (pacing) {
       'fast' => '快节奏 · 1轮',
       'slow' => '慢节奏 · 4轮',
       _ => '正常 · 2轮',
     };
-    final primarySummary = <String>[
-      if (scene.isNotEmpty) '地点 · $scene',
-      if (problem.isNotEmpty) '困境 · $problem',
-    ].join('  ·  ');
-    final secondarySummary = <String>[
-      if (completion.isNotEmpty) '完成 · $completion',
-      if (hook.isNotEmpty) '悬念 · $hook',
-    ].join('  ·  ');
-    final summary = <String>[
-      if (primarySummary.isNotEmpty) primarySummary,
-      if (secondarySummary.isNotEmpty) secondarySummary,
-    ];
-
-    return ExpansionTile(
-      tilePadding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
-      childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
-      collapsedShape: RoundedRectangleBorder(
-        borderRadius: _editorRadius,
-        side: BorderSide(color: _editorLine),
+    return Container(
+      key: ObjectKey(point),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+      decoration: BoxDecoration(
+        color: _editorSurface,
+        borderRadius: _editorRadiusLg,
+        border: Border.all(color: _editorLine),
       ),
-      shape: RoundedRectangleBorder(
-        borderRadius: _editorRadius,
-        side: BorderSide(color: _editorAccent.withOpacity(.4)),
-      ),
-      backgroundColor: _editorFieldBg,
-      collapsedBackgroundColor: _editorFieldBg,
-      leading: Container(
-        width: 28,
-        height: 28,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: _editorAccent.withOpacity(0.14),
-          borderRadius: BorderRadius.circular(5),
-        ),
-        child: Text(
-          '${index + 1}',
-          style: TextStyle(
-            color: _editorAccent,
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ),
-      title: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _arcBadge(point['arc']?.toString() ?? '探索'),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              goalValue.isNotEmpty ? goalValue : '未填写节点目标',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: DreamTheme.text,
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
+          Row(
+            children: [
+              Text(
+                '第 ${index + 1} 节',
+                style: TextStyle(
+                  color: _editorText,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                ),
               ),
-            ),
+              const SizedBox(width: 10),
+              _arcBadge(point['arc']?.toString() ?? '探索'),
+              const Spacer(),
+              IconButton(
+                tooltip: '删除节点',
+                onPressed: () => _removePlotPoint(index),
+                icon: Icon(LucideIcons.trash2, size: 17, color: _editorMuted),
+              ),
+            ],
           ),
-          const SizedBox(width: 4),
-          InkWell(
-            onTap: () => _removePlotPoint(index),
-            borderRadius: _editorRadius,
-            child: Padding(
-              padding: EdgeInsets.all(5),
-              child: Icon(
-                Icons.close_rounded,
-                size: 16,
-                color: DreamTheme.muted,
+          _inlineInitialField(
+            label: '这轮讲什么',
+            value: goalValue,
+            hint: '写下角色的处境、变化和目标…',
+            minLines: 3,
+            onChanged: (value) => _updatePlotPoint(index, 'goal', value),
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 14),
+            shape: const Border(),
+            collapsedShape: const Border(),
+            title: Text(
+              '场景与推进条件',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: _editorText,
               ),
             ),
+            subtitle: Text(
+              paceLabel,
+              style: TextStyle(color: _editorMuted, fontSize: 12),
+            ),
+            children: [
+              Divider(height: 16, color: _editorLine),
+              Row(
+                children: [
+                  Expanded(
+                    child: _dropdownField(
+                      label: '剧情幕段',
+                      value: point['arc']?.toString() ?? '探索',
+                      items: const <String>['诱发', '探索', '突转', '至暗', '终章'],
+                      labels: const <String>[
+                        '第一幕 · 开端',
+                        '第二幕 · 发展',
+                        '第三幕 · 转折',
+                        '第四幕 · 低谷',
+                        '第五幕 · 结局',
+                      ],
+                      onChanged: (value) =>
+                          _updatePlotPoint(index, 'arc', value),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _dropdownField(
+                      label: '推进节奏',
+                      value: point['pacing']?.toString() ?? 'normal',
+                      items: const <String>['fast', 'normal', 'slow'],
+                      labels: const <String>['快 · 1轮', '正常 · 2轮', '慢 · 4轮'],
+                      onChanged: (value) =>
+                          _updatePlotPoint(index, 'pacing', value),
+                    ),
+                  ),
+                ],
+              ),
+              _inlineInitialField(
+                label: '发生在哪里',
+                value: point['scene']?.toString() ?? '',
+                hint: '例如：黄巾军后方隐秘的草药营帐',
+                onChanged: (value) => _updatePlotPoint(index, 'scene', value),
+              ),
+              _inlineInitialField(
+                label: '玩家的核心困境',
+                value:
+                    (point['player_facing_problem'] ?? point['tension'])
+                        ?.toString() ??
+                    '',
+                hint: '玩家为什么会继续推进这一节？',
+                onChanged: (value) =>
+                    _updatePlotPoint(index, 'player_facing_problem', value),
+              ),
+              _inlineInitialField(
+                label: '完成信号',
+                value:
+                    (point['completion_condition'] ?? point['exit'])
+                        ?.toString() ??
+                    '',
+                hint: '故事演到什么程度就推进下一节？',
+                onChanged: (value) =>
+                    _updatePlotPoint(index, 'completion_condition', value),
+              ),
+              _inlineInitialField(
+                label: '结尾悬念',
+                value: point['hook']?.toString() ?? '',
+                hint: '这一节结束时留下什么钩子？',
+                onChanged: (value) => _updatePlotPoint(index, 'hook', value),
+              ),
+            ],
           ),
         ],
       ),
-      subtitle: Padding(
-        padding: const EdgeInsets.only(top: 5),
-        child: Text(
-          summary.isEmpty
-              ? '$paceLabel · 点击展开补充地点、困境和完成条件'
-              : '$paceLabel · ${summary.first}'
-                  '${summary.length > 1 ? '\n${summary[1]}' : ''}',
-          maxLines: summary.isEmpty ? 1 : 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: DreamTheme.muted.withOpacity(.88),
-            fontSize: 11,
-            height: 1.35,
-          ),
-        ),
-      ),
-      children: [
-        Divider(height: 16, color: _editorLine),
-        Row(
+    );
+  }
+
+  Widget _entryGrid(List<Widget> items) {
+    return LayoutBuilder(
+      builder: (_, box) {
+        final paired =
+            _phoneLandscape && box.maxWidth >= 600 && items.length > 1;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 10,
           children: [
-            Expanded(
-              child: _dropdownField(
-                label: '剧情幕段',
-                value: point['arc']?.toString() ?? '探索',
-                items: const <String>['诱发', '探索', '突转', '至暗', '终章'],
-                labels: const <String>[
-                  '第一幕 · 开端',
-                  '第二幕 · 发展',
-                  '第三幕 · 转折',
-                  '第四幕 · 低谷',
-                  '第五幕 · 结局',
-                ],
-                onChanged: (value) => _updatePlotPoint(index, 'arc', value),
+            for (final item in items)
+              SizedBox(
+                width: paired ? (box.maxWidth - 12) / 2 : box.maxWidth,
+                child: item,
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _dropdownField(
-                label: '推进节奏',
-                value: point['pacing']?.toString() ?? 'normal',
-                items: const <String>['fast', 'normal', 'slow'],
-                labels: const <String>['快 · 1轮', '正常 · 2轮', '慢 · 4轮'],
-                onChanged: (value) => _updatePlotPoint(index, 'pacing', value),
-              ),
-            ),
           ],
-        ),
-        _inlineInitialField(
-          label: '这个节点讲什么',
-          value: (point['goal'] ?? point['state'])?.toString() ?? '',
-          hint: '角色处境、关系变化、这一节要完成什么…',
-          minLines: 2,
-          onChanged: (value) => _updatePlotPoint(index, 'goal', value),
-        ),
-        _inlineInitialField(
-          label: '发生在哪里',
-          value: point['scene']?.toString() ?? '',
-          hint: '例如：黄巾军后方隐秘的草药营帐',
-          onChanged: (value) => _updatePlotPoint(index, 'scene', value),
-        ),
-        _inlineInitialField(
-          label: '玩家的核心困境',
-          value:
-              (point['player_facing_problem'] ?? point['tension'])?.toString() ??
-                  '',
-          hint: '玩家为什么会继续推进这一节？',
-          onChanged: (value) =>
-              _updatePlotPoint(index, 'player_facing_problem', value),
-        ),
-        _inlineInitialField(
-          label: '完成信号',
-          value:
-              (point['completion_condition'] ?? point['exit'])?.toString() ??
-                  '',
-          hint: '故事演到什么程度就推进下一节？',
-          onChanged: (value) =>
-              _updatePlotPoint(index, 'completion_condition', value),
-        ),
-        _inlineInitialField(
-          label: '结尾悬念',
-          value: point['hook']?.toString() ?? '',
-          hint: '这一节结束时留下什么钩子？',
-          onChanged: (value) => _updatePlotPoint(index, 'hook', value),
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -2410,10 +2437,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
               ),
             ),
             const SizedBox(height: 10),
-            for (final index in group.value) ...[
-              _bgmRow(index),
-              const SizedBox(height: 8),
-            ],
+            _entryGrid([for (final index in group.value) _bgmRow(index)]),
             if (group.key != groups.keys.last) const SizedBox(height: 12),
           ],
         ],
@@ -2438,43 +2462,49 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       ),
       child: Row(
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: url.isNotEmpty
-                  ? _editorAccent.withOpacity(0.12)
-                  : DreamTheme.ink.withOpacity(0.04),
-              borderRadius: _editorRadius,
+          if (!_phoneLandscape || url.isEmpty) ...[
+            Container(
+              width: 38,
+              height: 38,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: url.isNotEmpty
+                    ? _editorAccent.withOpacity(0.12)
+                    : DreamTheme.ink.withOpacity(0.04),
+                borderRadius: _editorRadius,
+              ),
+              child: Icon(
+                uploading ? LucideIcons.loaderCircle : LucideIcons.music2,
+                size: 17,
+                color: url.isNotEmpty ? _editorAccent : DreamTheme.muted,
+              ),
             ),
-            child: Icon(
-              uploading ? LucideIcons.loaderCircle : LucideIcons.music2,
-              size: 17,
-              color: url.isNotEmpty
-                  ? _editorAccent
-                  : DreamTheme.muted,
-            ),
-          ),
-          const SizedBox(width: 14),
+            const SizedBox(width: 14),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    Text(
-                      '${item['title']}',
-                      style: TextStyle(
-                        color: DreamTheme.text,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
+                    Flexible(
+                      child: Text(
+                        '${item['title']}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: DreamTheme.text,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 2),
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: DreamTheme.ink.withOpacity(0.05),
                         borderRadius: BorderRadius.circular(4),
@@ -2494,10 +2524,10 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                   uploading
                       ? '正在上传音频…'
                       : isPreviewing
-                          ? '正在试听播放…'
-                          : url.isEmpty
-                              ? '未配置音频'
-                              : '已配置音频 · 可点击右侧试听',
+                      ? '正在试听播放…'
+                      : url.isEmpty
+                      ? '未配置音频'
+                      : '已配置音频 · 可点击右侧试听',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -2533,11 +2563,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 });
                 _markDirty();
               },
-              icon: Icon(
-                LucideIcons.trash2,
-                size: 15,
-                color: DreamTheme.muted,
-              ),
+              icon: Icon(LucideIcons.trash2, size: 15, color: DreamTheme.muted),
             ),
           ],
           InkWell(
@@ -2579,8 +2605,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                     uploading
                         ? '上传中'
                         : url.isEmpty
-                            ? '上传'
-                            : '替换',
+                        ? '上传'
+                        : '替换',
                     style: TextStyle(
                       color: _editorAccent,
                       fontSize: 12,
@@ -2610,26 +2636,28 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           foregroundColor: _editorAccent,
           shape: const RoundedRectangleBorder(borderRadius: _editorRadius),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+          textStyle: const TextStyle(
+            fontFamily: "YoranUI",
+            fontFamilyFallback: ["YoranSC"],
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
       child: entries.isEmpty
           ? _emptyState('暂无知识库词条', '将专有名词、组织势力、法则或道具做成词条，节省常驻上下文')
-          : Column(
-              children: [
-                for (var i = 0; i < entries.length; i++) ...[
-                  _loreEntryCard(i, entries[i]),
-                  if (i != entries.length - 1) const SizedBox(height: 12),
-                ],
-              ],
-            ),
+          : _entryGrid([
+              for (var i = 0; i < entries.length; i++)
+                _loreEntryCard(i, entries[i]),
+            ]),
     );
   }
 
   Widget _loreEntryCard(int index, Map<String, dynamic> entry) {
     final keys = entry['keys'];
-    final firstKey =
-        keys is List && keys.isNotEmpty ? keys.first?.toString() ?? '' : '';
+    final firstKey = keys is List && keys.isNotEmpty
+        ? keys.first?.toString() ?? ''
+        : '';
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -2643,8 +2671,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           Row(
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: _editorAccent.withOpacity(0.12),
                   borderRadius: BorderRadius.circular(4),
@@ -2730,7 +2757,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 title,
                 style: TextStyle(
                   color: _editorText,
-                  fontSize: 21,
+                  fontSize: _phoneLandscape ? 18 : 21,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -2738,12 +2765,16 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
             if (trailing != null) trailing,
           ],
         ),
-        const SizedBox(height: 5),
-        Text(
-          subtitle,
-          style: TextStyle(color: _editorMuted, fontSize: 13, height: 1.45),
-        ),
-        const SizedBox(height: 22),
+        if (!_phoneLandscape ||
+            _section == ScenarioEditorSection.bgm ||
+            _section == ScenarioEditorSection.lorebook) ...[
+          const SizedBox(height: 5),
+          Text(
+            subtitle,
+            style: TextStyle(color: _editorMuted, fontSize: 13, height: 1.45),
+          ),
+        ],
+        SizedBox(height: _phoneLandscape ? 8 : 22),
         child,
       ],
     );
@@ -2760,11 +2791,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       minLines: minLines,
       maxLines: maxLines,
       onChanged: (_) => _markDirty(),
-      style: TextStyle(
-        color: DreamTheme.text,
-        fontSize: 15,
-        height: 1.75,
-      ),
+      style: TextStyle(color: DreamTheme.text, fontSize: 15, height: 1.75),
       decoration: _inputDecoration(hint),
     );
   }
@@ -2779,7 +2806,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     final size = MediaQuery.sizeOf(context);
     final dense = size.width > size.height;
     return Padding(
-      padding: EdgeInsets.only(top: dense ? 12 : 14),
+      padding: EdgeInsets.only(top: dense ? 4 : 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2789,12 +2816,8 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
             initialValue: value,
             onChanged: onChanged,
             minLines: minLines,
-            maxLines: 5,
-            style: TextStyle(
-              color: DreamTheme.text,
-              fontSize: 13.5,
-              height: 1.5,
-            ),
+            maxLines: null,
+            style: TextStyle(color: DreamTheme.text, fontSize: 15, height: 1.5),
             decoration: _inputDecoration(hint),
           ),
         ],
@@ -2831,10 +2854,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
                 value: items[i],
                 child: Text(
                   labels[i],
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: DreamTheme.text,
-                  ),
+                  style: TextStyle(fontSize: 13, color: DreamTheme.text),
                 ),
               ),
           ],
@@ -2864,10 +2884,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
               subtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: _editorMuted,
-                fontSize: 11,
-              ),
+              style: TextStyle(color: _editorMuted, fontSize: 11),
             ),
           ),
         ],
@@ -2887,10 +2904,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       ),
       filled: true,
       fillColor: _editorFieldBg,
-      contentPadding: EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: 14,
-      ),
+      contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       enabledBorder: OutlineInputBorder(
         borderRadius: _editorRadius,
         borderSide: BorderSide(color: _editorLine),
@@ -2910,10 +2924,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     final dense = size.width > size.height;
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.symmetric(
-        horizontal: 20,
-        vertical: dense ? 24 : 36,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: 20, vertical: dense ? 24 : 36),
       decoration: BoxDecoration(
         color: _editorFieldBg,
         borderRadius: _editorRadius,
@@ -2921,11 +2932,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       ),
       child: Column(
         children: [
-          Icon(
-            Icons.layers_outlined,
-            color: DreamTheme.muted,
-            size: 32,
-          ),
+          Icon(Icons.layers_outlined, color: DreamTheme.muted, size: 32),
           const SizedBox(height: 14),
           Text(
             title,
@@ -2991,10 +2998,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
   }
 
   String _tagLabel(String tag) {
-    const map = <String, String>{
-      'romance': '纯爱',
-      'horror': '怪谈',
-    };
+    const map = <String, String>{'romance': '纯爱', 'horror': '怪谈'};
     return map[tag] ?? tag;
   }
 }
@@ -3063,11 +3067,7 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        SizedBox(
-          width: cropSize,
-          height: cropSize,
-          child: _buildCropSurface(),
-        ),
+        SizedBox(width: cropSize, height: cropSize, child: _buildCropSurface()),
         const SizedBox(width: 22),
         Expanded(
           child: Column(
@@ -3110,29 +3110,19 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
       children: [
         _buildCropHeader(),
         const SizedBox(height: 20),
-        AspectRatio(
-          aspectRatio: 1,
-          child: _buildCropSurface(),
-        ),
+        AspectRatio(aspectRatio: 1, child: _buildCropSurface()),
         const SizedBox(height: 16),
         Text(
           '建议把人物主体和重要文字留在中间区域，发现页会按这个方形封面展示。',
           textAlign: TextAlign.center,
-          style: TextStyle(
-            color: DreamTheme.muted,
-            fontSize: 12,
-            height: 1.5,
-          ),
+          style: TextStyle(color: DreamTheme.muted, fontSize: 12, height: 1.5),
         ),
         if (_error != null) ...[
           const SizedBox(height: 12),
           Text(
             _error!,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFFE0554A),
-              fontSize: 12,
-            ),
+            style: const TextStyle(color: Color(0xFFE0554A), fontSize: 12),
           ),
         ],
         const SizedBox(height: 24),
@@ -3169,8 +3159,9 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
           ),
         ),
         IconButton(
-          visualDensity:
-              compact ? VisualDensity.compact : VisualDensity.standard,
+          visualDensity: compact
+              ? VisualDensity.compact
+              : VisualDensity.standard,
           onPressed: _cropping ? null : () => Navigator.of(context).pop(),
           icon: Icon(
             Icons.close_rounded,
@@ -3240,10 +3231,7 @@ class _SquareCoverCropDialogState extends State<_SquareCoverCropDialog> {
               minimumSize: Size.fromHeight(compact ? 42 : 48),
               shape: const RoundedRectangleBorder(borderRadius: _editorRadius),
             ),
-            child: Text(
-              '取消',
-              style: TextStyle(fontSize: compact ? 12.5 : 14),
-            ),
+            child: Text('取消', style: TextStyle(fontSize: compact ? 12.5 : 14)),
           ),
         ),
         SizedBox(width: compact ? 10 : 14),
@@ -3311,7 +3299,25 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
   late String _trialUrlValue;
   late double _voiceSpeed;
   late double _voicePitch;
-  final AudioPlayer _voiceTrialPlayer = AudioPlayer();
+  AudioPlayer? _voiceTrialPlayerInstance;
+  AudioPlayer get _voiceTrialPlayer =>
+      _voiceTrialPlayerInstance ??= _createVoicePlayer();
+  AudioPlayer _createVoicePlayer() {
+    final player = AudioPlayer();
+    _voiceTrialStateSubscription = player.playerStateStream.listen((state) {
+      if (!mounted) return;
+      if (state.processingState == ProcessingState.completed) {
+        setState(() {
+          _previewingVoice = false;
+          _currentVoiceTrialUrl = '';
+        });
+      } else if (_previewingVoice != state.playing) {
+        setState(() => _previewingVoice = state.playing);
+      }
+    });
+    return player;
+  }
+
   StreamSubscription<PlayerState>? _voiceTrialStateSubscription;
   String _currentVoiceTrialUrl = '';
   bool _previewingVoice = false;
@@ -3372,40 +3378,49 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
     final jsonData = _jsonData;
     final initialConfig = _initialConfig;
     _name = TextEditingController(text: _character['name']?.toString() ?? '');
-    _identity =
-        TextEditingController(text: jsonData['identity']?.toString() ?? '');
+    _identity = TextEditingController(
+      text: jsonData['identity']?.toString() ?? '',
+    );
     _age = TextEditingController(text: jsonData['age']?.toString() ?? '');
-    _appearance =
-        TextEditingController(text: jsonData['appearance']?.toString() ?? '');
-    _background =
-        TextEditingController(text: jsonData['background']?.toString() ?? '');
-    _avatarUrl =
-        TextEditingController(text: _character['avatar']?.toString() ?? '');
-    _portraitUrl =
-        TextEditingController(text: _character['portrait']?.toString() ?? '');
+    _appearance = TextEditingController(
+      text: jsonData['appearance']?.toString() ?? '',
+    );
+    _background = TextEditingController(
+      text: jsonData['background']?.toString() ?? '',
+    );
+    _avatarUrl = TextEditingController(
+      text: _character['avatar']?.toString() ?? '',
+    );
+    _portraitUrl = TextEditingController(
+      text: _character['portrait']?.toString() ?? '',
+    );
     _relationship = TextEditingController(
       text: initialConfig['relationship_status']?.toString() ?? '陌生',
     );
-    final customAttributes =
-        _parseCharacterMap(_character['custom_attributes']);
-    _voiceValue = (jsonData['voice'] ??
-            customAttributes['voice'] ??
-            _character['voice'] ??
-            '')
-        .toString()
-        .trim();
-    _voiceNameValue = (jsonData['voice_name'] ??
-            customAttributes['voice_name'] ??
-            _character['voice_name'] ??
-            '')
-        .toString()
-        .trim();
-    _trialUrlValue = (jsonData['trial_url'] ??
-            customAttributes['trial_url'] ??
-            _character['trial_url'] ??
-            '')
-        .toString()
-        .trim();
+    final customAttributes = _parseCharacterMap(
+      _character['custom_attributes'],
+    );
+    _voiceValue =
+        (jsonData['voice'] ??
+                customAttributes['voice'] ??
+                _character['voice'] ??
+                '')
+            .toString()
+            .trim();
+    _voiceNameValue =
+        (jsonData['voice_name'] ??
+                customAttributes['voice_name'] ??
+                _character['voice_name'] ??
+                '')
+            .toString()
+            .trim();
+    _trialUrlValue =
+        (jsonData['trial_url'] ??
+                customAttributes['trial_url'] ??
+                _character['trial_url'] ??
+                '')
+            .toString()
+            .trim();
     _voiceSpeed = _parseVoiceNumber(
       jsonData['voice_speed'] ??
           customAttributes['voice_speed'] ??
@@ -3418,19 +3433,6 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
           _character['voice_pitch'],
       1.1,
     ).clamp(0.5, 2.0).toDouble();
-
-    _voiceTrialStateSubscription =
-        _voiceTrialPlayer.playerStateStream.listen((state) {
-      if (!mounted) return;
-      if (state.processingState == ProcessingState.completed) {
-        setState(() {
-          _previewingVoice = false;
-          _currentVoiceTrialUrl = '';
-        });
-      } else if (_previewingVoice != state.playing) {
-        setState(() => _previewingVoice = state.playing);
-      }
-    });
   }
 
   @override
@@ -3448,7 +3450,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
       controller.dispose();
     }
     _voiceTrialStateSubscription?.cancel();
-    _voiceTrialPlayer.dispose();
+    _voiceTrialPlayerInstance?.dispose();
     super.dispose();
   }
 
@@ -3520,176 +3522,115 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final bottomInset = media.viewInsets.bottom;
-    final size = media.size;
-    final availableHeight =
-        math.max(320.0, size.height - bottomInset).toDouble();
-    final landscape = size.width > size.height;
-    final phoneLandscape =
-        landscape && size.height <= 560 && size.width <= 1100;
     final portrait = _portraitUrl.text.trim();
     final avatar = _avatarUrl.text.trim();
-    final isPlayer = _character['role']?.toString() == 'player';
-
+    final isPlayer = _character['role'] == 'player';
     return AnimatedPadding(
       duration: const Duration(milliseconds: 180),
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: Container(
-        height: landscape ? availableHeight : availableHeight * 0.94,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: FractionallySizedBox(
+        heightFactor: 1,
+        child: Material(
           color: _editorInk,
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            Container(
-              height: phoneLandscape ? 44 : (landscape ? 50 : 56),
-              padding: EdgeInsets.symmetric(
-                horizontal: phoneLandscape ? 6 : (landscape ? 10 : 14),
-              ),
-              decoration: BoxDecoration(
-                color: _editorInkSoft,
-                border: Border(bottom: BorderSide(color: _editorLine)),
-              ),
-              child: Row(
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text(
-                      '取消',
-                      style: TextStyle(
-                        color: DreamTheme.muted,
-                        fontSize:
-                            phoneLandscape ? 12.5 : (landscape ? 13.5 : 14.5),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          clipBehavior: Clip.antiAlias,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 14, 4),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: '返回',
+                        onPressed: () => Navigator.pop(context),
+                        icon: Icon(LucideIcons.chevronLeft, color: _editorText),
                       ),
-                    ),
+                      Expanded(
+                        child: Text(
+                          isPlayer ? '主角档案' : '角色详情',
+                          style: TextStyle(
+                            color: _editorText,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      if (widget.canDelete)
+                        IconButton(
+                          tooltip: '删除该角色',
+                          onPressed: () => Navigator.pop(
+                            context,
+                            <String, dynamic>{'__deleted': true},
+                          ),
+                          icon: Icon(
+                            LucideIcons.trash2,
+                            color: _editorMuted,
+                            size: 19,
+                          ),
+                        ),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: DreamTheme.green,
+                          foregroundColor: DreamTheme.onGreen,
+                        ),
+                        onPressed: _save,
+                        child: const Text('完成'),
+                      ),
+                    ],
                   ),
-                  Expanded(
-                    child: Text(
-                      isPlayer ? '主角档案' : '角色详情',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: DreamTheme.text,
-                        fontSize:
-                            phoneLandscape ? 13.5 : (landscape ? 14.5 : 16),
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: .6,
-                      ),
-                    ),
+                ),
+                Divider(height: 1, color: _editorLine),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (_, box) {
+                      final split = box.maxWidth >= 480;
+                      final form = ListView(
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 32),
+                        children: [
+                          _buildIdentityEditor(avatar, compact: true),
+                          if (!split) ...[
+                            const SizedBox(height: 14),
+                            SizedBox(
+                              height: portrait.isEmpty ? 148 : 260,
+                              child: _buildPortraitEditor(portrait),
+                            ),
+                          ],
+                          const SizedBox(height: 14),
+                          _buildCharacterSettingsEditor(compact: true),
+                        ],
+                      );
+                      if (!split) return form;
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (box.maxHeight >= 190)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 14, 0, 14),
+                              child: SizedBox(
+                                width: box.maxWidth * .31,
+                                child: _buildPortraitEditor(portrait),
+                              ),
+                            ),
+                          Expanded(child: form),
+                        ],
+                      );
+                    },
                   ),
-                  if (widget.canDelete)
-                    IconButton(
-                      tooltip: '删除该角色',
-                      onPressed: () => Navigator.pop(
-                        context,
-                        <String, dynamic>{'__deleted': true},
-                      ),
-                      icon: const Icon(
-                        Icons.delete_outline_rounded,
-                        size: 20,
-                        color: Color(0xFFE0554A),
-                      ),
-                    ),
-                  TextButton(
-                    onPressed: _save,
-                    child: Text(
-                      '完成',
-                      style: TextStyle(
-                        color: _editorAccent,
-                        fontWeight: FontWeight.w700,
-                        fontSize:
-                            phoneLandscape ? 12.5 : (landscape ? 13.5 : 14.5),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-            Expanded(
-              child: landscape
-                  ? _buildLandscapeCharacterEditor(
-                      portrait,
-                      avatar,
-                      phoneLandscape: phoneLandscape,
-                    )
-                  : ListView(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
-                      children: [
-                        _buildPortraitEditor(portrait),
-                        const SizedBox(height: 14),
-                        _buildIdentityEditor(avatar),
-                        const SizedBox(height: 14),
-                        _buildCharacterSettingsEditor(),
-                      ],
-                    ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildLandscapeCharacterEditor(
-    String portrait,
-    String avatar, {
-    required bool phoneLandscape,
-  }) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final leftWidth = phoneLandscape
-            ? (constraints.maxWidth * .29).clamp(190.0, 240.0).toDouble()
-            : (constraints.maxWidth * .28).clamp(220.0, 320.0).toDouble();
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: leftWidth,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  phoneLandscape ? 8 : 12,
-                  phoneLandscape ? 8 : 12,
-                  phoneLandscape ? 6 : 8,
-                  phoneLandscape ? 8 : 12,
-                ),
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: _buildPortraitEditor(portrait, fill: true),
-                    ),
-                    SizedBox(height: phoneLandscape ? 6 : 10),
-                    _buildIdentityEditor(avatar, compact: true),
-                  ],
-                ),
-              ),
-            ),
-            VerticalDivider(
-              width: 1,
-              thickness: 1,
-              color: DreamTheme.ink.withOpacity(.05),
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(
-                  phoneLandscape ? 8 : 12,
-                  phoneLandscape ? 8 : 12,
-                  phoneLandscape ? 10 : 14,
-                  phoneLandscape ? 14 : 24,
-                ),
-                child: _buildCharacterSettingsEditor(compact: true),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildPortraitEditor(String portrait, {bool fill = false}) {
-    final surface = Container(
+  Widget _buildPortraitEditor(String portrait) {
+    return Container(
       decoration: BoxDecoration(
         color: _editorFieldBg,
         borderRadius: _editorRadiusLg,
@@ -3720,38 +3661,50 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                       ],
                     ),
                   )
-                : Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ImageFiltered(
-                        imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                        child: Transform.scale(
-                          scale: 1.08,
-                          child: Image.network(
-                            CdnUtil.resize(portrait, width: fill ? 720 : 900),
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) =>
-                                const SizedBox.shrink(),
-                          ),
-                        ),
-                      ),
-                      ColoredBox(color: Colors.black.withOpacity(0.28)),
-                      Padding(
-                        padding: EdgeInsets.all(fill ? 6 : 8),
-                        child: Image.network(
-                          CdnUtil.resize(portrait, width: fill ? 960 : 1200),
-                          fit: BoxFit.contain,
-                          alignment: Alignment.bottomCenter,
-                          filterQuality: FilterQuality.high,
-                          errorBuilder: (_, __, ___) => Center(
-                            child: Icon(
-                              Icons.broken_image_outlined,
-                              color: DreamTheme.muted,
+                : GestureDetector(
+                    onTap: () => showDialog<void>(
+                      context: context,
+                      builder: (dialogContext) => Dialog.fullscreen(
+                        backgroundColor: Colors.black,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            InteractiveViewer(
+                              child: Image.network(
+                                portrait,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) => const Center(
+                                  child: Icon(
+                                    Icons.broken_image_outlined,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
+                            SafeArea(
+                              child: Align(
+                                alignment: Alignment.topRight,
+                                child: CloseButton(
+                                  color: Colors.white,
+                                  onPressed: () => Navigator.pop(dialogContext),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
+                    child: Image.network(
+                      CdnUtil.resize(portrait, width: 900),
+                      fit: BoxFit.cover,
+                      alignment: Alignment.topCenter,
+                      errorBuilder: (_, __, ___) => Center(
+                        child: Icon(
+                          Icons.broken_image_outlined,
+                          color: _editorMuted,
+                        ),
+                      ),
+                    ),
                   ),
           ),
           if (_uploadingPortrait)
@@ -3771,28 +3724,25 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
               ),
             ),
           Positioned(
-            right: fill ? 10 : 12,
-            bottom: fill ? 10 : 12,
+            right: 12,
+            bottom: 12,
             child: _mediaButton(
               label: _uploadingPortrait
                   ? '上传中'
                   : widget.onPickMedia != null
-                      ? '替换立绘'
-                      : '填写地址',
+                  ? '替换立绘'
+                  : '填写地址',
               loading: _uploadingPortrait,
               onTap: _uploadingPortrait
                   ? null
                   : widget.onPickMedia != null
-                      ? () => _pick(ScenarioMediaKind.portrait)
-                      : () => _showUrlEditor(_portraitUrl, '立绘地址'),
+                  ? () => _pick(ScenarioMediaKind.portrait)
+                  : () => _showUrlEditor(_portraitUrl, '立绘地址'),
             ),
           ),
         ],
       ),
     );
-
-    if (fill) return surface;
-    return AspectRatio(aspectRatio: 4 / 5.4, child: surface);
   }
 
   Widget _buildIdentityEditor(String avatar, {bool compact = false}) {
@@ -3804,8 +3754,8 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
             onTap: _uploadingAvatar
                 ? null
                 : widget.onPickMedia != null
-                    ? () => _pick(ScenarioMediaKind.avatar)
-                    : () => _showUrlEditor(_avatarUrl, '头像地址'),
+                ? () => _pick(ScenarioMediaKind.avatar)
+                : () => _showUrlEditor(_avatarUrl, '头像地址'),
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -3829,6 +3779,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                             )
                           : Image.network(
                               CdnUtil.resize(avatar, width: 150),
+                              alignment: Alignment.topCenter,
                               fit: BoxFit.cover,
                               errorBuilder: (_, __, ___) => Icon(
                                 Icons.person_outline_rounded,
@@ -3904,11 +3855,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                 child: DropdownButtonFormField<String>(
                   value: _genderValue,
                   dropdownColor: _editorInkSoft,
-                  decoration: _decoration(
-                    '性别',
-                    compact: compact,
-                    label: '性别',
-                  ),
+                  decoration: _decoration('性别', compact: compact, label: '性别'),
                   icon: Icon(
                     Icons.expand_more_rounded,
                     size: 18,
@@ -3933,12 +3880,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _field(
-                  _age,
-                  '年龄',
-                  compact: compact,
-                  label: '年龄',
-                ),
+                child: _field(_age, '年龄', compact: compact, label: '年龄'),
               ),
             ],
           ),
@@ -4125,7 +4067,8 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                       vertical: compact ? 8 : 10,
                     ),
                     shape: const RoundedRectangleBorder(
-                        borderRadius: _editorRadius),
+                      borderRadius: _editorRadius,
+                    ),
                   ),
                 ),
               ],
@@ -4258,16 +4201,18 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
       }
 
       if (mounted) setState(() => _previewingVoice = true);
-      unawaited(_voiceTrialPlayer.play().catchError((Object error) {
-        if (!mounted) return;
-        setState(() => _previewingVoice = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('音色试听失败：$error'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }));
+      unawaited(
+        _voiceTrialPlayer.play().catchError((Object error) {
+          if (!mounted) return;
+          setState(() => _previewingVoice = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('音色试听失败：$error'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }),
+      );
     } catch (error) {
       if (!mounted) return;
       setState(() => _previewingVoice = false);
@@ -4289,7 +4234,9 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
   }
 
   Future<void> _showUrlEditor(
-      TextEditingController controller, String title) async {
+    TextEditingController controller,
+    String title,
+  ) async {
     final temp = TextEditingController(text: controller.text);
     final value = await showDialog<String>(
       context: context,
@@ -4316,10 +4263,7 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: Text(
-              '取消',
-              style: TextStyle(color: DreamTheme.muted),
-            ),
+            child: Text('取消', style: TextStyle(color: DreamTheme.muted)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, temp.text),
@@ -4369,13 +4313,13 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
                 Icon(
                   Icons.photo_camera_outlined,
                   size: 15,
-                  color: DreamTheme.text,
+                  color: Colors.white,
                 ),
               const SizedBox(width: 6),
               Text(
                 label,
                 style: TextStyle(
-                  color: loading ? _editorAccent : DreamTheme.text,
+                  color: loading ? _editorAccent : Colors.white,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -4410,18 +4354,14 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
     return TextField(
       controller: controller,
       minLines: minLines,
-      maxLines: minLines == 1 ? 1 : 8,
+      maxLines: minLines == 1 ? 1 : null,
       keyboardType: keyboardType,
       style: TextStyle(
         color: DreamTheme.text,
-        fontSize: compact ? 12.5 : 13.5,
+        fontSize: 15,
         height: compact ? 1.4 : 1.5,
       ),
-      decoration: _decoration(
-        hint,
-        compact: compact,
-        label: label,
-      ),
+      decoration: _decoration(hint, compact: compact, label: label),
     );
   }
 
@@ -4436,18 +4376,12 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
       floatingLabelBehavior: label == null
           ? FloatingLabelBehavior.never
           : FloatingLabelBehavior.always,
-      labelStyle: TextStyle(
-        color: DreamTheme.muted,
-        fontSize: compact ? 11.5 : 12,
-      ),
+      labelStyle: TextStyle(color: DreamTheme.muted, fontSize: 16),
       floatingLabelStyle: TextStyle(
         color: _editorAccent,
         fontWeight: FontWeight.w600,
       ),
-      hintStyle: TextStyle(
-        color: DreamTheme.ink.withOpacity(0.28),
-        fontSize: compact ? 12 : 13,
-      ),
+      hintStyle: TextStyle(color: _editorMuted, fontSize: 14),
       filled: true,
       fillColor: _editorFieldBg,
       contentPadding: EdgeInsets.symmetric(
@@ -4467,8 +4401,9 @@ class _CharacterEditorSheetState extends State<_CharacterEditorSheet> {
 
   Widget _listTagsEditor(String label, String field, {bool compact = false}) {
     final raw = _jsonData[field];
-    final values =
-        raw is List ? raw.map((e) => e.toString()).toList() : <String>[];
+    final values = raw is List
+        ? raw.map((e) => e.toString()).toList()
+        : <String>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -4698,8 +4633,7 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
         throw Exception('音色接口未返回 voices 列表');
       }
 
-      final voices =
-          rawList.whereType<Map>().map<Map<String, dynamic>>((item) {
+      final voices = rawList.whereType<Map>().map<Map<String, dynamic>>((item) {
         return item.map((key, value) => MapEntry(key.toString(), value));
       }).toList();
 
@@ -4753,17 +4687,18 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
     return _stringField(voice, 'id').isNotEmpty
         ? _stringField(voice, 'id')
         : (_stringField(voice, 'voice_id').isNotEmpty
-            ? _stringField(voice, 'voice_id')
-            : _stringField(voice, 'voice'));
+              ? _stringField(voice, 'voice_id')
+              : _stringField(voice, 'voice'));
   }
 
   List<String> get _languages {
-    final values = _voices
-        .map((voice) => _stringField(voice, 'language'))
-        .where((language) => language.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
+    final values =
+        _voices
+            .map((voice) => _stringField(voice, 'language'))
+            .where((language) => language.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
     return <String>['全部', ...values];
   }
 
@@ -4808,11 +4743,13 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
       }
 
       if (mounted) setState(() {});
-      unawaited(_player.play().catchError((Object error) {
-        if (!mounted) return;
-        setState(() => _playingUrl = '');
-        _showMessage('试听失败：$error');
-      }));
+      unawaited(
+        _player.play().catchError((Object error) {
+          if (!mounted) return;
+          setState(() => _playingUrl = '');
+          _showMessage('试听失败：$error');
+        }),
+      );
     } catch (error) {
       if (!mounted) return;
       setState(() => _playingUrl = '');
@@ -4823,10 +4760,7 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-      ),
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
     );
   }
 
@@ -4904,10 +4838,7 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: Icon(
-                      Icons.close_rounded,
-                      color: DreamTheme.muted,
-                    ),
+                    icon: Icon(Icons.close_rounded, color: DreamTheme.muted),
                   ),
                 ],
               ),
@@ -5010,174 +4941,159 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
                       ),
                     )
                   : _error != null
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.cloud_off_outlined,
-                                  color: DreamTheme.muted,
-                                  size: 30,
-                                ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  _error!,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: DreamTheme.muted,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                OutlinedButton.icon(
-                                  onPressed: _loadVoices,
-                                  icon: const Icon(Icons.refresh_rounded,
-                                      size: 16),
-                                  label: const Text('重新加载'),
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: _editorAccent,
-                                  ),
-                                ),
-                              ],
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.cloud_off_outlined,
+                              color: DreamTheme.muted,
+                              size: 30,
                             ),
-                          ),
-                        )
-                      : _filteredVoices.isEmpty
-                          ? Center(
-                              child: Text(
-                                '没有找到符合筛选条件的音色',
-                                style: TextStyle(
-                                  color: DreamTheme.muted,
-                                  fontSize: 12,
+                            const SizedBox(height: 10),
+                            Text(
+                              _error!,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: DreamTheme.muted,
+                                fontSize: 12,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: _loadVoices,
+                              icon: const Icon(Icons.refresh_rounded, size: 16),
+                              label: const Text('重新加载'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: _editorAccent,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : _filteredVoices.isEmpty
+                  ? Center(
+                      child: Text(
+                        '没有找到符合筛选条件的音色',
+                        style: TextStyle(color: DreamTheme.muted, fontSize: 12),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+                      itemCount: _filteredVoices.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final voice = _filteredVoices[index];
+                        final name = _stringField(voice, 'name');
+                        final id = _voiceId(voice);
+                        final language = _stringField(voice, 'language');
+                        final gender = _stringField(voice, 'gender');
+                        final trialUrl = _stringField(voice, 'trial_url');
+                        final selected = _isSelected(voice);
+                        final playing =
+                            trialUrl.isNotEmpty &&
+                            _playingUrl == trialUrl &&
+                            _player.playing;
+
+                        return Material(
+                          color: selected
+                              ? _editorAccent.withOpacity(.11)
+                              : _editorFieldBg,
+                          borderRadius: _editorRadius,
+                          child: InkWell(
+                            borderRadius: _editorRadius,
+                            onTap: () => Navigator.pop(context, voice),
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(12, 11, 8, 11),
+                              decoration: BoxDecoration(
+                                borderRadius: _editorRadius,
+                                border: Border.all(
+                                  color: selected
+                                      ? _editorAccent.withOpacity(.6)
+                                      : _editorLine,
                                 ),
                               ),
-                            )
-                          : ListView.separated(
-                              padding:
-                                  const EdgeInsets.fromLTRB(14, 12, 14, 24),
-                              itemCount: _filteredVoices.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(height: 8),
-                              itemBuilder: (context, index) {
-                                final voice = _filteredVoices[index];
-                                final name = _stringField(voice, 'name');
-                                final id = _voiceId(voice);
-                                final language =
-                                    _stringField(voice, 'language');
-                                final gender = _stringField(voice, 'gender');
-                                final trialUrl =
-                                    _stringField(voice, 'trial_url');
-                                final selected = _isSelected(voice);
-                                final playing = trialUrl.isNotEmpty &&
-                                    _playingUrl == trialUrl &&
-                                    _player.playing;
-
-                                return Material(
-                                  color: selected
-                                      ? _editorAccent.withOpacity(.11)
-                                      : _editorFieldBg,
-                                  borderRadius: _editorRadius,
-                                  child: InkWell(
-                                    borderRadius: _editorRadius,
-                                    onTap: () => Navigator.pop(context, voice),
-                                    child: Container(
-                                      padding: const EdgeInsets.fromLTRB(
-                                          12, 11, 8, 11),
-                                      decoration: BoxDecoration(
-                                        borderRadius: _editorRadius,
-                                        border: Border.all(
-                                          color: selected
-                                              ? _editorAccent.withOpacity(.6)
-                                              : _editorLine,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Container(
-                                            width: 36,
-                                            height: 36,
-                                            decoration: BoxDecoration(
-                                              color: selected
-                                                  ? _editorAccent
-                                                      .withOpacity(.18)
-                                                  : Colors.white
-                                                      .withOpacity(.04),
-                                              borderRadius: _editorRadius,
-                                            ),
-                                            child: Icon(
-                                              selected
-                                                  ? Icons.check_rounded
-                                                  : LucideIcons.music,
-                                              color: selected
-                                                  ? _editorAccent
-                                                  : DreamTheme.muted,
-                                              size: 19,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 12),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  name.isEmpty ? id : name,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: DreamTheme.text,
-                                                    fontSize: 13,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 5),
-                                                Wrap(
-                                                  spacing: 6,
-                                                  runSpacing: 4,
-                                                  children: [
-                                                    if (language.isNotEmpty)
-                                                      _voiceMetaTag(language),
-                                                    if (gender.isNotEmpty)
-                                                      _voiceMetaTag(gender),
-                                                  ],
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                          IconButton(
-                                            tooltip:
-                                                playing ? '暂停试听' : '试听音色',
-                                            onPressed: trialUrl.isEmpty
-                                                ? null
-                                                : () => _toggleTrial(voice),
-                                            icon: Icon(
-                                              playing
-                                                  ? Icons
-                                                      .pause_circle_filled_rounded
-                                                  : Icons
-                                                      .play_circle_outline_rounded,
-                                              color: trialUrl.isEmpty
-                                                  ? DreamTheme.muted
-                                                      .withOpacity(.35)
-                                                  : _editorAccent,
-                                              size: 26,
-                                            ),
-                                          ),
-                                          Icon(
-                                            Icons.chevron_right_rounded,
-                                            color: DreamTheme.muted,
-                                            size: 18,
-                                          ),
-                                        ],
-                                      ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(
+                                      color: selected
+                                          ? _editorAccent.withOpacity(.18)
+                                          : Colors.white.withOpacity(.04),
+                                      borderRadius: _editorRadius,
+                                    ),
+                                    child: Icon(
+                                      selected
+                                          ? Icons.check_rounded
+                                          : LucideIcons.music,
+                                      color: selected
+                                          ? _editorAccent
+                                          : DreamTheme.muted,
+                                      size: 19,
                                     ),
                                   ),
-                                );
-                              },
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          name.isEmpty ? id : name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: DreamTheme.text,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 5),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          children: [
+                                            if (language.isNotEmpty)
+                                              _voiceMetaTag(language),
+                                            if (gender.isNotEmpty)
+                                              _voiceMetaTag(gender),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: playing ? '暂停试听' : '试听音色',
+                                    onPressed: trialUrl.isEmpty
+                                        ? null
+                                        : () => _toggleTrial(voice),
+                                    icon: Icon(
+                                      playing
+                                          ? Icons.pause_circle_filled_rounded
+                                          : Icons.play_circle_outline_rounded,
+                                      color: trialUrl.isEmpty
+                                          ? DreamTheme.muted.withOpacity(.35)
+                                          : _editorAccent,
+                                      size: 26,
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    color: DreamTheme.muted,
+                                    size: 18,
+                                  ),
+                                ],
+                              ),
                             ),
+                          ),
+                        );
+                      },
+                    ),
             ),
           ],
         ),
@@ -5194,10 +5110,7 @@ class _VoicePickerSheetState extends State<_VoicePickerSheet> {
       ),
       child: Text(
         label,
-        style: TextStyle(
-          color: DreamTheme.muted,
-          fontSize: 10,
-        ),
+        style: TextStyle(color: DreamTheme.muted, fontSize: 10),
       ),
     );
   }

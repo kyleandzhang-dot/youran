@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/api/api_client.dart';
 import 'package:youran_ai/create_world_dialog.dart';
 import 'package:youran_ai/dream_guide.dart';
+import 'package:youran_ai/dream_theme.dart';
 
 void main() {
   const question = {
@@ -68,6 +69,39 @@ void main() {
     await tap(t, '打开');
     expect(find.text('电影模式'), findsNothing);
     await t.enterText(find.byType(TextField), '我想去中世纪冒险');
+  }
+
+  for (final size in [const Size(320, 568), const Size(812, 375)]) {
+    testWidgets('长选项和键盘不会挡住引导操作 $size', (t) async {
+      DreamTheme.day.value = size.width < 400;
+      addTearDown(() => DreamTheme.day.value = false);
+      await open(
+        t,
+        (path, {required body}) async => {
+          'data': {
+            'topic': '旅途中希望结识的伙伴',
+            'question': '这段旅程中，你最想结识哪一位伙伴？',
+            'options': ['一位熟悉各地风土人情、愿意与你一同冒险的旅行家', '独自旅行'],
+            'multiple': false,
+          },
+        },
+      );
+      t.view.physicalSize = size;
+      t.view.viewInsets = const FakeViewPadding(bottom: 188);
+      addTearDown(t.view.resetViewInsets);
+      await t.pumpAndSettle();
+      await tap(t, 'AI 帮我完善');
+      await tap(t, '一位熟悉各地风土人情、愿意与你一同冒险的旅行家');
+      await t.enterText(find.byType(TextField), '喜欢看海');
+      await t.ensureVisible(find.text('下一步'));
+      await t.pumpAndSettle();
+      expect(
+        t.getBottomLeft(find.text('下一步')).dy,
+        lessThanOrEqualTo(size.height - 188),
+      );
+      expect(t.takeException(), isNull);
+      expect(handoffs, isEmpty);
+    });
   }
 
   testWidgets('Direct creation bypasses the model interview', (t) async {

@@ -777,18 +777,11 @@ class _NovelDialogFooter extends StatelessWidget {
         !showBattleContinueButton &&
         !keyboardVisible;
     
-    // 计算右侧需要避让的宽度（导航图标宽度 + 间距）
-    // PC 输入区本身已经居中并限制宽度，不需要再为了最右侧 HUD 整体左移。
-    final navOffsetRight = showBottomNav && !wideDialogueLayout
-        ? (shortViewport ? 52.0 : (compact ? 56.0 : 64.0))
-        : 0.0;
-
-    // 之前这里给探索模式单独在右侧留了 45% 空间，理由是"避开右侧摇杆"——
-    // 但摇杆实际定位在 novel_exploration_page.dart 里是 left: 24，根本在左边，
-    // 右侧从来没有需要避让的东西。探索模式和普通模式用同一份留白逻辑即可：
-    // 只避开常驻的右侧导航图标列（navOffsetRight），输入框照常整体居中。
-    // maxWidth 封顶后，居中位置离左下角的摇杆仍有足够间距，不会遮挡。
-    final composerRightReserve = navOffsetRight;
+    // In portrait the navigation rail ends above the centered composer.
+    final composerRightReserve =
+        showBottomNav && !wideDialogueLayout && !viewport.portraitPhone
+            ? (shortViewport ? 52.0 : (compact ? 56.0 : 64.0))
+            : 0.0;
 
     final composerMaxWidth = wideDialogueLayout
         ? 920.0
@@ -968,7 +961,9 @@ class NovelBottomArchiveBar extends StatelessWidget {
           right: desktopMode && !shortViewport
               ? 20.0
               : (compact ? 8.0 : 16.0),
-          bottom: desktopMode && !shortViewport
+          bottom: viewport.portraitPhone
+              ? 76.0
+              : desktopMode && !shortViewport
               ? 48.0
               : (ultraShortViewport ? 4.0 : (compact ? 8.0 : 40.0)),
         ),
@@ -1074,7 +1069,7 @@ class _MinimalSideNavAction extends StatelessWidget {
               duration: const Duration(milliseconds: 250),
               style: TextStyle(
                 color: color,
-                fontFamily: 'WenJinMinchoP0',
+                fontFamily: 'YoranUI', fontFamilyFallback: const ['YoranSC'],
                 fontSize: compact ? 10.5 : 11.2,
                 height: 1,
                 fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
@@ -1707,7 +1702,7 @@ class _NovelCinematicControlsState extends State<NovelCinematicControls> {
                                 '「 ${widget.speakerName} 」',
                                 style: const TextStyle(
                                   color: Color(0xFFF9FAFC),
-                                  fontFamily: 'WenJinMinchoP0',
+                                  fontFamily: 'YoranUI', fontFamilyFallback: const ['YoranSC'],
                                   fontSize: 13.0,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: .8,

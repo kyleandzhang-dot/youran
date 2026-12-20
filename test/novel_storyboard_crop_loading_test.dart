@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_image_provider.dart';
@@ -94,6 +95,22 @@ void main() {
             reason:
                 'decoded replacement must atomically use the latest selected cell',
           );
+          // The 1248×832 four-cell sheet has a four-pixel cross at its center.
+          // Inspect the actual source region visible on both sides of the fade.
+          for (final element in find.byType(OverflowBox).evaluate()) {
+            final cell = element.renderObject! as RenderBox;
+            final clip = element
+                .findAncestorRenderObjectOfType<RenderClipRect>()!;
+            final origin = cell.globalToLocal(Offset.zero, ancestor: clip);
+            final end = cell.globalToLocal(
+              clip.size.bottomRight(Offset.zero),
+              ancestor: clip,
+            );
+            expect(origin.dx / cell.size.width, greaterThan(2 / 624));
+            expect(origin.dy / cell.size.height, greaterThan(2 / 416));
+            expect(end.dx / cell.size.width, lessThan(1 - 2 / 624));
+            expect(end.dy / cell.size.height, lessThan(1 - 2 / 416));
+          }
           final beforeHeights = crops().map((crop) => crop.maxHeight!).toList();
           await show(newUrl, oldCount, 1);
           await tester.pumpAndSettle();

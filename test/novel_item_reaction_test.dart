@@ -7,6 +7,7 @@ import 'package:youran_ai/features/novel/novel_game_controller.dart';
 import 'package:youran_ai/features/novel/novel_models.dart';
 import 'package:youran_ai/features/novel/novel_settings_service.dart';
 import 'package:youran_ai/features/novel/novel_socket_service.dart';
+import 'package:youran_ai/features/novel/novel_stage.dart';
 
 class _Backend implements NovelBackend {
   final response=Completer<JsonMap>();
@@ -34,6 +35,8 @@ class _Bgm implements NovelBgmService {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 class _Settings extends ChangeNotifier implements NovelSettingsService {
+  @override
+  String get npcModel => '2B';
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
@@ -116,6 +119,26 @@ void main() {
     expect(backend.last['event'], 'speech');
     controller.dispose();
     novelSceneConversation.value={};
+  });
+  test('Stage blocks idle decisions and discards a reply even after skip', () async {
+    novelSceneConversation.value = {};
+    final backend = _Backend();
+    final controller = NovelGameController(scenarioId: '1', sessionId: '1',
+        backend: backend, socket: _Socket(), bgm: _Bgm(), settings: _Settings());
+    final request = controller.sendSceneTalk('', event: 'idle');
+    controller.stage.start(NovelStagePlan.parse({
+      'scene_id': 'street', 'camera': 'medium', 'actors': {'2': 'face'},
+    }, '1', 'street')!, () {});
+    controller.stage.clear();
+    backend.response.complete({'replies': [{'id': '2', 'text': '迟到的回复'}]});
+    await request;
+    expect(novelSceneConversation.value, isEmpty);
+    controller.stage.start(NovelStagePlan.parse({
+      'scene_id': 'street', 'camera': 'medium', 'actors': {'2': 'face'},
+    }, '2', 'street')!, () {});
+    await controller.sendSceneTalk('', event: 'idle');
+    expect(backend.calls, 1);
+    controller.dispose();
   });
   test('Idle reply arriving after player activity never replaces the conversation', () async {
     novelSceneConversation.value={};

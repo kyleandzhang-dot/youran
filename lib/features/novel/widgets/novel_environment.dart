@@ -2084,16 +2084,22 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
           return ClipRect(
             child: LayoutBuilder(
               builder: (context, box) {
-                return OverflowBox(
-                  alignment: Alignment(
-                    index.isEven ? -1 : 1,
-                    -1 + 2 * (index ~/ 2) / (gridRows - 1),
+                // The generated grid has a painted gutter across each boundary.
+                // Enlarge the selected cell about its own center, inside the clip,
+                // so the blurred backdrop and foreground sample the same interior.
+                return Transform.scale(
+                  scale: 1.025,
+                  child: OverflowBox(
+                    alignment: Alignment(
+                      index.isEven ? -1 : 1,
+                      -1 + 2 * (index ~/ 2) / (gridRows - 1),
+                    ),
+                    minWidth: box.maxWidth * 2,
+                    maxWidth: box.maxWidth * 2,
+                    minHeight: box.maxHeight * gridRows,
+                    maxHeight: box.maxHeight * gridRows,
+                    child: child,
                   ),
-                  minWidth: box.maxWidth * 2,
-                  maxWidth: box.maxWidth * 2,
-                  minHeight: box.maxHeight * gridRows,
-                  maxHeight: box.maxHeight * gridRows,
-                  child: child,
                 );
               },
             ),

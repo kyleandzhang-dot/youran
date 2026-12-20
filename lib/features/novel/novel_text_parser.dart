@@ -362,6 +362,7 @@ class NovelTextParser {
   }) {
     if (message == null) return const <NovelSentence>[];
     if (message.sentenceItems.isNotEmpty) {
+      if (message.customAttributes['is_prologue'] == true) return message.sentenceItems;
       final pages = _paginateStructuredSentences(message.sentenceItems);
       return isGenerating ? pages : _pairReaderParagraphs(pages, storyboardShots);
     }

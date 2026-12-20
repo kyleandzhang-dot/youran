@@ -69,11 +69,13 @@ void main() {
             key: key,
             child: YoranBattlePage(
               key: const ValueKey('victory-preview'),
+              healthPercent: 72,
               random: _HitRolls(),
               playerPortrait: 'assets/images/novel/duel_sword.png',
               sceneBackground: 'assets/images/novel/duel_court.png',
               enemies: const [YoranBattleEnemy(name: '玄甲将', currentHp: 1)],
-              onSettleItems: (_, outcome) async {
+              onSettleItems: (_, outcome, rounds, healthPercent) async {
+                expect(healthPercent, 72);
                 settlements++;
                 return {
                   'score_reward': {'score': 120},

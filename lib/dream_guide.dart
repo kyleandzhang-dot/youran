@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'api/api_client.dart';
 import 'dream_theme.dart';
@@ -13,6 +14,7 @@ class DreamGuide extends StatefulWidget {
   const DreamGuide({
     super.key,
     required this.idea,
+    this.cinema = false,
     required this.busy,
     required this.post,
     required this.onSubmit,
@@ -22,6 +24,7 @@ class DreamGuide extends StatefulWidget {
 
   final TextEditingController idea;
   final bool busy;
+  final bool cinema;
   final DreamPost post;
   final ValueChanged<Map<String, String>> onSubmit;
   final VoidCallback onEdited;
@@ -173,16 +176,6 @@ class _DreamGuideState extends State<DreamGuide> {
     }
   }
 
-  Widget _heading(String text) => Text(
-    text,
-    style: TextStyle(
-      color: DreamTheme.text,
-      fontWeight: FontWeight.w600,
-      fontSize: 16,
-      height: 1.4,
-    ),
-  );
-
   Widget _note(String text) => Text(
     text,
     style: TextStyle(color: DreamTheme.muted, height: 1.5, fontSize: 12),
@@ -191,79 +184,116 @@ class _DreamGuideState extends State<DreamGuide> {
   InputDecoration _decoration(String hint) {
     OutlineInputBorder border(Color color) => OutlineInputBorder(
       borderSide: BorderSide(color: color),
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
     );
     return InputDecoration(
       filled: true,
       fillColor: DreamTheme.field,
       hintText: hint,
-      hintStyle: TextStyle(color: DreamTheme.muted, fontSize: 14),
-      enabledBorder: border(DreamTheme.line),
-      focusedBorder: border(DreamTheme.accent),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      hintMaxLines: 3,
+      hintStyle: TextStyle(color: DreamTheme.muted, fontSize: 14, height: 1.7),
+      enabledBorder: border(Colors.transparent),
+      focusedBorder: border(DreamTheme.accent.withValues(alpha: .6)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      counterText: '',
     );
   }
 
-  Widget _button(String title, VoidCallback action, {bool primary = false}) {
-    final style = FilledButton.styleFrom(
-      backgroundColor: primary ? DreamTheme.green : DreamTheme.field,
-      foregroundColor: primary ? DreamTheme.onGreen : DreamTheme.accent,
-      disabledBackgroundColor: DreamTheme.field,
-      minimumSize: const Size.fromHeight(46),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+  Widget _idea({required bool review}) {
+    final short = MediaQuery.sizeOf(context).height < 480;
+    return TextField(
+      controller: widget.idea,
+      readOnly: widget.busy,
+      minLines: review || short ? 2 : 5,
+      maxLines: review ? 4 : 8,
+      cursorColor: DreamTheme.accent,
+      style: TextStyle(color: DreamTheme.ink, fontSize: 15, height: 1.7),
+      onChanged: (_) => _edited(),
+      decoration: _decoration(
+        widget.cinema ? '写下片名，另起一行描述开场镜头…' : '写下你想进入的世界…',
+      ),
     );
-    return FilledButton(
-      onPressed: widget.busy ? null : action,
-      style: style,
-      child: Text(title, textAlign: TextAlign.center),
+  }
+
+  Widget _option(_Question q, String option) {
+    final selected = _selected.contains(option);
+    final color = selected ? DreamTheme.accent : DreamTheme.muted;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: widget.busy
+            ? null
+            : () {
+                _edited();
+                setState(() {
+                  if (!q.multiple) _selected.clear();
+                  if (selected) {
+                    _selected.remove(option);
+                  } else {
+                    _selected.add(option);
+                  }
+                });
+              },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
+          child: Row(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  shape: q.multiple ? BoxShape.rectangle : BoxShape.circle,
+                  borderRadius: q.multiple ? BorderRadius.circular(5) : null,
+                  border: Border.all(
+                    color: selected ? color : color.withValues(alpha: .55),
+                  ),
+                  color: selected ? color : Colors.transparent,
+                ),
+                child: selected
+                    ? Icon(
+                        LucideIcons.check,
+                        size: 13,
+                        color: DreamTheme.light
+                            ? Colors.white
+                            : DreamTheme.onGreen,
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  option,
+                  style: TextStyle(
+                    color: selected ? color : DreamTheme.ink,
+                    height: 1.5,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
   Widget _questionView(_Question q) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _heading(q.text),
-      const SizedBox(height: 6),
-      _note(q.multiple ? '可多选，也可以补充自己的想法' : '可选一项，也可以自己写'),
-      const SizedBox(height: 12),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final option in q.options)
-            FilterChip(
-              label: Text(option, softWrap: true),
-              labelStyle: TextStyle(
-                color: _selected.contains(option)
-                    ? DreamTheme.accent
-                    : DreamTheme.ink,
-              ),
-              selected: _selected.contains(option),
-              showCheckmark: true,
-              checkmarkColor: DreamTheme.accent,
-              selectedColor: DreamTheme.accent.withValues(alpha: .13),
-              backgroundColor: DreamTheme.field,
-              side: BorderSide(
-                color: _selected.contains(option)
-                    ? DreamTheme.accent
-                    : DreamTheme.line,
-              ),
-              onSelected: widget.busy
-                  ? null
-                  : (selected) {
-                      _edited();
-                      setState(() {
-                        if (!q.multiple) _selected.clear();
-                        if (selected) {
-                          _selected.add(option);
-                        } else {
-                          _selected.remove(option);
-                        }
-                      });
-                    },
-            ),
-        ],
+      Text(
+        q.text,
+        style: TextStyle(
+          color: DreamTheme.text,
+          fontSize: 17,
+          fontWeight: FontWeight.w600,
+          height: 1.5,
+        ),
       ),
+      const SizedBox(height: 10),
+      for (final option in q.options) _option(q, option),
       const SizedBox(height: 12),
       TextField(
         controller: _custom,
@@ -274,10 +304,106 @@ class _DreamGuideState extends State<DreamGuide> {
         style: TextStyle(color: DreamTheme.ink, fontSize: 14),
         cursorColor: DreamTheme.accent,
         onChanged: (_) => _edited(),
-        decoration: _decoration('写下你的想法…').copyWith(counterText: ''),
+        decoration: _decoration('也可以写下自己的想法…'),
       ),
     ],
   );
+
+  Widget _action(
+    String title,
+    VoidCallback action, {
+    bool primary = false,
+    IconData? icon,
+  }) {
+    final style = FilledButton.styleFrom(
+      backgroundColor: primary ? DreamTheme.green : Colors.transparent,
+      foregroundColor: primary ? DreamTheme.onGreen : DreamTheme.ink,
+      side: primary ? BorderSide.none : BorderSide(color: DreamTheme.line),
+      minimumSize: const Size(0, 46),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      textStyle: Theme.of(context).textTheme.labelLarge!.copyWith(
+        letterSpacing: .45,
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    return FilledButton(
+      onPressed: action,
+      style: style,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (icon != null) ...[Icon(icon, size: 16), const SizedBox(width: 7)],
+          Flexible(child: Text(title, textAlign: TextAlign.center)),
+        ],
+      ),
+    );
+  }
+
+  Widget _actions() {
+    if (widget.busy) {
+      return SizedBox(
+        height: 46,
+        child: Center(
+          child: SizedBox.square(
+            dimension: 19,
+            child: CircularProgressIndicator(
+              color: DreamTheme.accent,
+              strokeWidth: 2,
+            ),
+          ),
+        ),
+      );
+    }
+    if (widget.cinema) return _action('创建电影', _submit, primary: true);
+    final review = _step == _Step.review;
+    final asking = _step == _Step.asking;
+    final submit = _action(
+      review
+          ? '确认生成 · 5 积分'
+          : asking
+          ? '跳过引导，直接生成 · 5 积分'
+          : '直接生成 · 5 积分',
+      _submit,
+      primary: review,
+    );
+    if (_waiting || (review && _ready)) return submit;
+    final guide = _action(
+      review
+          ? '继续完善'
+          : asking
+          ? (_question == null ? '重试提问' : '下一步')
+          : 'AI 帮我完善',
+      _ask,
+      primary: !review,
+      icon: _step == _Step.idea ? LucideIcons.feather : null,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final small =
+            constraints.maxWidth <
+            MediaQuery.textScalerOf(context).scale(asking ? 360 : 284);
+        if (small) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              review ? submit : guide,
+              const SizedBox(height: 10),
+              review ? guide : submit,
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(flex: asking ? 2 : 1, child: review ? guide : submit),
+            const SizedBox(width: 12),
+            Expanded(child: review ? submit : guide),
+          ],
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -286,11 +412,18 @@ class _DreamGuideState extends State<DreamGuide> {
     final error = _error ?? widget.error;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
         if (asking) ...[
           Row(
             children: [
-              Expanded(child: _note(_question?.topic ?? 'AI 引导')),
+              Expanded(
+                child: _note(
+                  _question == null
+                      ? 'AI 引导'
+                      : '${_question!.topic}  ·  ${_question!.multiple ? "可多选" : "单选"}',
+                ),
+              ),
               TextButton(
                 onPressed: widget.busy ? null : _review,
                 style: TextButton.styleFrom(foregroundColor: DreamTheme.accent),
@@ -299,47 +432,45 @@ class _DreamGuideState extends State<DreamGuide> {
             ],
           ),
           if (_waiting) ...[
-            _heading('正在整理你的想法…'),
-            const SizedBox(height: 14),
+            _note('正在整理你的想法…'),
+            const SizedBox(height: 16),
             LinearProgressIndicator(
+              minHeight: 2,
               color: DreamTheme.accent,
               backgroundColor: DreamTheme.field,
             ),
           ] else if (_question != null)
             _questionView(_question!),
         ] else ...[
-          _heading(review ? '确认梦境设定' : '你想进入怎样的世界？'),
-          const SizedBox(height: 6),
-          _note(
-            review
-                ? '可直接修改，清空某项即可移除。未指定的部分交给 AI。'
-                : '一句灵感就能开始。也可以让 AI 提几个问题，随时跳过。',
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: widget.idea,
-            readOnly: widget.busy,
-            minLines: review ? 2 : 3,
-            maxLines: 6,
-            cursorColor: DreamTheme.accent,
-            style: TextStyle(color: DreamTheme.ink, fontSize: 14, height: 1.55),
-            onChanged: (_) => _edited(),
-            decoration: _decoration('想去一个有魔法的中世纪王国，开一家小旅店…'),
-          ),
+          if (review) ...[
+            Text(
+              '确认梦境设定',
+              style: TextStyle(
+                color: DreamTheme.ink,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            _note('可直接修改，清空某项即可移除。'),
+            const SizedBox(height: 14),
+          ],
+          _idea(review: review),
           if (review)
-            for (final key in _answers.keys.toList()) ...[
-              const SizedBox(height: 10),
+            for (final key in _answers.keys) ...[
+              const SizedBox(height: 16),
               _note(key),
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               TextFormField(
                 key: ValueKey(key),
                 initialValue: _answers[key],
                 readOnly: widget.busy,
                 style: TextStyle(color: DreamTheme.ink, fontSize: 14),
+                cursorColor: DreamTheme.accent,
                 minLines: 1,
                 maxLines: 4,
                 maxLength: 600,
-                decoration: _decoration('交给 AI 决定').copyWith(counterText: ''),
+                decoration: _decoration('交给 AI 决定'),
                 onChanged: (value) {
                   _answers[key] = value.trim();
                   _edited();
@@ -351,28 +482,12 @@ class _DreamGuideState extends State<DreamGuide> {
           const SizedBox(height: 10),
           Text(error, style: TextStyle(color: DreamTheme.error, fontSize: 13)),
         ],
-        const SizedBox(height: 16),
-        if (widget.busy)
-          Center(child: CircularProgressIndicator(color: DreamTheme.accent))
-        else if (review) ...[
-          _button('确认生成 · 5 积分', _submit, primary: true),
-          if (!_ready) ...[
-            const SizedBox(height: 8),
-            _button('继续完善', _ask),
-          ],
-        ] else ...[
-          if (!_waiting) ...[
-            _button(
-              asking ? (_question == null ? '重试提问' : '下一步') : 'AI 帮我完善',
-              _ask,
-              primary: true,
-            ),
-            const SizedBox(height: 8),
-          ],
-          _button(asking ? '跳过引导，直接生成 · 5 积分' : '直接生成 · 5 积分', _submit),
-          const SizedBox(height: 10),
-          _note('引导不扣创建积分。使用自有模型时，提问会消耗模型用量。'),
+        if (!review && !widget.cinema) ...[
+          const SizedBox(height: 12),
+          _note('AI 引导不扣积分，使用自有模型会消耗额度。'),
         ],
+        const SizedBox(height: 20),
+        _actions(),
       ],
     );
   }

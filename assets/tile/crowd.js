@@ -131,8 +131,14 @@ window.YoranCrowd = (() => {
     const people=[], recent=[],inside=[];
     // Use the same screen-door fade in the colour and shadow passes. Opaque
     // instances still depth-test normally, with no sorting of limbs or people.
+    const fill={value:0};
     function fading(material){
       material.onBeforeCompile=shader=>{
+        if(world.streetLight&&material.isMeshLambertMaterial){
+          shader.uniforms.streetFill=fill;
+          shader.fragmentShader='uniform float streetFill;\n'+shader.fragmentShader.replace(
+            '#include <opaque_fragment>', 'outgoingLight+=diffuseColor.rgb*streetFill;\n#include <opaque_fragment>');
+        }
         shader.vertexShader='attribute float crowdFade; varying float visibility;\n'+
           shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvisibility=crowdFade;');
         shader.fragmentShader='varying float visibility;\n'+shader.fragmentShader.replace('void main() {',`void main() {
@@ -258,7 +264,7 @@ window.YoranCrowd = (() => {
       const coat=new T.Color(type.color).offsetHSL((Math.random()-.5)*.045,0,(Math.random()-.5)*.105);
       people.push({type,coat,origin:arriving?start:null,node:start,x:start.x,z:start.z,path:[],pause:0,dir,lane,vx:0,vz:0,first:true,side:0,
         angle:Math.random()*6.28,step:Math.random()*6.28,walk:0,fade:0,blocked:0,lastTalk:-100,
-        speed:(type.motion==='pass'?5.7:3.8)+Math.random()*2,size:.85+Math.random()*.17,
+        speed:(type.motion==='pass'?5.7:3.8)+Math.random()*2,size:(.85+Math.random()*.17)*(world.actorScale??1),
         skin:pick([0xf3c1a0,0xd79670,0xb87952]),hair:pick([0x292222,0x473630,0x252633,0x5a453b]),
         scarf:pick([0xc8925e,0xb9593d,0xe3d6bc,0x324451]),belt:pick([0x5e4230,0x463937])});
     }
@@ -456,7 +462,7 @@ window.YoranCrowd = (() => {
       }
     }
     function project(p,camera){
-      point.set(p.x,world.height(p.x,p.z)+(p.post?world.portraitHeight:9.6*p.size),p.z).project(camera);
+      point.set(p.x,world.height(p.x,p.z)-(world.projectedDrop?.(p.x,p.z)??0)+(p.post?world.portraitHeight:9.6*p.size),p.z).project(camera);
       return Math.abs(point.x)<.73&&Math.abs(point.y)<.77&&Math.abs(point.z)<1;
     }
     let speakerChars=[],nextGreeting=1.2;
@@ -497,7 +503,7 @@ window.YoranCrowd = (() => {
       }
     }
     function inView(p,camera){
-      point.set(p.x,world.height(p.x,p.z)+4,p.z).project(camera);
+      point.set(p.x,world.height(p.x,p.z)-(world.projectedDrop?.(p.x,p.z)??0)+4,p.z).project(camera);
       return Math.abs(point.x)<1.25&&Math.abs(point.y)<1.45&&Math.abs(point.z)<1.05;
     }
     function tick(dt,spec,player,camera,npcs=[],budget){
@@ -515,6 +521,7 @@ window.YoranCrowd = (() => {
            posts.some(other=>other.door.staff.id===d.staff.id))continue;
         posts.push(q);
       }
+      if(world.streetLight)fill.value=world.streetLight();
       const walkers=spec.types?.length?population(spec,spec.minute,spec.weather,spec.period):0;
       const count=Math.min(limit,walkers+posts.length);
       if(people.length>=count||time>3.5)initial=false;

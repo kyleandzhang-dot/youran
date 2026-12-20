@@ -72,7 +72,7 @@
   npcLayer.style.cssText='position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:1';
   document.body.appendChild(npcLayer);
   const shopLabel=document.createElement('div');
-  shopLabel.style.cssText='position:absolute;left:0;top:0;display:none;padding:5px 10px;border:1px solid #fffa;border-radius:7px;background:rgba(12,22,27,.94);color:#fff;font:600 clamp(11px,2.1vh,13px) system-ui,sans-serif;letter-spacing:.5px;white-space:nowrap;box-shadow:0 3px 14px #0008;text-shadow:0 1px 2px #000;pointer-events:none;transform:translate(-50%,-100%)';
+  shopLabel.style.cssText='position:absolute;z-index:100000;left:0;top:0;display:none;padding:5px 10px;border:1px solid #fffa;border-radius:7px;background:rgba(12,22,27,.94);color:#fff;font:600 clamp(11px,2.1vh,13px) system-ui,sans-serif;letter-spacing:.5px;white-space:nowrap;box-shadow:0 3px 14px #0008;text-shadow:0 1px 2px #000;pointer-events:none;transform:translate(-50%,-100%)';
   npcLayer.appendChild(shopLabel);
   const shopOutlines=new Map();
   let lastDoor="",lastDoorX=0,lastDoorY=0;
@@ -81,13 +81,19 @@
     if(!door && !lastDoor)return;
     let x=0,y=0;
     const o=placed[index],group=o&&models.children[index],art=o&&assets[o.id];
-    if(door && group && art){
+    if(door && globalThis.paintedStreet && o){
+      doorPoint.set(o.x,2.1,o.z).project(cam);
+      x=Math.round((1+doorPoint.x)*innerWidth/2);
+      y=Math.round((1-doorPoint.y)*innerHeight/2);
+    }else if(door && group && art){
       // Project the visible facade in both camera modes, including rotated shops.
       group.updateWorldMatrix(true,false);
       const z=o.rot===2?-(o.depth??54)*.01:0;
       x=-Infinity;
       for(const side of [-.5,.5]){
-        doorPoint.set(side,.36*art.H/art.W,z).applyMatrix4(group.matrixWorld).project(cam);
+        doorPoint.set(side,.36*art.H/art.W,z).applyMatrix4(group.matrixWorld);
+        doorPoint.y-=drop(doorPoint.x,doorPoint.z);
+        doorPoint.project(cam);
         if(doorPoint.x>x){x=doorPoint.x;y=doorPoint.y}
       }
       x=Math.round((1+x)*innerWidth/2);
@@ -120,15 +126,21 @@
       if(score<best){best=score;selected=i}
     }
     for(const [body,outline] of shopOutlines){
-      if(body.parent!==models){
+      if(plate?.visible||body.parent!==models){
+        body.remove(outline);
         outline.geometry.dispose();outline.material.dispose();shopOutlines.delete(body);
       }else outline.visible=body.userData.i===selected;
     }
     const o=placed[selected],body=o?models.children[selected]:null;
+    // Facade pixels, from the apartment entrance to the foot of the stairs.
+    if(plate?.visible && !window.tileEditor && pz<=0){
+      const u=(px+X)*streetPixelsPerUnit;
+      if(u>=1430 && u<=1925)door='local-room-202';
+    }
     if(window.tileEditor)door="";
     publishEntrance(door,doorIndex);
     if(!o||!body||window.tileEditor){shopLabel.style.display='none';return}
-    if(!shopOutlines.has(body)){
+    if(!plate?.visible&&!shopOutlines.has(body)){
       const a=assets[o.id],material=new T.ShaderMaterial({
         uniforms:{picture:{value:a.texture},texel:{value:new T.Vector2(1/a.W,1/a.H)}},
         transparent:true,depthWrite:false,depthTest:false,
@@ -156,14 +168,14 @@
       mesh.renderOrder=5000;mesh.userData.trim=true;
       body.add(mesh);shopOutlines.set(body,mesh);
     }
-    const point=new T.Vector3(o.x,terrainY(o.x,o.z)+1.4,o.z+.5).project(cam);
+    const point=new T.Vector3(o.x,terrainY(o.x,o.z)+1.4-drop(o.x,o.z),o.z+.5).project(cam);
     const x=(point.x+1)*innerWidth/2,y=(1-point.y)*innerHeight/2;
     shopLabel.textContent=o.name||'店铺';
     shopLabel.style.display='block';
     shopLabel.style.left=Math.max(85,Math.min(innerWidth-85,x))+'px';
     shopLabel.style.top=Math.max(65,Math.min(innerHeight-12,y-10))+'px';
   }
-  const npcSprites=new Map(),staffSprites=new Map();
+  const npcSprites=new Map(),staffSprites=new Map(),playerSprites=new Map();
   function readyNpcs(){send({npcReady:[...npcSprites].filter(([,n])=>n.ready).map(([id])=>id)})}
   function syncNpcs(list=[],sprites=npcSprites){
     const notifyReady=()=>{if(sprites===npcSprites)readyNpcs()};
@@ -190,49 +202,107 @@
     notifyReady();
   }
   // Match Flutter's tile_portrait_height, including pose transitions and hit tests.
-  const portraitHeight=8.9*1.05*1.38;
+  let portraitHeight=8.9*1.05*1.38;
   const playLens=36;
   const npcPoint=new T.Vector3();
   function drawNpcs(dt){
+    if(indoors)return;
     npcLayer.style.display=window.tileEditor?'none':'block';
-    for(const sprites of [npcSprites,staffSprites])for(const n of sprites.values()){
+    for(const sprites of [npcSprites,staffSprites,playerSprites])for(const n of sprites.values()){
       if(!n.ready)continue;
-      const s=n.spec,tx=(s.u-.5)*X*1.8,tz=(s.v-.5)*Z*1.6;
+      const s=n.spec,tx=(s.u-.5)*X*1.8,rawZ=(s.v-.5)*Z*1.6;
+      const tz=plate?.visible?clamp(rawZ,-20,43):rawZ;
       const k=1-Math.exp(-dt*18);
-      n.x+=(tx-n.x)*k;n.z+=(tz-n.z)*k;
+      if(sprites===playerSprites){n.x=px;n.z=pz}
+      else{n.x+=(tx-n.x)*k;n.z+=(tz-n.z)*k}
       if(!n.shadowChecked){makeNpcShadow(n);n.shadowChecked=true}
-      if(n.billboard){
-        const mesh=n.caster;
-        const h=portraitHeight,w=h*n.img.naturalWidth/n.img.naturalHeight;
-        const y=Math.max(terrainY(n.x,n.z),sea)+h*(.5-n.bottom);
-        const sx=s.facing==='W'?-w:w;
-        const visible=!window.tileEditor&&(s.opacity??1)>.01;
-        if(mesh.visible!==visible||mesh.position.x!==n.x||mesh.position.z!==n.z||
-           mesh.position.y!==y||mesh.rotation.y!==yaw||mesh.scale.x!==sx){
-          mesh.position.set(n.x,y,n.z);mesh.rotation.y=yaw;mesh.scale.set(sx,h,1);
-          mesh.visible=visible;R.shadowMap.needsUpdate=true;
-        }
-        mesh.material.opacity=s.opacity??1;
-        n.img.style.visibility='hidden';
-        continue;
-      }
-      npcPoint.set(n.x,Math.max(terrainY(n.x,n.z),sea),n.z).project(cam);
+      npcPoint.set(n.x,Math.max(terrainY(n.x,n.z),sea)-drop(n.x,n.z),n.z).project(cam);
       const x=(npcPoint.x+1)*innerWidth/2,y=(1-npcPoint.y)*innerHeight/2;
       const height=portraitHeight*Math.cos(pitch)*innerHeight/dist;
       const width=height*n.img.naturalWidth/n.img.naturalHeight;
       n.img.style.width=width+'px';n.img.style.height=height+'px';
       n.img.style.visibility='visible';n.img.style.opacity=s.opacity??1;
       const warmth=npcLamp(n);
-      const brightness=1-(visualNight??current?.[12]?.night??0)*.48+warmth*.61;
-      n.img.style.filter='brightness('+brightness.toFixed(3)+') sepia('+(warmth*.35).toFixed(3)+') contrast(1.07)';
-      n.img.style.transform='translate('+(x-width/2)+'px,'+(y-height)+'px) scaleX('+(s.facing==='W'?-1:1)+')';
+      // Lift shadow detail without washing out portraits under shop lights.
+      const night=visualNight??current?.[12]?.night??0;
+      const brightness=Math.min(1.08,1.04-night*.22+warmth*.26);
+      const tint=plate?.visible && warmth>.01?' sepia('+(warmth*.29).toFixed(2)+')':'';
+      n.img.style.filter='brightness('+brightness.toFixed(3)+') contrast(.95)'+tint;
+      n.img.style.zIndex=String(Math.round(y));
+      n.img.style.transform='translate('+(x-width/2)+'px,'+(y-height*(1-n.bottom))+'px) scaleX('+(s.facing==='W'?-1:1)+')';
     }
   }
   let actorReady=false, actorTime=0, lastWarp=-1;
+  // The game and shadow maps stay in flat coordinates. Only the colour pass
+  // rolls away, with a level area around the walker. Match ThreeProjection.
+  const bend={value:new T.Vector3()};
+  const bentMaterials=new WeakSet();
+  const rolling=()=>!window.tileEditor && current?.[20]==='curve' && current[19];
+  function drop(x,z){
+    if(!rolling())return 0;
+    const u=Math.max(0,Math.abs(x-px)-9),v=Math.max(0,Math.abs(z-pz)-9);
+    return .00085*u*u+.0015*v*v;
+  }
+  function bendMaterial(mat,anchor){
+    if(!mat||bentMaterials.has(mat))return;
+    bentMaterials.add(mat);
+    const compile=mat.onBeforeCompile,key=mat.customProgramCacheKey();
+    mat.customProgramCacheKey=()=>key+(anchor?'-rolling-frontage':'-rolling');
+    mat.onBeforeCompile=function(shader,renderer){
+      compile.call(this,shader,renderer);
+      const project='#include <project_vertex>';
+      const direct='gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);';
+      const standard=shader.vertexShader.includes(project);
+      if(!standard&&!shader.vertexShader.includes(direct))return;
+      shader.uniforms.streetBend=bend;
+      if(anchor){
+        shader.uniforms.frontageAnchor={value:anchor};
+        shader.vertexShader='uniform vec3 frontageAnchor;\n'+shader.vertexShader;
+      }
+      shader.vertexShader='uniform vec3 streetBend;\n'+shader.vertexShader.replace(standard?project:direct,
+        (standard?project:'vec4 mvPosition=modelViewMatrix*vec4(position,1.);')+`
+        vec2 streetXZ=(cameraPosition+mvPosition.xyz*mat3(viewMatrix)).xz;
+        ${anchor?`float rise=(modelMatrix*vec4(position,1.)).y-frontageAnchor.y;
+        streetXZ=mix(streetXZ,frontageAnchor.xz,smoothstep(0.,9.,rise));`:''}
+        vec2 deltaStreet=max(abs(streetXZ-streetBend.xy)-9.,vec2(0.));
+        mvPosition.xyz-=viewMatrix[1].xyz*(streetBend.z*dot(deltaStreet*deltaStreet,vec2(.00085,.0015)));
+        gl_Position=projectionMatrix*mvPosition;
+        `);
+    };
+    mat.needsUpdate=true;
+  }
+  function bindCurve(node){
+    if(!node.isMesh&&!node.isLine)return;
+    if(Array.isArray(node.material))node.material.forEach(bendMaterial);
+    else {
+      const parent=node.parent;
+      const anchor=parent?.parent===models&&placed[parent.userData.i]?.sceneBuilding?parent.position:null;
+      bendMaterial(node.material,anchor);
+    }
+  }
+  let district=null;
+  function syncDistrict(){
+    if(!district)return;
+    const visible=district.generated?!window.tileEditor:rolling();
+    if(district.group.visible===visible)return;
+    district.group.visible=visible;
+    window.streetDistrict=visible?district:null;
+    R.shadowMap.needsUpdate=true;
+    reportLayout();
+  }
   const orbitFocus=new T.Vector3();
   function orbitTarget(){
     const mix=current[14]||0;
-    target.set(px*(1-mix),(terrainY(px,pz)+4.6)*(1-mix)+18*mix,pz*(1-mix));
+    if(rolling()){
+      target.set(px,9,pz-10);
+    }else if(plate?.visible){
+      // Keep the street framed within the painting centred on the plate.
+      const limit=Math.max(0,X-1-dist*.5*innerWidth/innerHeight);
+      const halfDepth=dist*.5/Math.sin(pitch);
+      const travel=Math.max(0,plate.geometry.parameters.height/2-1-halfDepth);
+      target.set(clamp(px,-limit,limit),2.1,clamp(pz-halfDepth*.44,plate.position.z-travel,plate.position.z+travel));
+    }else if(current[19]===true && Array.isArray(current[8]))target.set(...current[8]);
+    else target.set(px*(1-mix),(terrainY(px,pz)+4.6)*(1-mix)+18*mix,pz*(1-mix));
     orbitFocus.set(target.x,terrainY(target.x,target.z)+4.6,target.z);
   }
   function camera() {
@@ -245,6 +315,7 @@
     if(spawn){
       if(drive)resetChase();
       px=(u-.5)*X*1.8; pz=(v-.5)*Z*1.6;
+      if(plate?.visible)pz=clamp(pz,-20,44);
       actorReady=!!drive;lastWarp=current[10];pendingReport=!!drive;
       if(drive)moveActor(0,drive);
       R.shadowMap.needsUpdate=true;
@@ -353,6 +424,7 @@
   }
   function pedestrians(dt,elapsed,moving){
     const spec=current?.[17];
+    if(spec?.paused){crowdElapsed=0;return}
     if(!buildingsReady||!spec||!window.YoranCrowd||
        (!(spec.count&&spec.types?.length)&&!placed.some(o=>o.streetCall&&!o.closed))){
       if(crowd)resetCrowd();
@@ -371,7 +443,7 @@
       });
       let lastStaff='[]';
       crowd=window.YoranCrowd.create(T,S,npcLayer,{
-        width,depth,doors,portraitHeight,
+        width,depth,doors,portraitHeight,actorScale:traveller.scale.y,
         // Reuse the scene portrait pipeline (including its light and shadow
         // handling) without adding a second actor to scene presence.
         syncStaff(list){
@@ -387,6 +459,8 @@
           }
         },
         staffReady:id=>staffSprites.get(id)?.ready,
+        streetLight:(rolling()||plate?.visible)?()=>.40-(plate?.visible ? .09 : .28)*(visualNight??0):null,
+        projectedDrop:drop,
         height:(x,z)=>Math.max(sea,terrainY(x,z)),
         free:(x,z)=>!blocked(x,z)&&(city||!water.visible||terrainY(x,z)>=sea-.06),
       });
@@ -405,11 +479,48 @@
       R.shadowMap.needsUpdate=true;lastCrowdShadow=now;
     }
   }
+  let room202=null,roomLoading=false,indoors=false,atRoomExit=false;
+  function syncRoom(requested){
+    if(indoors===requested)return;
+    indoors=requested;
+    atRoomExit=false;
+    npcLayer.style.display=indoors?'none':'block';
+    actorTime=0;
+    if(!indoors){
+      room202?.leave();
+      cameraDirty=true;
+      pendingReport=true;
+    }else if(room202){
+      room202.reset();
+    }else if(!roomLoading){
+      roomLoading=true;
+      window.createRoom202(T,decode,createWalkerRig).then(room=>{
+        room202=room;
+        room.reset();
+      }).catch(error=>{
+        console.error('202 apartment unavailable',error);
+        if(indoors)send({layout:{room202Failed:true}});
+      }).finally(()=>{roomLoading=false});
+    }
+  }
   function tick(t){
     scheduled=false;
     if(!active||window.tileEditor)return;
     const drive=current?.[9];
     const dt=actorTime ? Math.min(.08,(t-actorTime)*.001) : 0;
+    if(indoors){
+      actorTime=t;
+      if(room202&&!document.hidden){
+        advanceEnvironment(dt);
+        room202.render(R,dt,drive,current[21],current[12],visualNight,t,lightning(t));
+        if(atRoomExit!==room202.atExit){
+          atRoomExit=room202.atExit;
+          send({layout:{room202Exit:atRoomExit}});
+        }
+      }
+      schedule();
+      return;
+    }
     const walking=drive && (drive[0]||drive[1]);
     if((cameraDirty||walking||(drive&&trackT)||t-last>=32)&&!document.hidden){
       if(walking||cameraDirty){
@@ -446,7 +557,7 @@
       voiceWave(t);
       advanceEnvironment(dt);
       updateShopLights();pedestrians(dt,frameElapsed,interacting);drawNpcs(dt);
-      if(storm && Math.sin(t*.0009)> .996){
+      if(lightning(t)){
         const intensity=sky.intensity;sky.intensity=intensity+1.8;drawScene(cam);sky.intensity=intensity;
       }else drawScene(cam);
       shopHighlight();
@@ -462,7 +573,8 @@
     const period=night>.75?2:night>.25?1:0;
     const p=night*2,a=Math.min(1,Math.floor(p)),f=p-a;
     const mix=values=>values[a]+(values[a+1]-values[a])*f;
-    lighting=[period,225,mix([46,24,34]),mix(presets.map(v=>v[2])),mix([15,35,75]),night];
+    // Side light keeps the tall shop row from shading the whole pavement.
+    lighting=[period,window.paintedStreet?253:225,mix([46,24,34]),mix(presets.map(v=>v[2])),mix([15,35,75]),night];
     lights();
     R.shadowMap.needsUpdate=true;mirrorKey='';
   }
@@ -473,6 +585,7 @@
     visualNight=t===1?nightGoal:nightFrom+(nightGoal-nightFrom)*e;
     applyEnvironmentNight(visualNight);
   }
+  function lightning(t){return storm && Math.sin(t*.0009)>.996}
   function environment(spec){
     if(!spec)return;
     const key=JSON.stringify(spec);
@@ -638,24 +751,26 @@
   }
   function updateShopLights(){
     const candidates=[];
+    const painted=plate?.visible;
     lampWeights.clear();
     let lightingChanged=false;
     for(const o of placed){
       if(!o.sceneBuilding)continue;
-      const lit=!!(shopStrength(o)&&shopWindowMap(assets[o.id]));
+      const lit=painted ? !!(paintedDoors[o.buildingSceneId] && !o.closed && visualNight)
+                        : !!(shopStrength(o)&&shopWindowMap(assets[o.id]));
       if(o.windowLit!==lit){o.windowLit=lit;lightingChanged=true}
       if(!lit)continue;
       const a=(o.rot||0)*Math.PI/2,s=Math.sin(a),c=Math.cos(a);
       const distance=Math.hypot(px-o.x-s*7,pz-o.z-c*7);
-      if(distance<34)candidates.push({o,s,c,distance});
+      if(painted||distance<34)candidates.push({o,s,c,distance});
     }
     // Report changes in actual window illumination without resetting the crowd.
     if(lightingChanged&&lastLayout&&!window.tileEditor){
       lastLayout.buildings=placed.filter(o=>o.sceneBuilding).map(buildingWorldLayout);
       send({layout:lastLayout});
     }
-    candidates.sort((a,b)=>a.distance-b.distance);
-    const count=Math.min(highDefinition?2:1,candidates.length);
+    if(!painted)candidates.sort((a,b)=>a.distance-b.distance);
+    const count=Math.min(painted?3:highDefinition?2:1,candidates.length);
     while(shopLamps.length<count)shopLamps.push(makeLamp());
     for(let i=0;i<shopLamps.length;i++){
       const lamp=shopLamps[i],next=i<count?candidates[i]:null;
@@ -664,6 +779,19 @@
       }
       if(!next)continue;
       const {o,s,c,distance}=next;
+      // The painted street uses a different world scale. Keep lighting on the
+      // moving actors without allocating additional shadow maps for the plate.
+      lamp.castShadow=!painted;
+      lamp.distance=painted?109:32;
+      lamp.angle=painted?1.12:1.01;
+      lamp.penumbra=painted ? .93 : .68;
+      lamp.color.setHex(painted?paintedDoors[o.buildingSceneId].color:0xffc17b);
+      if(painted){
+        lamp.position.set(o.x,46,-19);
+        lamp.target.position.set(o.x,0,14);
+        lamp.intensity=6800*visualNight;
+        continue;
+      }
       const blend=smooth(clamp((34-distance)/13));
       lampWeights.set(o,blend);
       const y=terrainY(o.x,o.z);
@@ -674,7 +802,7 @@
   }
   function removeNpcShadow(n){
     if(!n.caster)return;
-    n.shadowChecked=false;n.billboard=false;
+    n.shadowChecked=false;
     S.remove(n.caster);
     n.caster.geometry.dispose();
     n.caster.material.map?.dispose();
@@ -687,43 +815,22 @@
     const canvas=document.createElement('canvas');
     canvas.height=256;canvas.width=Math.max(1,Math.min(256,Math.round(256*n.img.naturalWidth/n.img.naturalHeight)));
     const ctx=canvas.getContext('2d');
-    let alpha=false;
+    // Display the original image in screen space. Only its shadow uses a small mask.
+    n.bottom=0;
+    let pixels;
     try{
       ctx.drawImage(n.img,0,0,canvas.width,256);
-      const data=ctx.getImageData(0,0,canvas.width,256).data;
-      for(let i=3;i<data.length;i+=4)if(data[i]<64){alpha=true;break}
-    }catch{}
-    if(alpha){
-      // Ignore isolated alpha specks below the soles. Keep full source resolution.
-      const pixels=ctx.getImageData(0,0,canvas.width,256).data;
-      let bottom=255;
-      for(;bottom>=0;bottom--){
-        let count=0;
-        for(let x=0;x<canvas.width;x++)
-          if(pixels[(bottom*canvas.width+x)*4+3]>=96)count++;
-        if(count>=Math.max(2,canvas.width*.012))break;
-      }
-      if(bottom>=0){
-        n.bottom=(255-bottom)/256;
-        const map=new T.Texture(n.img);
-        map.colorSpace=T.SRGBColorSpace;map.needsUpdate=true;
-        const material=new T.MeshStandardMaterial({map,roughness:1,alphaTest:.35,
-          transparent:true,side:T.DoubleSide});
-        // Sample a slightly finer mip for small faces. Keep lighting, depth and shadows.
-        material.onBeforeCompile=shader=>{
-          const detail=T.ShaderChunk.map_fragment.replace(
-            'texture2D( map, vMapUv )','texture2D( map, vMapUv, -0.45 )');
-          shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
-            detail+'\ndiffuseColor.rgb=max(vec3(0.),(diffuseColor.rgb-0.18)*1.06+0.18);');
-        };
-        const mesh=new T.Mesh(new T.PlaneGeometry(1,1),material);
-        mesh.castShadow=mesh.receiveShadow=true;
-        S.add(mesh);n.caster=mesh;n.billboard=true;
-        R.shadowMap.needsUpdate=true;
-        return;
-      }
+      pixels=ctx.getImageData(0,0,canvas.width,256).data;
+    }catch{
+      canvas.width=96;
     }
-    {
+    if(pixels&&pixels.some((v,i)=>i%4===3&&v<64)){
+      for(let y=255;y>=0;y--){
+        let count=0;
+        for(let x=0;x<canvas.width;x++)if(pixels[(y*canvas.width+x)*4+3]>=96)count++;
+        if(count>=Math.max(2,canvas.width*.012)){n.bottom=(255-y)/256;break}
+      }
+    }else{
       // Opaque portraits or CDN restrictions: fall back to a human silhouette.
       canvas.width=96;
       ctx.fillStyle='#fff';
@@ -743,12 +850,17 @@
     for(const lamp of shopLamps){
       if(!lamp.visible)continue;
       const x=n.x-lamp.position.x,z=n.z-lamp.position.z;
+      if(plate?.visible){
+        const falloff=1-clamp(Math.hypot(x/64,(z-17)/68));
+        illumination+=smooth(falloff)*(visualNight||0);
+        continue;
+      }
       const forward=(x*(lamp.target.position.x-lamp.position.x)+z*(lamp.target.position.z-lamp.position.z))/7.75;
       const distance=Math.hypot(x,z,7);
       const cosine=(forward*7.75+7*11.5)/(distance*Math.hypot(7.75,11.5));
       illumination+=smooth(clamp((cosine-Math.cos(lamp.angle))/.4))*lamp.intensity/(distance*distance*4);
     }
-    const enabled=illumination>.01&&(n.spec.opacity??1)>.1&&!window.tileEditor;
+    const enabled=(n.spec.opacity??1)>.1&&!window.tileEditor;
     if(enabled&&!n.caster)makeNpcShadow(n);
     const mesh=n.caster;
     if(mesh){
@@ -756,10 +868,10 @@
       mesh.visible=enabled;
       if(enabled){
         const h=portraitHeight,w=h*mesh.material.map.image.width/256;
-        const y=Math.max(terrainY(n.x,n.z),sea)+h/2;
+        const y=Math.max(terrainY(n.x,n.z),sea)+h*(.5-n.bottom);
         const sx=n.spec.facing==='W'?-w:w;
-        if(Math.hypot(mesh.position.x-n.x,mesh.position.z-n.z,mesh.position.y-y)>.025||mesh.scale.x!==sx){
-          mesh.position.set(n.x,y,n.z);mesh.scale.set(sx,h,1);
+        if(Math.hypot(mesh.position.x-n.x,mesh.position.z-n.z,mesh.position.y-y)>.025||mesh.scale.x!==sx||mesh.rotation.y!==yaw){
+          mesh.position.set(n.x,y,n.z);mesh.rotation.y=yaw;mesh.scale.set(sx,h,1);
           R.shadowMap.needsUpdate=true;
         }
       }
@@ -871,10 +983,97 @@
   renderPlaced=function(){originalRenderPlaced();rebuildContactShadows();shopHighlight();reportLayout()};
   const originalSculpt=sculptMap;
   sculptMap=function(){voiceKey="";originalSculpt();rebuildContactShadows();reportLayout()};
+  // Door centres and lit storefronts in source pixels from the left edge of the Asagaya painting.
+  const streetPixelsPerUnit=4;
+  let terrainHalfWidth;
+  const paintedDoors=window.asagayaShops;
+  let plate=null;
+  const originalShops=new Map();
+  let lightKey=null;
+  function lightPlate(){
+    const mat=plate.material,night=visualNight||0;
+    mat.color.setRGB(1-.61*night,1-.62*night,1-.64*night);
+    mat.emissiveIntensity=night;
+    if(!night)return;
+    const open=placed.filter(o=>!o.closed&&o.buildingSceneId in paintedDoors)
+      .map(o=>o.buildingSceneId);
+    const key=open.join();
+    if(lightKey===key)return;
+    window.paintAsagayaLights(mat.emissiveMap.image,mat.map.image,open);
+    mat.emissiveMap.needsUpdate=true;
+    lightKey=key;
+  }
+  async function prepareStreet(){
+    const [facade,apartment]=await Promise.all([
+      decode('asagaya-facade.jpg'),decode('asagaya-202.png')
+    ]);
+    const image=window.composeAsagayaStreet(facade,apartment);
+    const texture=new T.Texture(image);
+    texture.colorSpace=T.SRGBColorSpace;
+    texture.needsUpdate=true;
+    plate=new T.Mesh(new T.PlaneGeometry(image.width/streetPixelsPerUnit,image.height*2/streetPixelsPerUnit),new T.MeshStandardMaterial({map:texture,roughness:1,fog:false}));
+    const lights=document.createElement('canvas');
+    lights.width=image.width;lights.height=image.height;
+    plate.material.emissiveMap=new T.CanvasTexture(lights);
+    plate.material.emissive.set(0xffffff);
+    plate.rotation.x=-Math.PI/2;
+    // At 30 degrees the 526px threshold meets the walkable lane at z = -20.
+    plate.position.set(0,2.1,-102);
+    plate.visible=false;plate.receiveShadow=true;
+    S.add(plate);
+    for(const o of placed)originalShops.set(o,{x:o.x,z:o.z,rot:o.rot,w:o.w,depth:o.depth,matrixPlacement:o.matrixPlacement});
+  }
+  function displayStreet(enabled){
+    if(!plate||plate.visible===enabled)return;
+    // Keep the player at the same normalized position when toggling the editor.
+    if(enabled)terrainHalfWidth=X;
+    const halfWidth=enabled?plate.geometry.parameters.width/2:terrainHalfWidth;
+    px*=halfWidth/X;
+    X=halfWidth;
+    plate.visible=window.paintedStreet=enabled;
+    traveller.scale.setScalar(enabled?3.1:1);
+    portraitHeight=8.9*1.05*1.38*traveller.scale.y;
+    for(const [shop,original] of originalShops){
+      const u=paintedDoors[shop.buildingSceneId]?.door;
+      if(u==null)continue;
+      Object.assign(shop,enabled?{x:u/streetPixelsPerUnit-X,z:-21,rot:0,w:15,depth:190,matrixPlacement:true}:original);
+    }
+    if(enabled){
+      pz=clamp(pz,-19,42);
+      pendingReport=true;
+    }
+    R.shadowMap.needsUpdate=true;
+    reportLayout();
+  }
+  const drawOriginal=drawScene;
+  drawScene=function(camera){
+    if(rolling()){
+      district?.update?.(visualNight??0);
+      bend.value.set(px,pz,1);
+      S.traverseVisible(bindCurve);
+    }else if(bend.value.z)bend.value.z=0;
+    const showWalker=traveller.visible;
+    if(playerSprites.get('player')?.ready&&!window.tileEditor)traveller.visible=false;
+    try{return drawStreet(camera)}finally{traveller.visible=showWalker}
+  };
+  function drawStreet(camera){
+    if(!plate?.visible)return drawOriginal(camera);
+    lightPlate();
+    const hidden=[land,models,imports,contactShadows,wall,water,drifters,...batches,...crowns].filter(m=>m.visible);
+    for(const m of hidden)m.visible=false;
+    const ambient=sky.intensity,edge=rim.intensity,night=visualNight||0;
+    sky.intensity+=.56*night;
+    rim.intensity+=1.32*night;
+    try{drawOriginal(camera)}finally{
+      sky.intensity=ambient;
+      rim.intensity=edge;
+      for(const m of hidden)m.visible=true;
+    }
+  };
   let npcKey="";
   function update(args,force=false){
     const followLocal=actorReady && args[9] && args[10]===lastWarp;
-    const refresh=!followLocal || args[2]!==current[2] || args[3]!==current[3] || args[7]!==current[7] || args[13]!==current[13] || args[14]!==current[14];
+    const refresh=!followLocal || args[20]!==current[20] || args[19]!==current[19] || args[2]!==current[2] || args[3]!==current[3] || args[7]!==current[7] || args[13]!==current[13] || args[14]!==current[14];
     cameraDirty ||= refresh;
     if(!current || args[15]!==current[15]){
       const name=args[15]||'';
@@ -885,12 +1084,19 @@
         /古镇|古城|寺庙|江湖|仙山|宗门|古寺|pagoda/i.test(name)?'pagoda':
         /都市|市区|商业街|市中心|高楼|购物中心|写字楼|downtown|city/i.test(name)?'city':'nature';
     }
+    window.tileStreetBoard=args[19]===true && args[20]!=='curve';
     current=args;
+    displayStreet(window.tileStreetBoard&&!window.tileEditor);
+    if(!window.tileEditor)environment(args[12]);
+    syncRoom(!!(plate?.visible && args[21]));
+    if(indoors)return;
+    syncDistrict();
     syncBusiness();
+    const drive=args[9],url=drive?.[6];
+    if(url||playerSprites.size)syncNpcs(url?[{id:'player',url,u:args[0],v:args[1],facing:drive[7]}]:[],playerSprites);
     const nextNpcs=JSON.stringify(args[11]||[]);
     if(nextNpcs!==npcKey){npcKey=nextNpcs;syncNpcs(args[11])}
     setQuality(args[6]!==false);
-    if(!window.tileEditor)environment(args[12]);
     if(window.tileEditor)return;
     const key=args.slice(4,6).join(',');
     if(terrainMap&&key!==settings){
@@ -922,17 +1128,18 @@
     }
   },true);
   function edit(open){
-    if(open)resetCrowd();
+    if(open){syncRoom(false);resetCrowd()}
     if(!!window.tileEditor===open)return;
     actorReady=false;actorTime=0;
     window.tileEditor=open;
+    syncDistrict();
     npcLayer.style.display=open?'none':'block';
     done.style.display=open?'block':'none';
-    if(open)window.focus();
+    if(open){displayStreet(false);window.focus()}
     document.body.classList.toggle('play',!open);
     $('panel').hidden=!open;
     if(open){
-      for(const sprites of [npcSprites,staffSprites])for(const n of sprites.values())removeNpcShadow(n);
+      for(const sprites of [npcSprites,staffSprites,playerSprites])for(const n of sprites.values())removeNpcShadow(n);
       lampWeights.clear();
       for(const lamp of shopLamps)lamp.visible=false;
       R.shadowMap.needsUpdate=true;
@@ -943,7 +1150,68 @@
       update(current,true);reportLayout();schedule();
     }
   }
-  async function importBuildings(list,ground){
+  // Reuse the matte already extracted for the 3D facade. Only pass a small
+  // preview to Flutter once, never include image data in the world layout.
+  function streetMiniatures(){
+    const icons={};
+    const thumb=document.createElement('canvas');
+    thumb.width=thumb.height=192;
+    const ctx=thumb.getContext('2d',{willReadFrequently:true});
+    for(const shop of placed){
+      if(!shop.sceneBuilding||!shop.buildingSceneId)continue;
+      const asset=assets[shop.id],src=asset?.texture.image;
+      if(!src?.width)continue;
+      ctx.clearRect(0,0,192,192);
+      ctx.save();
+      // Oblique projection of a square, with shallow visible stone edges.
+      ctx.setTransform(1,.13,-.32,.51,97,132);
+      ctx.fillStyle='#6e7667';
+      ctx.shadowColor='rgba(38,53,69,.32)';
+      ctx.shadowBlur=10;ctx.shadowOffsetY=6;
+      ctx.fillRect(-61,-44,128,128);
+      ctx.shadowColor='transparent';
+      ctx.fillStyle='#a9a38b';ctx.fillRect(-64,-50,128,128);
+      const sx=clamp(shop.x/(2*X)+.5,.16,.84)-.16;
+      ctx.drawImage(baseImage,sx*baseImage.width,0,.32*baseImage.width,baseImage.height,-64,-64,128,128);
+      ctx.restore();
+      const scale=Math.min(113/src.width,122/src.height);
+      const w=Math.round(src.width*scale),h=Math.round(src.height*scale);
+      const box=[Math.round(98-w/2),136-h,w,h];
+      ctx.save();
+      ctx.translate(0,-13);ctx.transform(1,.13,0,1,0,0);
+      ctx.shadowColor='rgba(25,38,49,.38)';ctx.shadowOffsetX=6;ctx.shadowOffsetY=4;ctx.shadowBlur=5;
+      ctx.drawImage(src,...box);
+      ctx.restore();
+      const day=thumb.toDataURL().split(',')[1];
+      // Bake night lighting once, using the same window mask as the full street.
+      const frame=ctx.getImageData(0,0,192,192),data=frame.data;
+      for(let i=0;i<data.length;i+=4){
+        data[i]*=.42;data[i+1]*=.54;data[i+2]*=.77;
+      }
+      ctx.putImageData(frame,0,0);
+      const glass=shopWindowMap(asset)?.image;
+      if(glass){
+        const mask=glass.getContext('2d').getImageData(0,0,glass.width,glass.height);
+        const pixels=mask.data;
+        for(let i=0;i<pixels.length;i+=4){
+          pixels[i+3]=Math.min(204,(pixels[i]+pixels[i+1])*1.5);
+          pixels[i]=255;pixels[i+1]=186;pixels[i+2]=84;
+        }
+        const glow=document.createElement('canvas');
+        glow.width=glass.width;glow.height=glass.height;
+        glow.getContext('2d').putImageData(mask,0,0);
+        ctx.save();
+        ctx.setTransform(1,.13,0,1,0,-13);
+        ctx.shadowBlur=8;ctx.shadowColor='#ffad46';
+        ctx.drawImage(glow,...box);
+        ctx.restore();
+      }
+      icons[shop.buildingSceneId]={day,night:thumb.toDataURL().split(',')[1]};
+    }
+    return icons;
+  }
+  async function importBuildings(list,ground,linear){
+    const aprons=[];
     // Use Tile's whole-image cutout and editable photo-building assets.
     for(const entry of list.slice(0,7)){
       let url;
@@ -953,13 +1221,25 @@
         if(!response.ok)throw Error('Building HTTP '+response.status);
         url=URL.createObjectURL(await response.blob());
         if(terrainMap?.img!==ground || window.tileEditor)return;
-        await openSheet(url,true);
-        if(terrainMap?.img!==ground || window.tileEditor)return;
-        changeCut('whole');
-        if(buildingMatteResult?.status==='rejected')throw Error(buildingMatteResult.reason);
-        if(!parts.length)throw Error('Empty building');
-        const asset={...makeAsset(parts[0].img),photo:true,autoRoof:true,keepContour:true,backgroundRemoval:buildingMatteResult?.metadata};
-        parts=[];sourcePic=null;
+        let split,asset;
+        if(entry.forecourt?.atlas){
+          const image=await decode(url);
+          if(terrainMap?.img!==ground || window.tileEditor)return;
+          split=window.YoranFrontage.readAtlas(image,entry.forecourt.atlas);
+          asset=makeAsset(split.face);
+          asset.backgroundRemoval=split.metadata;
+        }else{
+          await openSheet(url,true,entry.forecourt?.version===1);
+          if(terrainMap?.img!==ground || window.tileEditor)return;
+          changeCut('whole');
+          if(buildingMatteResult?.status==='rejected')throw Error(buildingMatteResult.reason);
+          if(!parts.length)throw Error('Empty building');
+          split=entry.forecourt?.version===1?window.YoranFrontage.split(parts[0].img):null;
+          asset=makeAsset(split?.face??parts[0].img);
+          asset.backgroundRemoval=buildingMatteResult?.metadata;
+          parts=[];sourcePic=null;
+        }
+        Object.assign(asset,{forecourt:!!split,photo:true,autoRoof:true,keepContour:true});
         const id=assets.push(asset)-1;
         // The playable range is the inner 80% of the texture.
         const m=entry.placement;
@@ -969,24 +1249,35 @@
         const north=entry.facing==='N'||entry.rotation===2;
         const front=matrixPlacement?(north?m.top:m.top+m.depth):north?Math.min(.74,Math.max(.60,entry.v)):Math.min(.25,Math.max(.12,entry.v));
         const z=(front-.5)*Z*1.6;
-        // Match manual photo placement. Keep the reserved depth on planned maps.
-        const w=defaultBuildingWidth(asset);
-        const depth=matrixPlacement ? 100*m.depth*Z*1.6/w : 54;
+        // Share one depth across model, ground shadow, pathfinding and hit tests.
+        const w=matrixPlacement?Math.min(defaultBuildingWidth(asset),m.width*X*1.8*.97):defaultBuildingWidth(asset);
+        const reserved=matrixPlacement ? 100*m.depth*Z*1.6/w : 54;
+        const depth=linear?window.YoranFrontage.streetDepth(w,reserved):reserved;
         placed.push({id,sceneObjectId:entry.id,buildingSceneId:entry.building_scene_id,
-          name:entry.name,sceneBuilding:true,matrixPlacement:!!matrixPlacement,rot:north?2:0,
+          name:entry.name,forecourt:!!split,sceneBuilding:true,matrixPlacement:!!matrixPlacement,rot:north?2:0,
           x:matrixPlacement?(m.left+m.width/2-.5)*X*1.8:(entry.u-.5)*X*1.8,z,
           w,depth,photo:true,autoRoof:true,keepContour:true,cw:asset.foot,cd:depth,lit:36});
+        if(split)aprons.push({shop:placed.at(-1),apron:split.apron,props:split.props,paving:split.paving});
         renderAssets();renderPlaced();R.shadowMap.needsUpdate=true;
       }catch(error){console.warn('Tile building unavailable',entry?.id,error)}
       finally{if(url)URL.revokeObjectURL(url)}
     }
+    if(aprons.length && current[20]!==true){
+      window.YoranFrontage.blend(T,land.material,aprons.filter(f=>f.apron),X,Z);
+      flora();
+    }
+    return aprons;
   }
   window.tile={
     append:chunk=>{chunks.push(chunk)},
-    start:async (args,buildings=[])=>{
+    start:async (args,buildings=[],street=null)=>{
       try{
         document.body.classList.add('play');$('panel').hidden=true;
         const src='data:image/png;base64,'+chunks.join('');chunks=[];
+        const linear=street?.version===1 || (!street && typeof args[19]==='boolean');
+        if(linear && Array.isArray(buildings))buildings=window.YoranFrontage.upperRow(buildings);
+        window.tileShopVerge=Array.isArray(buildings)&&(typeof args[19]==='boolean'||(street?.version===1&&buildings.length>0))
+          ?buildings.filter(b=>b.v<.5).map(b=>b.u):null;
         await loadGround(src);
         if(!terrainMap||terrainMap.img.src!==src)throw Error('Ground load failed');
         baseImage=terrainMap.img;
@@ -997,19 +1288,44 @@
         displayGrades();
         changeCamera(Number.isFinite(args[13])?2:1);setQuality(args[6]!==false);onresize();
         update(args,true);sourceReady=true;active=true;schedule();
-        if(Array.isArray(buildings))await importBuildings(buildings,terrainMap.img);
+        const painted=args[20]===true && !street;
+        const fronts=Array.isArray(buildings)?await importBuildings(buildings,terrainMap.img,linear):[];
         syncBusiness();shopHighlight();updateShopLights();
+        if(painted){
+          try{await prepareStreet();displayStreet(window.tileStreetBoard);update(args,true)}
+          catch(e){console.warn('Asagaya plate unavailable',e)}
+        }
+        if(street?.version===1){
+          try{
+            const spawn={x:((street.spawn?.u??args[0])-.5)*X*1.8,z:((street.spawn?.v??args[1])-.5)*Z*1.6};
+            district=await window.YoranFrontage.furniture(T,street,{X,Z,shops:placed,spawn});
+            if(district)district.generated=true;
+          }catch(error){console.warn('Street furniture unavailable',error)}
+        }else if(!painted && args[20] && window.AsagayaStreet){
+          const sheet=await decode('asagaya-props.png').catch(()=>null);
+          district=window.AsagayaStreet.create(T,terrainY,placed,sheet,buildingWhiteMatte);
+        }
+        if(!painted && fronts?.some(f=>f.props?.length||f.paving?.steps))district=window.YoranFrontage.addProps(T,district,fronts);
+        if(district){
+          district.group.visible=false;
+          S.add(district.group);
+          syncDistrict();
+        }
         buildingsReady=true;
         const deadline=performance.now()+40000;
         while([...npcSprites.values()].some(n=>!n.settled) && performance.now()<deadline)
           await new Promise(resolve=>setTimeout(resolve,50));
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         drawNpcs(0);drawScene(cam);
-        send({layout:{sceneReady:true}});
+        const layout={sceneReady:true};
+        if(typeof args[19]==='boolean' && !args[20]){
+          try{layout.shopArt=streetMiniatures()}catch(e){console.warn('Shop preview unavailable',e)}
+        }
+        send({layout});
       }catch(e){send({error:String(e)})}
     },
     update,edit,
-    resume:()=>{if(!active){active=true;schedule()}},
+    resume:()=>{if(!active){active=true;room202?.invalidate();schedule()}},
     pause:()=>{if(window.tileEditor)edit(false);active=false;actorReady=false;actorTime=0}
   };
   return true;

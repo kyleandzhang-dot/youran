@@ -53,6 +53,65 @@ class _Settings extends ChangeNotifier implements NovelSettingsService {
 }
 
 void main() {
+  test('Landscape entry clears the joystick and fits short phones', () {
+    for (final size in [const Size(568, 320), const Size(844, 390)]) {
+      final viewport = NovelViewportMetrics.fromMediaQuery(MediaQueryData(size: size));
+      final bottom = size.height - (size.width == 844 ? 21.0 : 0.0);
+      final joystickTop = bottom - viewport.joystickBottom - NovelViewportMetrics.joystickSize;
+      final entryBottom = bottom - viewport.landscapeEntryBottom;
+      expect(joystickTop - entryBottom, closeTo(12, .01));
+      expect(entryBottom - 52, greaterThan(viewport.topHudHeight));
+    }
+  });
+
+  testWidgets('Portrait controls and story text share a centered layout', (tester) async {
+    const size = Size(390, 844);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final portrait = NovelViewportMetrics.fromMediaQuery(const MediaQueryData(size: size));
+    expect(portrait.joystickLeft + NovelViewportMetrics.joystickSize / 2, 195);
+    final wide = NovelViewportMetrics.fromMediaQuery(const MediaQueryData(size: Size(844, 390)));
+    expect(wide.joystickLeft, 84);
+    expect(wide.readingInset, 0);
+    final controller = NovelGameController(
+      scenarioId: '1', sessionId: '1', backend: _Backend(), socket: _Socket(),
+      bgm: _Bgm(), settings: _Settings(),
+    )..isInitialized = true
+     ..sentences = const [NovelSentence(text: '海面很平静。')];
+    final input = TextEditingController();
+    final focus = FocusNode();
+    for (final exploring in [false, true]) {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(14, 47, 14, 34),
+        child: NovelDialogPanel(
+          controller: controller, textController: input, focusNode: focus,
+          isExploring: exploring, active: !exploring,
+          onSend: (_) {}, onContinue: () {}, onForceContinue: () {},
+          onOpenChoices: () {}, onOpenInventory: () {}, onOpenCharacters: () {},
+          onOpenJourney: () {}, onRevert: () {},
+        ),
+      ))));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final bar = tester.getRect(find.byType(NovelInputBar));
+      expect(bar.center.dx, closeTo(195, .5));
+      if (exploring) {
+        expect(bar.top, greaterThan(size.height - 34 - portrait.joystickBottom));
+      } else {
+        final prose = find.text('海面很平静。', findRichText: true);
+        expect(tester.getBottomLeft(prose.first).dy, lessThan(bar.top - 24));
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 350));
+    controller.tts.dispose();
+    controller.dispose();
+    input.dispose();
+    focus.dispose();
+  });
+
   for (final landscape in [false, true]) {
     testWidgets(
       landscape

@@ -41,3 +41,15 @@ test('both automatic scene import and editor upload use the guarded matte',()=>{
  const bridge=fs.readFileSync(require.resolve('../assets/tile/bridge.js'),'utf8');
  assert(bridge.includes("buildingMatteResult?.status==='rejected'"));
 });
+test('prop sheets allow sparse silhouettes and keep enclosed white enamel',()=>{
+ const im={width:64,height:64,data:new Uint8ClampedArray(64*64*4).fill(255)};
+ for(let y=6;y<58;y++)pixel(im,6,y,50,51,52);
+ for(let y=30;y<=43;y++)for(let x=39;x<=50;x++)
+   if(x===39||x===50||y===30||y===43)pixel(im,x,y,31,32,33);
+ assert.equal(matte(im).status,'rejected');
+ const result=matte(im,true);
+ assert.equal(result.status,'applied');
+ assert.equal(p(result.data,16,26)[3],0);
+ assert.equal(p(result.data,6,27)[3],255);
+ assert.equal(p(result.data,43,36)[3],255);
+});

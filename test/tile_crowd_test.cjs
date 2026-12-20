@@ -202,3 +202,21 @@ test('shoppers never walk into a closed shop',()=>{
   }
   c.dispose();
 });
+
+test('pausing preserves pedestrians and discards elapsed time before resume',()=>{
+  const source=read('bridge.js');
+  const step=source.slice(source.indexOf('  function pedestrians('),source.indexOf('  function tick(t){'));
+  const spec={key:'street',paused:true,count:1,types:['visitor']};
+  const frames=[];
+  const scene={
+    current:{17:spec},buildingsReady:true,window:{YoranCrowd:C},crowdKey:spec.key,
+    crowd:{count:1,tick:dt=>frames.push(dt)},crowdElapsed:.02,crowdCasting:false,
+    crowdBudget:()=>({interval:.03,cast:false}),px:0,pz:0,cam:{},npcSprites:new Map(),performance,
+  };
+  vm.runInNewContext(step,scene);
+  for(let i=0;i<100;i++)scene.pedestrians(.04,40,false);
+  assert.deepEqual(frames,[]);
+  spec.paused=false;
+  scene.pedestrians(.04,40,false);
+  assert.deepEqual(frames,[.04]);
+});

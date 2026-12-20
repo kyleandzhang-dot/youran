@@ -1,3 +1,5 @@
+import 'package:youran_ai/features/novel/novel_widgets.dart'
+    show NovelBottomArchiveBar;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_sheets.dart';
@@ -25,6 +27,11 @@ class InventoryController extends ChangeNotifier
   @override
   NovelInventoryData get inventory => NovelInventoryData(
     consumables: [
+      NovelInventoryItem.fromJson({
+        'item_type': 'enhance_stone',
+        'name': '玄石',
+        'quantity': 9990,
+      }),
       NovelInventoryItem.fromJson({
         'item_type': 'fate_card',
         'name': '命运石',
@@ -79,8 +86,118 @@ class InventoryController extends ChangeNotifier
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+class _FullBackpack extends InventoryController {
+  @override
+  NovelInventoryData get inventory => NovelInventoryData(
+    storyItems: List.generate(
+      30,
+      (i) => NovelInventoryItem.fromJson({
+        'id': 'key-$i',
+        'type': 'quest',
+        'name': '钥匙${i.toString().padLeft(2, '0')}',
+        'quantity': 1,
+      }),
+    ),
+  );
+}
+
+class _DecoratedInventory extends InventoryController {
+  @override
+  NovelCharacter get protagonist => const NovelCharacter(
+    id: 'hero',
+    name: '林远\u{1F1E8}\u{1F1F3}',
+    status: {
+      'skills': [
+        {'name': '\u2694\uFE0F剑术', 'description': '熟练度 7\u{1F44D}\u{1F3FD}'},
+      ],
+      'abilities': ['夜视\u{1F441}\uFE0F'],
+    },
+  );
+  @override
+  NovelInventoryData get inventory => NovelInventoryData(
+    storyItems: [
+      NovelInventoryItem.fromJson({
+        'id': 'test',
+        'type': 'quest',
+        'name': '\u{1F469}\u200D\u{1F4BB}旧钥匙',
+        'description': '1\uFE0F\u20E3公寓 103',
+      }),
+      NovelInventoryItem.fromJson({
+        'id': 'other',
+        'type': 'quest',
+        'name': '\u{1F511}',
+      }),
+    ],
+  );
+}
+
 void main() {
-  for (final size in [const Size(800, 600), const Size(393, 852)])
+  testWidgets(
+    'Inventory strips emoji clusters without losing ordinary digits',
+    (tester) async {
+      final controller = _DecoratedInventory();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: NovelInventoryTab(controller: controller)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final label in ['林远', '剑术', '熟练度 7', '夜视', '旧钥匙', '未命名物品']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await tester.tap(find.text('旧钥匙'));
+      await tester.pumpAndSettle();
+      expect(find.text('公寓 103'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Last row scrolls above the floating filters', (tester) async {
+    tester.view.physicalSize = const Size(740, 360);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = _FullBackpack();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              NovelInventoryTab(controller: controller),
+              Align(
+                alignment: Alignment.centerRight,
+                child: NovelBottomArchiveBar(
+                  selectedIndex: 3,
+                  onSelected: (_) {},
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('31'), findsOneWidget);
+    final dock = find.byKey(const ValueKey('inventory-filter-全部'));
+    final initial = tester.getCenter(dock);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -1200));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(dock), initial);
+    expect(
+      tester.getBottomLeft(find.text('钥匙29')).dy,
+      lessThan(tester.getTopLeft(dock).dy),
+    );
+    await tester.tap(find.byKey(const ValueKey('inventory-filter-装备')));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无装备'), findsOneWidget);
+    expect(find.byIcon(Icons.inventory_2_outlined), findsNothing);
+  });
+  for (final size in [
+    const Size(800, 600),
+    const Size(393, 852),
+    const Size(740, 360),
+  ])
     testWidgets(
       'Inventory filters, details, refresh and return stay visible at $size',
       (tester) async {
@@ -104,7 +221,9 @@ void main() {
         expect(find.text('玄石'), findsNothing);
         expect(find.text('3 种物品'), findsOneWidget);
         for (final tab in ['任务道具', '装备', '道具', '全部']) {
-          await tester.tap(find.text(tab).first);
+          final filter = find.byKey(ValueKey('inventory-filter-$tab'));
+          expect(tester.getCenter(filter).dy, greaterThan(size.height - 80));
+          await tester.tap(filter);
           await tester.pumpAndSettle();
           expect(
             find.text('矿泉水'),
@@ -126,24 +245,34 @@ void main() {
         await tester.tapAt(const Offset(10, 10));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byTooltip('刷新背包'));
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
         await tester.pumpAndSettle();
         expect(find.text('旧钥匙'), findsWidgets);
         expect(tester.takeException(), isNull);
         await tester.tap(find.text('外套').first);
         await tester.pumpAndSettle();
+        expect(find.text('玄石 ×9990'), findsOneWidget);
+        expect(
+          find.widgetWithText(OutlinedButton, '强化').hitTestable(),
+          findsOneWidget,
+        );
         final wear = find.widgetWithText(FilledButton, '穿戴');
         await tester.tap(wear);
         await tester.pumpAndSettle();
         expect(c.equipped, isTrue);
         expect(tester.takeException(), isNull);
         expect(find.text('旧钥匙'), findsWidgets);
+        expect(find.byTooltip('刷新背包'), findsNothing);
         c.failRefresh = true;
-        await tester.tap(find.byTooltip('刷新背包'));
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
         await tester.pumpAndSettle();
         expect(find.text('背包暂时无法刷新，已保留现有物品'), findsOneWidget);
         expect(find.text('旧钥匙'), findsWidgets);
         expect(tester.takeException(), isNull);
+        c.failRefresh = false;
+        await tester.tap(find.text('重试'));
+        await tester.pumpAndSettle();
+        expect(find.text('重试'), findsNothing);
         await tester.pumpWidget(const SizedBox());
         c.dispose();
       },

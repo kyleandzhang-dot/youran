@@ -274,20 +274,25 @@ class GameDrawer extends StatelessWidget {
       );
     }
 
-    return Drawer(
-      width: rightPane == null ? width : math.min(mediaSize.width - 48, 1560.0),
-      backgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
-      child: ClipRect(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-          child: Row(
-            children: [
-              content,
-              if (rightPane != null) Expanded(child: rightPane!),
-            ],
+    return AnimatedSize(
+      alignment: Alignment.centerLeft,
+      duration: const Duration(milliseconds: 230),
+      curve: Curves.easeOutCubic,
+      child: Drawer(
+        width: rightPane == null ? width : math.min(mediaSize.width - 48, 1560.0),
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+        child: ClipRect(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+            child: Row(
+              children: [
+                content,
+                if (rightPane != null) Expanded(child: rightPane!),
+              ],
+            ),
           ),
         ),
       ),
@@ -902,7 +907,7 @@ class _CreationProgressSlotState extends State<_CreationProgressSlot> {
   }
 }
 
-class _CreationProgressPanel extends StatefulWidget {
+class _CreationProgressPanel extends StatelessWidget {
   const _CreationProgressPanel({
     super.key,
     required this.progress,
@@ -915,117 +920,47 @@ class _CreationProgressPanel extends StatefulWidget {
   final bool hasError;
 
   @override
-  State<_CreationProgressPanel> createState() => _CreationProgressPanelState();
-}
-
-class _CreationProgressPanelState extends State<_CreationProgressPanel>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _glowController;
-  late final Animation<double> _glowAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _glowController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    )..repeat(reverse: true); 
-
-    _glowAnimation = Tween<double>(begin: 0.2, end: 0.7).animate(
-      CurvedAnimation(parent: _glowController, curve: Curves.easeInOut),
-    );
-  }
-
-  @override
-  void dispose() {
-    _glowController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 52,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: DreamTheme.ink.withOpacity(0.03),
-        border: Border.all(
-          color: widget.hasError 
-              ? const Color(0xFFE0554A).withOpacity(0.4) 
-              : DreamTheme.ink.withOpacity(0.08),
-          width: 1,
-        ),
-      ),
+    final percent = progress.clamp(0.0, 100.0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  widget.step,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: widget.hasError ? const Color(0xFFE0554A) : DreamTheme.text,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              if (!widget.hasError)
-                Text(
-                  '${widget.progress.round()}%',
-                  style: TextStyle(
-                    color: _drawerAccent,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    fontFamily: 'Courier',
-                  ),
-                ),
-            ],
-          ),
-          if (!widget.hasError) ...[
-            const SizedBox(height: 8),
-            ClipRect(
-              child: SizedBox(
-                height: 2.5, 
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ColoredBox(color: DreamTheme.ink.withOpacity(0.1)),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: AnimatedFractionallySizedBox(
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeOutCubic,
-                        widthFactor: (widget.progress / 100).clamp(0.0, 1.0),
-                        child: AnimatedBuilder(
-                          animation: _glowAnimation,
-                          builder: (context, child) {
-                            return Container(
-                              decoration: BoxDecoration(
-                                color: _drawerAccent,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: _drawerAccent.withOpacity(_glowAnimation.value),
-                                    blurRadius: 6,
-                                    spreadRadius: 0.5,
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
+          Row(children: [
+            Expanded(
+              child: Text(
+                step,
+                maxLines: hasError ? 2 : 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: hasError ? DreamTheme.error : DreamTheme.ink,
+                  fontSize: 13,
                 ),
               ),
             ),
-          ]
+            if (!hasError) ...[
+              const SizedBox(width: 8),
+              Text('${percent.round()}%', style: TextStyle(
+                color: DreamTheme.accent, fontSize: 12, fontWeight: FontWeight.w600,
+              )),
+            ],
+          ]),
+          if (!hasError) ...[
+            const SizedBox(height: 10),
+            TweenAnimationBuilder<double>(
+              tween: Tween(end: percent / 100),
+              duration: const Duration(milliseconds: 300),
+              builder: (_, value, _) => LinearProgressIndicator(
+                value: value,
+                minHeight: 3,
+                color: DreamTheme.accent,
+                backgroundColor: DreamTheme.line,
+                borderRadius: BorderRadius.circular(2),
+                semanticsLabel: '梦境生成进度',
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1176,7 +1111,7 @@ class _DrawerHeader extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 10),
-                        Icon(LucideIcons.gem, size: 11, color: _drawerMuted),
+                        Icon(LucideIcons.coins, size: compactLandscape ? 13 : 15, color: _drawerMuted, semanticLabel: '积分'),
                         const SizedBox(width: 3),
                         Text(
                           '$points',
@@ -2438,9 +2373,9 @@ class _DiscoverItem extends StatelessWidget {
                   style: TextStyle(
                     color: DreamTheme.text,
                     fontSize: wide ? 24 : font,
-                    fontFamily: wide ? 'WenJinMinchoP0' : null,
+                    letterSpacing: wide ? 1.1 : .45,
                     height: 1.28,
-                    fontWeight: wide ? FontWeight.w400 : FontWeight.w600,
+                    fontWeight: wide ? FontWeight.w700 : FontWeight.w600,
                   ),
                 ),
                 SizedBox(
@@ -4106,7 +4041,7 @@ class _LibraryPane extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontFamily: 'WenJinMinchoP0',
+                                  fontWeight: FontWeight.w700,
                                   fontSize: tight ? 22 : 29,
                                   letterSpacing: 1,
                                   color: DreamTheme.text,
@@ -4648,8 +4583,9 @@ class _WorldShowcaseCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontFamily: 'WenJinMinchoP0',
+                          fontWeight: FontWeight.w700,
                           fontSize: selected ? 28 : 21,
+                          letterSpacing: 1.1,
                           color: Colors.white,
                           height: 1.4,
                         ),

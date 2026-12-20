@@ -8,6 +8,7 @@ import 'package:youran_ai/features/novel/novel_settings_service.dart';
 import 'package:youran_ai/features/novel/novel_socket_service.dart';
 
 class _Backend implements NovelBackend {
+  JsonMap? contactGoal;
   int sleeps=0;
   int maps=0;
   @override Future<JsonMap> fetchSceneMap(String sessionId) async {
@@ -25,6 +26,7 @@ class _Backend implements NovelBackend {
       requestIdPresent=requestId != null;
     }
     return {
+      if (contactGoal != null) 'contact_goal': contactGoal,
       if (sleeps>0) 'pending_world_event':{'id':'wake-1','kind':'sleep_completed'},
       if (action=='sleep') 'npc_presence_changed':true,
       if (action=='sleep') 'npc_status':{'5':{'rest_until':'19:30','follow_id':'player'}},
@@ -55,6 +57,20 @@ NovelGameController create(_Backend backend) {
   return c;
 }
 void main() {
+  test('A missed rendezvous updates only the matching goal without starting a scene', () async {
+    final backend = _Backend();
+    final c = create(backend);
+    c.currentGoalNodeId = 'N03';
+    c.currentGoal = '帮廖志玲找水';
+    backend.contactGoal = {'node_id': 'N02', 'text': '过期目标'};
+    await c.syncWorldTick(active: true);
+    expect(c.currentGoal, '帮廖志玲找水');
+    backend.contactGoal = {'node_id': 'N03', 'text': '重新联系廖志玲'};
+    await c.syncWorldTick(active: true);
+    expect(c.currentGoal, '重新联系廖志玲');
+    expect(c.isGenerating, isFalse);
+    c.dispose();
+  });
   for(final ms in [2000,4999]) {
     testWidgets('Cancelling at ${ms}ms never sends a sleep settlement', (tester) async {
       final b=_Backend(); final c=create(b);

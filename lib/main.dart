@@ -3,6 +3,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show LicenseRegistry, LicenseEntryWithLineBreaks;
+import 'package:flutter/services.dart' show rootBundle;
 import 'dream_theme.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
@@ -112,6 +114,17 @@ Future<void> main() async {
     },
     appRunner: () async {
       WidgetsFlutterBinding.ensureInitialized();
+      LicenseRegistry.addLicense(() async* {
+        const families = {
+          'barlowsemicondensed': 'Barlow Semi Condensed',
+          'ibmplexmono': 'IBM Plex Mono',
+          'notosanssc': 'Noto Sans SC',
+        };
+        for (final font in families.entries) {
+          final text = await rootBundle.loadString('assets/fonts/${font.key}-OFL.txt');
+          yield LicenseEntryWithLineBreaks([font.value], text);
+        }
+      });
       await DreamTheme.restore();
 
       AuthRedirect.register(_handleForcedLogout);
@@ -160,6 +173,8 @@ class MyApp extends StatelessWidget {
       title: '悠然',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
+        fontFamily: 'YoranUI',
+        fontFamilyFallback: const ['YoranSC'],
         colorScheme: ColorScheme.fromSeed(
           seedColor: Colors.deepPurple,
           brightness: Brightness.dark,

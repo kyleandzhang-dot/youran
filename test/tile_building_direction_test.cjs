@@ -19,7 +19,7 @@ test('entrance follows the screen-right side of a rotated shop and clears on dep
     applyMatrix4(matrix){this.x+=matrix.dx;return this}
     project(cam){this.x*=cam.turn;return this}
   }
-  const ctx={T:{Vector3:Point},cam:camera,innerWidth:1000,innerHeight:500,
+  const ctx={drop:()=>.08,T:{Vector3:Point},cam:camera,innerWidth:1000,innerHeight:500,
     assets:{shop:{W:100,H:100}},placed:[{id:'shop',rot:2}],
     models:{children:[{matrixWorld:{dx:.1},updateWorldMatrix(){}}]},
     send:({layout})=>layouts.push(layout)};
@@ -29,9 +29,21 @@ test('entrance follows the screen-right side of a rotated shop and clears on dep
   ctx.publishEntrance('a',0);
   assert.equal(layouts.length,1);
   assert.equal(layouts[0].doorAnchor[0],.8);
+  assert.equal(layouts[0].doorAnchor[1],.36);
   camera.turn=-1;
   ctx.publishEntrance('a',0);
   assert.equal(layouts[1].doorAnchor[0],.7);
   ctx.publishEntrance('',-1);
   assert.equal(layouts[2].doorAnchor,null);
+});
+
+test('painted entrance uses the registered door instead of the hidden model',()=>{
+  const ctx={paintedStreet:true,cam:{},innerWidth:1000,innerHeight:500,
+    T:{Vector3:class {set(x,y,z){this.x=x;this.y=z;return this} project(){return this}}},
+    assets:{shop:{}},placed:[{id:'shop',x:-.4,z:-.2}],models:{children:[{}]},
+    send:({layout})=>ctx.result=layout};
+  vm.createContext(ctx);
+  vm.runInContext(bridge.slice(bridge.indexOf('  let lastDoor='),bridge.indexOf('  function shopHighlight(')),ctx);
+  ctx.publishEntrance('shop',0);
+  assert.deepEqual([...ctx.result.doorAnchor],[.3,.6]);
 });

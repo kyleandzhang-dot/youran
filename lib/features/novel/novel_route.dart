@@ -179,12 +179,16 @@ class NovelRuntime {
     String sessionId,
     String battleId,
     String outcome,
+    int rounds,
+    double? healthPercent,
     List<Map<String, dynamic>> consumptions,
   ) {
     return _postBattleJson('items/settle', <String, dynamic>{
       'session_id': int.tryParse(sessionId) ?? sessionId,
       'battle_id': battleId,
       'outcome': outcome,
+      'rounds': rounds,
+      if (healthPercent != null) 'health_percent': healthPercent,
       'consumptions': consumptions,
     });
   }
@@ -262,9 +266,12 @@ class NovelRuntime {
       scenarioId: scenarioId,
       sessionId: sessionId,
     );
-    return MaterialPageRoute<void>(
+    return PageRouteBuilder<void>(
       settings: settings,
-      builder: (_) => NovelGamePage(
+      transitionDuration: const Duration(milliseconds: 180),
+      transitionsBuilder: (_, animation, __, child) =>
+          FadeTransition(opacity: animation, child: child),
+      pageBuilder: (_, __, ___) => NovelGamePage(
         controller: controller,
         fallbackBackgroundAsset: fallbackBackgroundAsset,
         endingBuilder: endingBuilder,

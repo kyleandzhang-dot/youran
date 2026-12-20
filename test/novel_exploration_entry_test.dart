@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:youran_ai/features/novel/novel_sheets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_backend.dart';
 import 'package:youran_ai/features/novel/novel_bgm_service.dart';
@@ -43,6 +44,20 @@ void main() {
     controller.sentences = const [NovelSentence(text: '海风吹过。'), NovelSentence(text: '郑海生站在礁石旁。')];
   });
   tearDown(() => controller.dispose());
+
+  testWidgets('Entry only accepts taps inside the visible circle', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Center(child: NovelSceneEntryButton(onPressed: () => taps++)),
+    ));
+    final rect = tester.getRect(find.byType(NovelSceneEntryButton));
+    expect(rect.size, const Size.square(52));
+    await tester.tapAt(rect.topLeft + const Offset(2, 2));
+    expect(taps, 0);
+    await tester.tapAt(rect.center);
+    expect(taps, 1);
+    await tester.pumpAndSettle();
+  });
 
   test('Existing saved narrative resumes at the end without replaying reveal', () {
     controller.isReaderRevealing = true;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,12 @@ class _TalkingController extends ChangeNotifier implements NovelGameController {
   void talking(bool value) { isSceneTalking = value; notifyListeners(); }
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _SlowInventory extends _TalkingController {
+  final pending = Completer<void>();
+  @override
+  Future<void> refreshInventory({bool notify = true}) => pending.future;
 }
 
 class _InputHost extends StatefulWidget {
@@ -70,6 +77,46 @@ class _InputHostState extends State<_InputHost> {
 }
 
 void main() {
+  testWidgets('Story item picker closes cleanly while refreshing and on outside taps', (tester) async {
+    final game = _SlowInventory();
+    final text = TextEditingController();
+    final focus = FocusNode();
+    final socket = NovelSocketService(baseUrl:'http://localhost',path:'/unused',tokenProvider:()=>null,userIdProvider:()=>null);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Align(
+      alignment: Alignment.bottomCenter,
+      child: NovelInputBar(controller:text,focusNode:focus,socketService:socket,
+        gameController:game,enabled:true,isExploring:false,luckyCardActive:false,
+        luckyCardCount:0,onToggleLuckyCard:(){},onSend:(_){}),
+    ))));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(4, 4));
+    for (final outside in [false, true, false]) {
+      await tester.tap(find.byTooltip('引用物品'));
+      await tester.pump();
+      expect(find.byIcon(Icons.close),findsOneWidget);
+      if (outside) {
+        await tester.tapAt(const Offset(12, 12));
+      } else {
+        final close = tester.getCenter(find.byIcon(Icons.close));
+        await mouse.moveTo(close);
+        await tester.pump(const Duration(milliseconds: 650));
+        await mouse.down(close);
+        await mouse.up();
+      }
+      if (!game.pending.isCompleted) game.pending.complete();
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byIcon(Icons.close),findsNothing);
+    }
+    await mouse.removePointer();
+    await tester.pumpWidget(const SizedBox());
+    text.dispose();
+    focus.dispose();
+    game.dispose();
+    socket.dispose();
+  });
+
   testWidgets('Death screen uses a text-only action in landscape and portrait', (tester) async {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     var continued = 0;
@@ -105,13 +152,15 @@ void main() {
       luckyCardActive:false,luckyCardCount:0,onToggleLuckyCard:(){},onSend:(_){},
       targetActorName:name,targetActorMode:'private')));
     await tester.pumpWidget(input(''));
-    final hint=find.text('声波内可听见');
+    final hint=find.text('对附近的人说…');
     expect(hint,findsNothing);
     await tester.tap(find.byType(TextField));
     await tester.pumpAndSettle();
     expect(hint,findsOneWidget);
     await tester.enterText(find.byType(TextField),'你好');
-    expect(hint,findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(hint,findsNothing);
+    await tester.enterText(find.byType(TextField),'');
     await tester.pumpWidget(input('小美'));
     await tester.pumpAndSettle();
     expect(hint,findsNothing);
@@ -262,6 +311,11 @@ void main() {
     await tester.pump();
     expect(host.text.text, '检查礁石');
     expect(host.focus.hasFocus, isTrue);
+    await tester.tapAt(const Offset(12, 12));
+    await tester.pump();
+    expect(host.focus.hasFocus, isFalse);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    expect(host.text.text, '检查礁石');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

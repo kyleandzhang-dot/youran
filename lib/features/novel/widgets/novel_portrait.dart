@@ -172,7 +172,7 @@ class NovelSceneArrivalTitle extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: Colors.white.withOpacity(.98),
-                  fontFamily: 'WenJinMinchoP0',
+                  fontFamily: 'YoranUI', fontFamilyFallback: const ['YoranSC'],
                   fontSize: compact ? 23 : 26,
                   height: 1.12,
                   fontWeight: FontWeight.w600,

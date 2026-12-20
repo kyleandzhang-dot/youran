@@ -109,6 +109,7 @@ class _BrowserScene extends State<ThreeScene> {
       'editing': widget.editing,
       if (image != null) 'image': image,
       if (image != null) 'buildings': widget.buildings,
+      if (image != null) 'street': widget.street,
     });
     frame?.contentWindow?.postMessage(
       message.toJS,

@@ -371,10 +371,10 @@ class _ShopState extends State<NovelShopView> {
 
   @override
   Widget build(BuildContext context) {
-    final bg = stringValue(
-      game.sceneMapPayload['shop_background'],
-      stringValue(asJsonMap(game.currentSceneAssetPackage['floor'])['url']),
-    );
+    final floor = asJsonMap(game.currentSceneAssetPackage['floor']);
+    final bg = stringValue(game.sceneMapPayload['shop_background'], stringValue(floor['url']));
+    final cutaway = floor['generation_prompt_version'] == 'building-interior-v1' &&
+        bg == floor['url'];
     final clerkName = stringValue(data['name'], '店员');
     final others = widget.people.where(
       (p) => p.id != '${data['clerk_id']}' && p.name != clerkName,
@@ -399,22 +399,25 @@ class _ShopState extends State<NovelShopView> {
             shadows: shadow,
           );
           final tiny = box.maxHeight < 230;
+          final wide = box.maxWidth > box.maxHeight;
+          final roomPosition = wide ? const Alignment(.58, 0) : const Alignment(0, -.65);
           return Stack(
             fit: StackFit.expand,
             children: [
+              if (cutaway) const ColoredBox(color: Color(0xfffaf8f1)),
               if (bg.isNotEmpty)
                 Image(
                   image: NovelImageProvider.network(bg),
-                  fit: BoxFit.cover,
-                  alignment: Alignment.center,
+                  fit: cutaway ? BoxFit.contain : BoxFit.cover,
+                  alignment: cutaway ? roomPosition : Alignment.center,
                   errorBuilder: (_, __, ___) =>
                       const ColoredBox(color: Color(0xff253034)),
                 ),
               if (portrait.isNotEmpty)
                 Align(
-                  alignment: Alignment.bottomCenter,
+                  alignment: cutaway ? const Alignment(-.78, 1) : Alignment.bottomCenter,
                   child: FractionallySizedBox(
-                    heightFactor: .92,
+                    heightFactor: cutaway ? (wide ? .78 : .48) : .92,
                     child: NovelPortraitMotion(
                       key: ValueKey(portrait),
                       speaking: !busy && error.isEmpty && line.isNotEmpty,

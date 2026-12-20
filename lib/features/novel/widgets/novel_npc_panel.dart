@@ -231,6 +231,7 @@ class NovelNpcActionButtons extends StatelessWidget {
     Widget action(String label, String route) => TextButton(
       style: TextButton.styleFrom(
         foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 3),
         minimumSize: const Size.fromHeight(44),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         shape: const RoundedRectangleBorder(),
@@ -251,9 +252,10 @@ class NovelNpcActionButtons extends StatelessWidget {
       child: Text(label),
     );
     final talk = action('私聊', 'private'), act = action('行为', 'interaction');
+    final challenge = action('切磋', 'challenge');
     return LayoutBuilder(
       builder: (context, c) => c.maxWidth < 174
-          ? Column(mainAxisSize: MainAxisSize.min, children: [talk, act])
+          ? Column(mainAxisSize: MainAxisSize.min, children: [talk, act, challenge])
           : Row(
               children: [
                 Expanded(child: talk),
@@ -263,6 +265,12 @@ class NovelNpcActionButtons extends StatelessWidget {
                   child: ColoredBox(color: Colors.white24),
                 ),
                 Expanded(child: act),
+                const SizedBox(
+                  height: 16,
+                  width: .6,
+                  child: ColoredBox(color: Colors.white24),
+                ),
+                Expanded(child: challenge),
               ],
             ),
     );

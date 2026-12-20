@@ -14,35 +14,19 @@ Future<void> showNovelStoreSheet(
     context: context,
     barrierDismissible: true,
     barrierLabel: '关闭道具兑换',
-    barrierColor: Colors.black.withOpacity(.28),
+    barrierColor: Colors.black.withValues(alpha: .24),
     transitionDuration: const Duration(milliseconds: 180),
     pageBuilder: (dialogContext, _, __) {
-      final media = MediaQuery.of(dialogContext);
-      final compact = media.size.width < 600;
-      final shortViewport = media.size.height < 620;
-      final heightFactor = shortViewport ? .94 : (compact ? .84 : .78);
-
-      return Material(
-        color: Colors.transparent,
-        child: SafeArea(
-          bottom: false,
-          child: Align(
-            alignment: compact ? Alignment.bottomCenter : Alignment.center,
-            child: FractionallySizedBox(
-              widthFactor: compact ? 1 : .88,
-              heightFactor: heightFactor,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 760),
-                child: DecoratedBox(
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFFFFFF),
-                  ),
-                  child: SafeArea(
-                    top: false,
-                    child: _StoreSheet(controller: controller),
-                  ),
-                ),
-              ),
+      return SafeArea(
+        minimum: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 540, maxHeight: 580),
+            child: Material(
+              color: const Color(0xFFFAFBF9),
+              borderRadius: BorderRadius.circular(22),
+              clipBehavior: Clip.antiAlias,
+              child: _StoreSheet(controller: controller),
             ),
           ),
         ),
@@ -98,66 +82,67 @@ class _StoreSheetState extends State<_StoreSheet> {
       animation: widget.controller,
       builder: (context, _) {
         final viewportWidth = MediaQuery.of(context).size.width;
-        final horizontalPadding = viewportWidth >= 600 ? 22.0 : 12.0;
+        final horizontalPadding = viewportWidth >= 600 ? 16.0 : 10.0;
         return Stack(
-          fit: StackFit.expand,
           children: <Widget>[
             ColoredBox(
-              color: const Color(0xFFFFFFFF),
+              color: const Color(0xFFFAFBF9),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   _StoreHeader(
                     score: widget.controller.score.total,
                     onClose: () => Navigator.of(context).pop(),
                   ),
-                  Expanded(
+                  Flexible(
                     child: _loading
                         ? const Center(
+                            heightFactor: 4,
                             child: CircularProgressIndicator(
                               strokeWidth: 2.5,
                               color: Color(0xFF7C8B96),
                             ),
                           )
                         : widget.controller.shopItems.isEmpty
-                            ? const _EmptyState(text: '暂无可兑换物品')
-                            : ListView.separated(
-                                padding: EdgeInsets.fromLTRB(
-                                  horizontalPadding,
-                                  12,
-                                  horizontalPadding,
-                                  30,
-                                ),
-                                itemCount: widget.controller.shopItems.length,
-                                separatorBuilder: (_, __) =>
-                                    const SizedBox(height: 10),
-                                itemBuilder: (context, index) {
-                                  final item =
-                                      widget.controller.shopItems[index];
-                                  final affordable =
-                                      widget.controller.score.total >= item.price;
-                                  return _ItemCard(
-                                    iconUrl: item.imageUrl,
-                                    itemType: item.itemType,
-                                    fallback: _itemFallback(item.itemType),
-                                    name: item.name,
-                                    description: item.description,
-                                    badge: '已拥有 ${item.quantity}',
-                                    actionText: '${item.price}',
-                                    showPointIcon: true,
-                                    loading: busy == item.itemType,
-                                    enabled: affordable && busy.isEmpty,
-                                    onAction: () async {
-                                      if (busy.isNotEmpty) return;
-                                      setState(() => busy = item.itemType);
-                                      try {
-                                        await widget.controller.buyShopItem(item);
-                                      } finally {
-                                        if (mounted) setState(() => busy = '');
-                                      }
-                                    },
-                                  );
+                        ? const _EmptyState(text: '暂无可兑换物品')
+                        : ListView.separated(
+                            shrinkWrap: true,
+                            padding: EdgeInsets.fromLTRB(
+                              horizontalPadding,
+                              4,
+                              horizontalPadding,
+                              16,
+                            ),
+                            itemCount: widget.controller.shopItems.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              final item = widget.controller.shopItems[index];
+                              final affordable =
+                                  widget.controller.score.total >= item.price;
+                              return _ItemCard(
+                                iconUrl: item.imageUrl,
+                                itemType: item.itemType,
+                                fallback: _itemFallback(item.itemType),
+                                name: item.name,
+                                description: item.description,
+                                badge: '已拥有 ${item.quantity}',
+                                actionText: '${item.price}',
+                                showPointIcon: true,
+                                loading: busy == item.itemType,
+                                enabled: affordable && busy.isEmpty,
+                                onAction: () async {
+                                  if (busy.isNotEmpty) return;
+                                  setState(() => busy = item.itemType);
+                                  try {
+                                    await widget.controller.buyShopItem(item);
+                                  } finally {
+                                    if (mounted) setState(() => busy = '');
+                                  }
                                 },
-                              ),
+                              );
+                            },
+                          ),
                   ),
                 ],
               ),
@@ -166,7 +151,9 @@ class _StoreSheetState extends State<_StoreSheet> {
               Positioned.fill(
                 child: KeyedSubtree(
                   key: ValueKey<int>(widget.controller.hudEvent!.id),
-                  child: NovelHudEventOverlay(event: widget.controller.hudEvent!),
+                  child: NovelHudEventOverlay(
+                    event: widget.controller.hudEvent!,
+                  ),
                 ),
               ),
           ],
@@ -177,105 +164,62 @@ class _StoreSheetState extends State<_StoreSheet> {
 }
 
 class _StoreHeader extends StatelessWidget {
-  const _StoreHeader({
-    required this.score,
-    required this.onClose,
-  });
+  const _StoreHeader({required this.score, required this.onClose});
 
   final int score;
   final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 10, 12),
-      decoration: const BoxDecoration(
-        color: Color(0xFFFFFFFF),
-      ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 10, 8, 6),
       child: Row(
-        children: <Widget>[
+        children: [
           const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  '道具兑换',
-                  style: TextStyle(
-                    color: Color(0xFF1C2227),
-                    fontSize: 17,
-                    height: 1.1,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: .8,
-                  ),
-                ),
-                SizedBox(height: 5),
-                Text(
-                  '用星块换取故事中的特殊机会',
-                  style: TextStyle(
-                    color: Color(0xFF7B848B),
-                    fontSize: 10.5,
-                    height: 1.2,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: .2,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 9),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF3F5F3),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                SizedBox(
-                  width: 32,
-                  height: 32,
-                  child: Image.asset(
-                    'assets/images/xing.webp',
-                    fit: BoxFit.contain,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  '$score',
-                  style: const TextStyle(
-                    color: Color(0xFF283038),
-                    fontSize: 12.5,
-                    fontFamily: 'MiSans',
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 6),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: onClose,
-              borderRadius: BorderRadius.zero,
-              child: const SizedBox(
-                width: 34,
-                height: 34,
-                child: Icon(
-                  Icons.close,
-                  size: 19,
-                  color: Color(0xFF59636B),
-                ),
+            child: Text(
+              '道具兑换',
+              style: TextStyle(
+                color: Color(0xFF202925),
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                letterSpacing: .8,
               ),
             ),
+          ),
+          DecoratedBox(
+            decoration: const ShapeDecoration(
+              color: Color(0xFFEBEFEB),
+              shape: StadiumBorder(),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(6, 2, 12, 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Image.asset('assets/images/xing.webp', width: 30, height: 30),
+                  const SizedBox(width: 4),
+                  Text(
+                    '$score',
+                    style: const TextStyle(
+                      color: Color(0xFF25322A),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: '关闭',
+            onPressed: onClose,
+            icon: const Icon(Icons.close, size: 20, color: Color(0xFF59665C)),
           ),
         ],
       ),
     );
   }
 }
-
 
 class _ItemCard extends StatelessWidget {
   const _ItemCard({
@@ -306,145 +250,111 @@ class _ItemCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 380;
+    final side = compact ? 42.0 : 54.0;
     return Container(
-      padding: const EdgeInsets.all(11),
-      decoration: const BoxDecoration(
-        color: Color(0xFFFAFBFA),
+      padding: EdgeInsets.all(compact ? 10 : 13),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEEF1EE),
+        borderRadius: BorderRadius.circular(15),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          // 图标区域：纯白卡片中的浅灰图标托盘
-          Stack(
-            clipBehavior: Clip.none,
-            children: <Widget>[
-              Container(
-                width: 54,
-                height: 54,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFF0F3F0),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: NovelArtwork(
-                  url: iconUrl,
-                  assetCandidates: <String>[
-                    if (itemType.trim().isNotEmpty) 'assets/images/${itemType.trim()}.webp',
-                  ],
-                  fit: BoxFit.contain,
-                  fallbackText: fallback,
-                ),
-              ),
-              if (badge.isNotEmpty && badge != '已拥有 0')
-                Positioned(
-                  right: -6,
-                  bottom: -6,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF626A66),
-                    ),
-                    child: Text(
-                      badge,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 8.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+        children: [
+          SizedBox.square(
+            dimension: side,
+            child: NovelArtwork(
+              url: iconUrl,
+              assetCandidates: [
+                if (itemType.trim().isNotEmpty)
+                  'assets/images/${itemType.trim()}.webp',
+              ],
+              fit: BoxFit.contain,
+              fallbackText: fallback,
+            ),
           ),
-          const SizedBox(width: 14), 
-          
-          // 文字区域
+          SizedBox(width: compact ? 8 : 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
+              children: [
                 Text(
-                  name,
+                  inventoryTextOnly(name, fallback: '道具'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: const Color(0xFF1C2227),
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.5,
+                  style: const TextStyle(
+                    color: Color(0xFF202925),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Text(
-                  description.trim().isEmpty ? _itemTypeLabel(itemType) : description,
-                  maxLines: 2,
+                  inventoryTextOnly(
+                    description,
+                    fallback: _itemTypeLabel(itemType),
+                  ),
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: const Color(0xFF6C747B),
-                    fontSize: 11.5,
+                  style: const TextStyle(
+                    color: Color(0xFF59665F),
+                    fontSize: 12,
                     height: 1.4,
                   ),
                 ),
+                if (badge.isNotEmpty && badge != '已拥有 0')
+                  Text(
+                    badge,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF35704A),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
               ],
             ),
           ),
-          
-          // 购买按钮：只保留一个明确的主题色操作面，弱化其余结构线。
-          if (actionText.isNotEmpty) ...<Widget>[
-            const SizedBox(width: 12),
-            AnimatedOpacity(
-              duration: const Duration(milliseconds: 180),
-              opacity: 1,
-              child: Material(
-                color: enabled ? NovelPalette.accent : const Color(0xFFE2E6E3),
-                borderRadius: BorderRadius.zero,
-                child: InkWell(
-                  onTap: loading || !enabled ? null : onAction,
-                  borderRadius: BorderRadius.zero,
-                  splashColor: Colors.white24,
-                  highlightColor: Colors.white10,
-                  child: Container(
-                    width: 88,
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                    child: loading
-                      ? SizedBox.square(
-                          dimension: 14,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 1.5,
-                            color: enabled ? NovelPalette.accentDark : const Color(0xFF7D8580),
-                          ),
-                        )
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            if (showPointIcon) ...<Widget>[
-                              SizedBox(
-                                width: 26,
-                                height: 26,
-                                child: Image.asset(
-                                  'assets/images/xing.webp', 
-                                  fit: BoxFit.contain,
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                            ],
-                            Text(
-                              actionText,
-                              style: TextStyle(
-                                color: enabled
-                                    ? NovelPalette.accentDark
-                                    : const Color(0xFF858C87),
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
-                        ),
-                  ),
-                ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: compact ? 72 : 86,
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 7),
+                minimumSize: const Size(0, 38),
+                backgroundColor: DreamTheme.green,
+                foregroundColor: const Color(0xFF1C3020),
+                disabledBackgroundColor: const Color(0xFFE0E5E0),
+                disabledForegroundColor: const Color(0xFF69756C),
               ),
+              onPressed: loading || !enabled ? null : onAction,
+              child: loading
+                  ? const SizedBox.square(
+                      dimension: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (showPointIcon)
+                            Image.asset(
+                              'assets/images/xing.webp',
+                              width: 26,
+                              height: 26,
+                            ),
+                          const SizedBox(width: 3),
+                          Text(
+                            actionText,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
             ),
-          ],
+          ),
         ],
       ),
     );
@@ -470,26 +380,11 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.topCenter,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 60),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const Icon(Icons.inventory_2_outlined, size: 32, color: Color(0xFFB2BAC0)),
-            const SizedBox(height: 12),
-            Text(
-              text,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: const Color(0xFF7B848B),
-                fontSize: 13,
-                letterSpacing: 1.5,
-              ),
-            ),
-          ],
-        ),
+    return Center(
+      heightFactor: 5,
+      child: Text(
+        text,
+        style: const TextStyle(color: Color(0xFF657169), fontSize: 14),
       ),
     );
   }

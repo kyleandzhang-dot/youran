@@ -37,14 +37,16 @@ Future<void> showNovelSettingsSheet(
     barrierLabel: '关闭偏好设置',
     barrierColor: DreamTheme.scrim,
     transitionDuration: const Duration(milliseconds: 230),
-    pageBuilder: (_, __, ___) =>
-        Align(alignment: Alignment.centerRight, child: panel),
-    transitionBuilder: (_, animation, __, child) => SlideTransition(
-      position: Tween(
-        begin: const Offset(1, 0),
-        end: Offset.zero,
-      ).chain(CurveTween(curve: Curves.easeOutCubic)).animate(animation),
-      child: child,
+    pageBuilder: (_, __, ___) => panel,
+    transitionBuilder: (_, animation, __, child) => Align(
+      alignment: Alignment.centerRight,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1, 0),
+          end: Offset.zero,
+        ).chain(CurveTween(curve: Curves.easeOutCubic)).animate(animation),
+        child: child,
+      ),
     ),
   );
 }

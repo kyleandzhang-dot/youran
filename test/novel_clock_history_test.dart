@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_backend.dart';
@@ -24,6 +25,19 @@ class _Backend implements NovelBackend {
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
+class _DelayedClock extends _Backend {
+  final first = Completer<void>();
+  final requests = <bool>[];
+
+  @override
+  Future<JsonMap> tickWorld(String sessionId, {required bool active,
+    bool moving=false, String action='tick', String? requestId, JsonMap? companions}) async {
+    requests.add(active);
+    if (requests.length == 1) await first.future;
+    return {'story_clock': current};
+  }
+}
+
 class _Socket implements NovelSocketService {
   @override
   Future<void> dispose() async {}
@@ -41,7 +55,7 @@ class _Settings extends ChangeNotifier implements NovelSettingsService {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 class _Controller extends NovelGameController {
-  _Controller():super(scenarioId:'1',sessionId:'1',backend:_Backend(),socket:_Socket(),bgm:_Bgm(),settings:_Settings());
+  _Controller([_Backend? api]):super(scenarioId:'1',sessionId:'1',backend:api ?? _Backend(),socket:_Socket(),bgm:_Bgm(),settings:_Settings());
   @override
   Future<void> refreshCurrentGoal({bool notify=true}) async {}
   @override
@@ -53,6 +67,18 @@ class _Controller extends NovelGameController {
 }
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('rapid resume sends an inactive heartbeat before restarting the clock', () async {
+    final api = _DelayedClock();
+    final game = _Controller(api);
+    final first = game.syncWorldTick(active: true);
+    await game.syncWorldTick(active: false);
+    await game.syncWorldTick(active: true);
+    api.first.complete();
+    await first;
+    await Future<void>.delayed(Duration.zero);
+    expect(api.requests, [true, false, true]);
+    game.dispose();
+  });
   test('Refreshing real history path never flashes the old date after live world tick', () async {
     final controller=_Controller();
     await controller.syncWorldTick(active:false);

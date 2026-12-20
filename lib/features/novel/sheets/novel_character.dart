@@ -40,9 +40,9 @@ const Color _characterBlue = NovelPalette.accent;
 const Color _characterBlueBright = NovelPalette.accent;
 const Color _characterGold = NovelPalette.accent;
 const Color _characterGoldSoft = NovelPalette.accentDeep;
-const Color _characterText = Color(0xFFFFFFFF);
+const Color _characterText = Color(0xFFF2F2F4);
 const Color _characterTextSoft = Color(0xFFE0E0E0);
-const Color _characterTextMuted = Color(0x80FFFFFF);
+const Color _characterTextMuted = Color(0xA8FFFFFF);
 const Color _characterLine = Color(0x15FFFFFF);
 
 
@@ -278,10 +278,11 @@ class _NovelCharacterHub extends StatefulWidget {
   State<_NovelCharacterHub> createState() => _NovelCharacterHubState();
 }
 
+enum _TeamSection { characters, archive, summon }
+
 class _NovelCharacterHubState extends State<_NovelCharacterHub> {
-  int tab = 0; // 0 角色主页 / 1 图鉴
+  _TeamSection? _section;
   bool loading = true;
-  bool showingSummon = false;
   bool isDrawing = false; 
   String selectedCharacterKey = '';
   List<_CharacterDrawResult> lastDrawResults = <_CharacterDrawResult>[];
@@ -295,6 +296,7 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
   void initState() {
     super.initState();
     selectedCharacterKey = widget.focusCharacterKey.trim();
+    if (selectedCharacterKey.isNotEmpty) _section = _TeamSection.characters;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_refresh());
     });
@@ -308,7 +310,7 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
     if (!changed || widget.focusCharacterKey.trim().isEmpty) return;
     setState(() {
       selectedCharacterKey = widget.focusCharacterKey.trim();
-      showingSummon = false;
+      _section = _TeamSection.characters;
     });
   }
 
@@ -494,16 +496,11 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
     unawaited(_precacheHeroPortrait(character));
     setState(() {
       selectedCharacterKey = _keyOf(character);
-      showingSummon = false;
+      _section = _TeamSection.characters;
     });
   }
 
-  void _openSummon() {
-    setState(() {
-      tab = 0;
-      showingSummon = true;
-    });
-  }
+  void _openSummon() => setState(() => _section = _TeamSection.summon);
 
   Future<void> _syncCharacterRosterAfterDraw() async {
     if (!mounted) return;
@@ -542,7 +539,8 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
       return;
     }
 
-    // 弹出独立的沉浸式结缘动画窗口
+    // 首次获得伙伴后仍停留在结缘页。
+    _section = _TeamSection.summon;
     final results = await showGeneralDialog<List<_CharacterDrawResult>>(
       context: context,
       barrierDismissible: false,
@@ -695,10 +693,11 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
           }
         }
 
-        final archiveVisible = tab == 1;
-        final activeSection = showingSummon
-            ? 'summon'
-            : (archiveVisible ? 'archive' : 'characters');
+        final activeSection = _section ??
+            (widget.controller.hasLoadedNovelCharacterRoster &&
+                    ownedCharacters.isEmpty
+                ? _TeamSection.summon
+                : _TeamSection.characters);
         final firstOwnedNpc =
             ownedCharacters.isEmpty ? null : ownedCharacters.first;
         final hero = selected != null && _isOwned(selected!)
@@ -719,21 +718,17 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
                 flowers: widget.controller.novelCharacterFlowers,
                 activeSection: activeSection,
                 dense: landscape,
-                onCharacters: () => setState(() {
-                  tab = 0;
-                  showingSummon = false;
-                }),
-                onArchive: () => setState(() {
-                  tab = 1;
-                  showingSummon = false;
-                }),
+                onCharacters: () =>
+                    setState(() => _section = _TeamSection.characters),
+                onArchive: () =>
+                    setState(() => _section = _TeamSection.archive),
                 onSummon: _openSummon,
                 onClose: widget.embedded
                     ? null
                     : () => Navigator.of(context).pop(),
               ),
               Expanded(
-                child: showingSummon
+                child: activeSection == _TeamSection.summon
                     ? _CharacterSummonView(
                         characters: allCharacters,
                         desktopMode: desktop,
@@ -751,7 +746,7 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
                             loading: true,
                             onSummon: _openSummon,
                           )
-                        : tab == 0 && hero != null
+                        : activeSection == _TeamSection.characters && hero != null
                             ? _CharacterHeroStage(
                                 controller: widget.controller,
                                 character: hero,
@@ -760,7 +755,7 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
                                 fragments: _fragmentsOf(hero),
                                 onSelect: _selectHero,
                               )
-                            : tab == 0
+                            : activeSection == _TeamSection.characters
                                 ? _CharacterEmptyTeamState(
                                     loading: false,
                                     onSummon: _openSummon,
@@ -885,27 +880,16 @@ class _CharacterEmptyTeamState extends StatelessWidget {
             color: Colors.transparent,
             child: InkWell(
               onTap: onSummon,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: const <Widget>[
-                    Text(
-                      '前往结缘',
-                      style: TextStyle(
-                        color: _characterGoldSoft,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.1,
-                      ),
-                    ),
-                    SizedBox(width: 6),
-                    Icon(
-                      Icons.arrow_forward,
-                      size: 14,
-                      color: _characterGoldSoft,
-                    ),
-                  ],
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                child: Text(
+                  '前往结缘',
+                  style: TextStyle(
+                    color: _characterGoldSoft,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: .8,
+                  ),
                 ),
               ),
             ),
@@ -928,7 +912,7 @@ class _CharacterGameHeader extends StatelessWidget {
   });
 
   final int flowers;
-  final String activeSection;
+  final _TeamSection activeSection;
   final VoidCallback onCharacters;
   final VoidCallback onArchive;
   final VoidCallback onSummon;
@@ -947,24 +931,22 @@ class _CharacterGameHeader extends StatelessWidget {
               children: <Widget>[
                 _CharacterHeaderNavAction(
                   label: '角色',
-                  selected: activeSection == 'characters',
+                  selected: activeSection == _TeamSection.characters,
                   dense: dense,
                   onTap: onCharacters,
                 ),
                 SizedBox(width: gap),
                 _CharacterHeaderNavAction(
                   label: '图鉴',
-                  selected: activeSection == 'archive',
+                  selected: activeSection == _TeamSection.archive,
                   dense: dense,
                   onTap: onArchive,
                 ),
                 SizedBox(width: gap),
                 _CharacterHeaderNavAction(
                   label: '结缘',
-                  selected: activeSection == 'summon',
+                  selected: activeSection == _TeamSection.summon,
                   dense: dense,
-                  featured: true,
-                  icon: Icons.local_florist_outlined,
                   onTap: onSummon,
                 ),
               ],
@@ -993,7 +975,7 @@ class _CharacterGameHeader extends StatelessWidget {
                   '$flowers',
                   style: TextStyle(
                     color: _characterText,
-                    fontSize: dense ? 10.5 : 11.5,
+                    fontSize: dense ? 13 : 14,
                     fontWeight: FontWeight.w700,
                     shadows: _characterTextOutlineShadows,
                   ),
@@ -1030,52 +1012,38 @@ class _CharacterHeaderNavAction extends StatelessWidget {
     required this.selected,
     required this.dense,
     required this.onTap,
-    this.featured = false,
-    this.icon,
   });
 
   final String label;
   final bool selected;
   final bool dense;
-  final bool featured;
-  final IconData? icon;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final selectedColor = _characterGold;
+    const selectedColor = DreamTheme.green;
     final idleColor = _characterTextMuted;
-    final color = selected ? selectedColor : idleColor;
+    final color = selected ? _characterText : idleColor;
 
     // 顶部导航不使用 InkWell，避免手机按下时出现方形白色遮罩。
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: SizedBox(
-        height: dense ? 34 : 42,
+        height: 44,
         child: Stack(
           alignment: Alignment.center,
           children: <Widget>[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (icon != null) ...<Widget>[
-                    Icon(icon, size: dense ? 12 : 14, color: color),
-                    SizedBox(width: dense ? 4 : 5),
-                  ],
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: dense ? 11 : 12.5,
-                      fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
-                      letterSpacing: selected ? 1.25 : 1.0,
-                      shadows: _characterTextOutlineShadows,
-                    ),
-                  ),
-                ],
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontSize: dense ? 14 : 16,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  letterSpacing: .8,
+                ),
               ),
             ),
             if (selected)
@@ -1124,7 +1092,7 @@ class _CharacterGridPage extends StatelessWidget {
               : '还没有获得角色',
           style: const TextStyle(
             color: _characterTextMuted,
-            fontSize: 10.5,
+            fontSize: 13,
             letterSpacing: .8,
           ),
         ),
@@ -1294,7 +1262,7 @@ class _CharacterGameCard extends StatelessWidget {
                       : '碎片 $fragments/$_characterRecruitFragmentsRequired',
                   style: TextStyle(
                     color: owned ? _characterGold : _characterTextSoft,
-                    fontSize: 7.5,
+                    fontSize: 10,
                     fontWeight: FontWeight.w700,
                     letterSpacing: owned ? .8 : .45,
                     shadows: _characterTextOutlineShadows,
@@ -1314,7 +1282,7 @@ class _CharacterGameCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: _characterText,
-                        fontSize: 11.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w800,
                         letterSpacing: .6,
                       ),
@@ -1506,12 +1474,12 @@ class _CharacterSummonView extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '寻 访 角 色',
+                '寻访角色',
                 style: TextStyle(
                   color: _characterText,
-                  fontSize: desktopMode ? 30 : (landscapeMode ? 17 : 21),
+                  fontSize: desktopMode ? 26 : (landscapeMode ? 19 : 22),
                   fontWeight: FontWeight.w900,
-                  letterSpacing: desktopMode ? 7 : (landscapeMode ? 3.2 : 4.5),
+                  letterSpacing: 2,
                   shadows: const [Shadow(color: Colors.black87, blurRadius: 10)],
                 ),
               ),
@@ -1521,7 +1489,7 @@ class _CharacterSummonView extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: _characterTextSoft,
-                  fontSize: 11,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
                   letterSpacing: 1.0,
                   shadows: <Shadow>[
@@ -2693,7 +2661,7 @@ class _CharacterStarUpgradeAction extends StatelessWidget {
                   maxLines: 1,
                   style: TextStyle(
                     color: foreground,
-                    fontSize: compact ? 7.3 : 8.7,
+                    fontSize: compact ? 10 : 11,
                     fontWeight: FontWeight.w800,
                     letterSpacing: compact ? .1 : .2,
                   ),
@@ -4390,7 +4358,7 @@ class _CharacterCompanionSkillsPanel extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: color,
-                    fontSize: compact ? 8.5 : 10,
+                    fontSize: compact ? 10 : 12,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -4466,7 +4434,7 @@ class _CharacterCompanionSkillsPanel extends StatelessWidget {
                   cooperating ? '取消协同' : '协同出战',
                   style: TextStyle(
                     color: cooperating ? Colors.white : _characterTextSoft,
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: FontWeight.w900,
                     letterSpacing: 1,
                   ),
@@ -4545,7 +4513,7 @@ class _CharacterCompactMeta extends StatelessWidget {
                 textAlign: TextAlign.right,
                 style: const TextStyle(
                   color: _characterGold,
-                  fontSize: 10.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w800,
                   letterSpacing: .7,
                 ),
@@ -4591,7 +4559,7 @@ class _CharacterCompactMeta extends StatelessWidget {
                 textAlign: TextAlign.right,
                 style: TextStyle(
                   color: _characterTextSoft.withOpacity(.8),
-                  fontSize: 10.5,
+                  fontSize: 12,
                   height: 1.5,
                 ),
               ),
@@ -4655,7 +4623,7 @@ class _CharacterStageInfo extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: _characterText,
-                  fontSize: 34,
+                  fontSize: 28,
                   height: 1,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 1.6,
@@ -4669,7 +4637,7 @@ class _CharacterStageInfo extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: _characterTextSoft,
-                    fontSize: 9.5,
+                    fontSize: 13,
                     letterSpacing: .7,
                   ),
                 ),
@@ -4704,7 +4672,7 @@ class _CharacterStageInfo extends StatelessWidget {
                   '形象',
                   style: TextStyle(
                     color: _characterText,
-                    fontSize: 11.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 1,
                   ),
@@ -4716,7 +4684,7 @@ class _CharacterStageInfo extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: _characterTextSoft.withOpacity(.88),
-                    fontSize: 9.3,
+                    fontSize: 12,
                     height: 1.55,
                   ),
                 ),
@@ -5061,7 +5029,7 @@ class _CharacterInlineChatState extends State<_CharacterInlineChat> {
                           color: widget.dense
                               ? _characterTextSoft
                               : _characterTextMuted,
-                          fontSize: widget.dense ? 9.2 : 10.5,
+                          fontSize: widget.dense ? 11 : 12,
                         ),
                       ),
                     );
@@ -5108,7 +5076,7 @@ class _CharacterInlineChatState extends State<_CharacterInlineChat> {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: Color(0xFFE8A6A6),
-                      fontSize: 9.5,
+                      fontSize: 11,
                     ),
                   ),
                 ),
@@ -5121,7 +5089,7 @@ class _CharacterInlineChatState extends State<_CharacterInlineChat> {
                         '重新加载',
                         style: TextStyle(
                           color: _characterGold,
-                          fontSize: 9.5,
+                          fontSize: 11,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -5148,13 +5116,14 @@ class _CharacterInlineChatState extends State<_CharacterInlineChat> {
               Expanded(
                 child: TextField(
                   controller: _controller,
+                  onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
                   enabled: _canChat && !_loading && !_sending,
                   onSubmitted: (_) => _send(),
                   textInputAction: TextInputAction.send,
                   cursorColor: _characterGold,
                   style: TextStyle(
                     color: _characterText,
-                    fontSize: widget.dense ? 11.5 : 13,
+                    fontSize: widget.dense ? 13 : 14,
                   ),
                   decoration: InputDecoration(
                     isDense: true,
@@ -5269,9 +5238,8 @@ class _CharacterChatLineView extends StatelessWidget {
           message.text,
           style: TextStyle(
             color: _characterText,
-            fontSize: dense ? 10.6 : (desktopMode ? 11.8 : 13),
+            fontSize: dense ? 12 : 14,
             height: dense ? 1.34 : 1.5,
-            fontFamily: 'MiSans',
             // 气泡自身提供对比度，文字保持纯净，不再使用黑色描边。
           ),
         ),

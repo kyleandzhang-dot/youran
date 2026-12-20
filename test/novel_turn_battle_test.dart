@@ -3,6 +3,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_battle_page.dart';
 
 void main() {
+  test('Lv.100 battle snapshot keeps both health pools above 1000', () {
+    final setup = YoranGeneratedBattleSetup.fromJson({
+      'player_snapshot': {'level': 100, 'max_health': 1866},
+      'battle_opponent': {
+        'opponent': {
+          'name': '对手',
+          'stats': {'level': 100, 'max_health': 2985},
+        },
+        'matchup': {'opponent_damage_multiplier': 22.4},
+      },
+    });
+    expect(setup.playerBaseHp, 1866);
+    expect(setup.enemy.maxHp, 2985);
+    expect(setup.enemy.opponentDamageMultiplier, 22.4);
+    expect(setup.difficultyLabel, contains('Lv.100'));
+  });
+
   for (final size in [
     const Size(390, 844),
     const Size(844, 390),

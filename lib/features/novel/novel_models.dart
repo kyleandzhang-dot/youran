@@ -478,7 +478,8 @@ class NovelSentence {
     final protagonist = boolValue(json['is_protagonist'] ?? json['isProtagonist']);
     final speaker = stringValue(json['speakerName'] ?? json['speaker_name']);
     final unknownSpeech = type == 'dialogue' &&
-        !protagonist && characterId.isEmpty;
+        !protagonist && characterId.isEmpty &&
+        !(json['speakerReason'] == 'prologue' && speaker.trim().isNotEmpty);
     return NovelSentence(
       text: stringValue(
         json['currentSentence'] ?? json['current_sentence'] ?? json['text'] ?? json['content'],
@@ -1214,7 +1215,6 @@ class NovelModelConfig {
 class NovelHistoryResult {
   const NovelHistoryResult({
     this.messages = const <NovelMessage>[],
-    this.isFirstPlay = false,
     this.currentScore = 0,
     this.currentTurn = 0,
     this.currentTask,
@@ -1224,7 +1224,6 @@ class NovelHistoryResult {
   });
 
   final List<NovelMessage> messages;
-  final bool isFirstPlay;
   final int currentScore;
   final int currentTurn;
   final NovelTask? currentTask;
@@ -1394,20 +1393,4 @@ class NovelBlindBoxReward {
   final int score;
   final int? newScore;
   final bool jackpot;
-}
-
-class NovelCharacterSetupInput {
-  const NovelCharacterSetupInput({
-    required this.name,
-    this.gender = '',
-    this.age,
-    this.description = '',
-    this.appearance = '',
-  });
-
-  final String name;
-  final String gender;
-  final int? age;
-  final String description;
-  final String appearance;
 }

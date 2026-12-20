@@ -814,6 +814,8 @@ class YoranBattleItemConsumption {
 typedef YoranBattleItemSettlementCallback = Future<Map<String, dynamic>?> Function(
   List<YoranBattleItemConsumption> consumptions,
   YoranBattleOutcome outcome,
+  int rounds,
+  double healthPercent,
 );
 
 /// 猫眼石扣除回调：后端只负责扣 1 个道具；成功后页面沿用旧版 _resetBattle()。
@@ -1010,6 +1012,8 @@ class YoranBattleEquipment {
 class YoranGeneratedBattleSetup {
   const YoranGeneratedBattleSetup({
     this.battleId = '',
+    this.playerBaseHp = 100,
+    this.healthPercent = 100,
     required this.playerName,
     required this.playerAvatar,
     required this.playerPortrait,
@@ -1023,6 +1027,8 @@ class YoranGeneratedBattleSetup {
   });
 
   final String battleId;
+  final int playerBaseHp;
+  final double healthPercent;
   final String playerName;
   final String playerAvatar;
   final String playerPortrait;
@@ -1212,12 +1218,12 @@ class YoranGeneratedBattleSetup {
     }
     final basicPowerPercent =
         _int(basicAttack['power_percent'], 65).clamp(35, 220).toInt();
-    final maxHp = _int(stats['max_health'], 100).clamp(1, 1000).toInt();
+    final maxHp = _int(stats['max_health'], 100).clamp(1, 10000).toInt();
     final playerMultiplier =
-        _double(matchup['player_damage_multiplier']).clamp(.05, 20).toDouble();
+        _double(matchup['player_damage_multiplier']).clamp(.05, 40).toDouble();
     final opponentMultiplier = _double(
       matchup['opponent_damage_multiplier'],
-    ).clamp(.05, 20).toDouble();
+    ).clamp(.05, 40).toDouble();
 
     final learned = _skills(player['skills'])
         .where((skill) => skill.name.trim() != '普通攻击')
@@ -1233,6 +1239,8 @@ class YoranGeneratedBattleSetup {
 
     return YoranGeneratedBattleSetup(
       battleId: _string(json['battle_id']),
+      healthPercent: (double.tryParse('${player['health_percent']}') ?? 100.0).clamp(0.0, 100.0).toDouble(),
+      playerBaseHp: _int(player['max_health'], 100).clamp(1, 10000).toInt(),
       playerName: _string(player['name']).isNotEmpty
           ? _string(player['name'])
           : (_string(assessedPlayer['name']).isNotEmpty
@@ -1244,7 +1252,12 @@ class YoranGeneratedBattleSetup {
       companions: _companions(player['companions']),
       playerItems: _items(playerAssets),
       playerEquipment: _equipment(playerAssets),
-      difficultyLabel: _string(matchup['difficulty_label']),
+      difficultyLabel: [
+        if (player['level'] is int && stats['level'] is int)
+          "Lv.${player['level']} vs Lv.${stats['level']}",
+        if (_string(matchup['difficulty_label']).isNotEmpty)
+          _string(matchup['difficulty_label']),
+      ].join(' · '),
       openingEstimate: _string(matchup['opening_estimate']),
       enemy: YoranBattleEnemy(
         name: opponentName,
@@ -1336,6 +1349,8 @@ const List<YoranBattleSkill> yoranDefaultBattleSkills = <YoranBattleSkill>[
 /// 正式模式应提供 [onSettleItems]，在返回剧情时一次性扣除本场消耗品。
 Future<YoranBattleOutcome?> showYoranBattlePage(
   BuildContext context, {
+  int playerBaseHp = 100,
+  double healthPercent = 100,
   String playerName = '玩家',
   String playerAvatar = '',
   String playerPortrait = '',
@@ -1363,6 +1378,8 @@ Future<YoranBattleOutcome?> showYoranBattlePage(
       transitionDuration: const Duration(milliseconds: 220),
       reverseTransitionDuration: const Duration(milliseconds: 220),
       pageBuilder: (_, animation, secondaryAnimation) => YoranBattlePage(
+        playerBaseHp: playerBaseHp,
+        healthPercent: healthPercent,
         playerName: playerName,
         playerAvatar: playerAvatar,
         playerPortrait: playerPortrait,
@@ -1553,6 +1570,8 @@ class _YoranGeneratedBattleLoaderPageState
     final setup = _setup;
     if (setup != null) {
       return YoranBattlePage(
+        playerBaseHp: setup.playerBaseHp,
+        healthPercent: setup.healthPercent,
         playerName: setup.playerName.trim().isNotEmpty
             ? setup.playerName.trim()
             : widget.playerName,
@@ -1632,8 +1651,8 @@ class _BattleSetupLoadingOverlay extends StatelessWidget {
 
     return SafeArea(
       child: Center(
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: compact ? 28 : 44),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.symmetric(horizontal: compact ? 16 : 32, vertical: 8),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: compact ? 330 : 420),
             child: Column(
@@ -1715,7 +1734,7 @@ class _BattleSetupLoadingOverlay extends StatelessWidget {
                     '生成失败',
                     style: TextStyle(
                       color: Colors.white.withOpacity(.84),
-                      fontSize: 11.5,
+                      fontSize: 16,
                       fontWeight: FontWeight.w600,
                       letterSpacing: 1.4,
                     ),
@@ -1730,8 +1749,8 @@ class _BattleSetupLoadingOverlay extends StatelessWidget {
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: Colors.white.withOpacity(.36),
-                          fontSize: 9.8,
+                          color: Colors.white70,
+                          fontSize: 13,
                           height: 1.45,
                           fontWeight: FontWeight.w400,
                         ),
@@ -1739,29 +1758,29 @@ class _BattleSetupLoadingOverlay extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 15),
-                  TextButton(
-                    onPressed: onRetry,
-                    style: TextButton.styleFrom(
-                      foregroundColor: Colors.white.withOpacity(.82),
-                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-                      minimumSize: const Size(0, 34),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.zero,
-                        side: BorderSide(
-                          color: Colors.white.withOpacity(.16),
-                          width: .7,
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 12,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white38),
+                          minimumSize: const Size(96, 44),
                         ),
+                        child: const Text('返回'),
                       ),
-                    ),
-                    child: const Text(
-                      '重试',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.2,
+                      FilledButton(
+                        onPressed: onRetry,
+                        style: FilledButton.styleFrom(
+                          foregroundColor: const Color(0xFF102010),
+                          backgroundColor: const Color(0xFF92DE82),
+                          minimumSize: const Size(96, 44),
+                        ),
+                        child: const Text('重试'),
                       ),
-                    ),
+                    ],
                   ),
                 ],
               ],
@@ -1777,6 +1796,8 @@ class YoranBattlePage extends StatefulWidget {
   const YoranBattlePage({
     super.key,
     this.random,
+    this.playerBaseHp = 100,
+    this.healthPercent = 100,
     this.playerName = '玩家',
     this.playerAvatar = '',
     this.playerPortrait = '',
@@ -1798,6 +1819,8 @@ class YoranBattlePage extends StatefulWidget {
   });
 
   final math.Random? random;
+  final int playerBaseHp;
+  final double healthPercent;
   final String playerName;
   final String playerAvatar;
   final String playerPortrait;
@@ -1967,9 +1990,9 @@ class _YoranBattlePageState extends State<YoranBattlePage>
   int get _enemyStartingQi =>
       (_currentEnemy.currentEnergy ?? 100).clamp(0, 100).toInt();
   double get _playerDamageMultiplier =>
-      _currentEnemy.playerDamageMultiplier.clamp(.05, 20).toDouble();
+      _currentEnemy.playerDamageMultiplier.clamp(.05, 40).toDouble();
   double get _opponentDamageMultiplier =>
-      _currentEnemy.opponentDamageMultiplier.clamp(.05, 20).toDouble();
+      _currentEnemy.opponentDamageMultiplier.clamp(.05, 40).toDouble();
   int get _playerHitBonusShift => _currentEnemy.playerHitBonusShift;
   int get _opponentHitBonusShift => _currentEnemy.opponentHitBonusShift;
   bool get _hasNextEnemy => _enemyIndex + 1 < _battleEnemies.length;
@@ -2083,7 +2106,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     final criticalAffix = _equipmentAffixTotal('critical_percent', cap: 24);
 
     // 强化最高+10；成功率由后端结算。攻击/生命/精力每级+3%；其余主属性采用较小增幅并继续受原硬上限约束。
-    _playerMaxHp = (_baseMaxHp *
+    _playerMaxHp = (widget.playerBaseHp *
             (1 + upperQuality * .10 + upperEnhancement * .03 + hpAffix / 100))
         .round();
     _playerMaxQi = (_baseMaxQi *
@@ -2122,7 +2145,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
         .toInt();
     // 背包+5/+10各额外增加1次道具使用；整场战斗共享次数。
     _maxItemUsesPerBattle = 2 + backQuality + (backEnhancement ~/ 5);
-    _playerHp = _playerMaxHp;
+    _playerHp = _initialHp;
     _playerQi = (_playerMaxQi * .40).round();
     for (final item in _battleItems) {
       _itemCounts[item.id] = item.quantity;
@@ -2667,11 +2690,18 @@ class _YoranBattlePageState extends State<YoranBattlePage>
 
   int _clampEnemyQi(int value) => value.clamp(0, 100).toInt();
 
+  int get _initialHp => math.max(1, (_playerMaxHp * widget.healthPercent / 100).round());
+
+  double get _remainingHealth => _playerHp == _initialHp
+      ? widget.healthPercent
+      : 100 * _playerHp / _playerMaxHp;
+
   int _scalePlayerDamage(int value) {
     if (value <= 0) return 0;
     return math.max(
       1,
-      (value * _playerDamageMultiplier * _equipmentAttackMultiplier).round(),
+      (value * _playerDamageMultiplier * _equipmentAttackMultiplier *
+          (widget.healthPercent < 15 ? .7 : widget.healthPercent < 40 ? .85 : 1)).round(),
     );
   }
 
@@ -3088,7 +3118,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     if (!_enemyBreathController.isAnimating) {
       unawaited(_enemyBreathController.repeat(reverse: true));
     }
-    _playerHp = _playerMaxHp;
+    _playerHp = _initialHp;
     _enemyIndex = 0;
     _enemyHp = _enemyStartingHp;
     _selectedSkillName = null;
@@ -4726,7 +4756,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
       // 正式战斗无论是否使用道具都必须回传胜负。旧逻辑只在 consumptions
       // 非空时调用回调，会让绝大多数战斗永远停留在 active 状态。
       if (widget.onSettleItems != null) {
-        settlement = await widget.onSettleItems!(consumptions, outcome);
+        settlement = await widget.onSettleItems!(consumptions, outcome, _round, _remainingHealth);
       } else if (consumptions.isNotEmpty && widget.onConsumeItem != null) {
         // 兼容旧接入：仍然延迟到战斗结束才调用，不在使用瞬间扣库存。
         for (final consumption in consumptions) {
@@ -6679,6 +6709,17 @@ class _YoranBattlePageState extends State<YoranBattlePage>
     }
 
     final rewards = <Widget>[];
+    final progress = _battleSettlement['progress'];
+    if (progress is Map) {
+      final xp = progress['xp_gained'] ?? 0;
+      if (xp != 0) {
+        rewards.add(_buildRewardRow(Icons.trending_up_rounded,
+            "Lv.${progress['level']} · ${progress['xp']}/${progress['xp_required']}", '+$xp'));
+      }
+      if (progress['affection_delta'] == 1) {
+        rewards.add(_buildRewardRow(Icons.favorite_border_rounded, '好感', '+1'));
+      }
+    }
     final rawScore = _battleSettlement['score_reward'];
     if (rawScore is Map) {
       final gained = int.tryParse('${rawScore['score'] ?? 0}') ?? 0;

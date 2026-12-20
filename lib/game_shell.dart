@@ -900,16 +900,32 @@ class _GameShellState extends State<GameShell> with WidgetsBindingObserver {
               final resume = await showDialog<bool>(
                 context: context,
                 barrierDismissible: false,
+                barrierColor: DreamTheme.scrim,
                 builder: (dialogContext) => AlertDialog(
-                  title: const Text('生成暂时中断'),
-                  content: const Text('已保存完成的阶段。继续生成会从中断处重试，不会再次扣除创建积分。'),
+                  backgroundColor: DreamTheme.panel,
+                  surfaceTintColor: Colors.transparent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    side: BorderSide(color: DreamTheme.line),
+                  ),
+                  title: Text('生成暂时中断', style: TextStyle(
+                    color: DreamTheme.text, fontWeight: FontWeight.w700, letterSpacing: 1.1, fontSize: 22,
+                  )),
+                  content: Text('进度已保存，可以从中断处继续。不会重复扣除创建积分。',
+                    style: TextStyle(color: DreamTheme.muted, fontSize: 14, height: 1.65)),
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.pop(dialogContext, false),
+                      style: TextButton.styleFrom(foregroundColor: DreamTheme.muted),
                       child: const Text('结束本次创建'),
                     ),
                     FilledButton(
                       onPressed: () => Navigator.pop(dialogContext, true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: DreamTheme.green,
+                        foregroundColor: DreamTheme.onGreen,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
                       child: const Text('继续生成'),
                     ),
                   ],
