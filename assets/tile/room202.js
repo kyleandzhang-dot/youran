@@ -271,7 +271,7 @@ void main(){
           a.path=navigation.route(a.cell,a.goal);
           a.wait=4+slot%3;
         }
-        let budget=dt*(spec.following?166:62);
+        let budget=dt*(spec.following ? (a.path.length>9 ? 265 : 184) : 62);
         while(budget>0&&a.path.length){
           const next=a.path.at(-1),dx=next.x-a.x,dy=next.y-a.y;
           const distance=Math.hypot(dx,dy);
@@ -294,7 +294,7 @@ void main(){
   }
   function move(dt,drive){
     const dx=drive?.[0]||0,dy=drive?.[1]||0;
-    const speed=dt*(drive?.[5]?190:124);
+    const speed=dt*(drive?.[5] ? 220 : 155);
     const steps=Math.ceil(speed/1.5);
     const a=x,b=y;
     for(let i=0;i<steps;i++){

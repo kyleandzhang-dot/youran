@@ -1,6 +1,19 @@
 import 'dart:ui';
 import 'dart:math' as math;
 
+/// Keyboard movement has priority. A half throw gives full walking speed.
+({Offset intent, bool running}) novelMovementInput(
+  Offset keyboard, Offset stick, {required bool shift}
+) {
+  if (keyboard != Offset.zero) return (intent: keyboard, running: shift);
+  final reach = stick.distance;
+  if (reach <= .03) return (intent: Offset.zero, running: false);
+  return (
+    intent: stick / math.max(.5, reach),
+    running: reach >= .85,
+  );
+}
+
 List<Map<String,dynamic>> novelSceneDepthOrder(List<Map<String,dynamic>> entries) {
   final indexed=entries.indexed.toList();
   indexed.sort((a,b) {

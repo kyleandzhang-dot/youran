@@ -35,7 +35,7 @@ const _mapBackground = BoxDecoration(
   gradient: RadialGradient(
     center: Alignment(0, -.18),
     radius: 1.05,
-    colors: <Color>[Color(0xFF28555e), Color(0xFF163e49), Color(0xFF102b36)],
+    colors: <Color>[Color(0xFF223c51), Color(0xFF162b40), Color(0xFF0c192b)],
     stops: <double>[0, .52, 1],
   ),
 );
@@ -212,150 +212,146 @@ class _AtlasGeometry {
 class _AtlasGround extends CustomPainter {
   const _AtlasGround(this.seed);
   final int seed;
+
   @override
   void paint(Canvas canvas, Size size) {
+    // Reuse the same sampled terrain throughout pan and zoom. Limit the mesh
+    // to 16-bit indices even when a story grows to hundreds of locations.
+    final step = math.max(4.0, size.longestSide / 212);
+    final cols = (size.width / step).ceil() + 1;
+    final rows = (size.height / step).ceil() + 1;
     final random = math.Random(seed);
-    final rect = Offset.zero & size;
-    final paint = Paint();
-    final center = size.center(Offset.zero);
-    final phase = random.nextDouble() * 6;
-    Path coast(double radius) {
-      final path = Path();
-      for (int i = 0; i < 640; i++) {
-        final a = i * math.pi / 320;
-        final r =
-            radius *
-            (1 +
-                .054 * math.sin(a * 7 + phase) +
-                .033 * math.cos(a * 13) +
-                .018 * math.sin(a * 29) +
-                .009 * math.cos(a * 67 + phase) +
-                .005 * math.sin(a * 121));
-        double axis(double n) => n.sign * math.pow(n.abs(), .61) * r;
-        final x = center.dx + axis(math.cos(a)) * size.width / 2;
-        final y = center.dy + axis(math.sin(a)) * size.height / 2;
-        if (i == 0) {
-          path.moveTo(x, y);
-        } else {
-          path.lineTo(x, y);
-        }
-      }
-      return path..close();
+    final noise = List.generate(65536, (_) => random.nextDouble() - .5);
+    double sample(double x, double y) {
+      final i = x.floor(), j = y.floor();
+      double at(int a, int b) => noise[(a & 255) + ((b & 255) << 8)];
+      double smooth(double t) => t * t * (3 - 2 * t);
+      final u = smooth(x - i), v = smooth(y - j);
+      return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) +
+          (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
     }
 
-    for (final r in [1.18, 1.13, 1.08, 1.04]) {
-      canvas.drawPath(
-        coast(r),
-        paint
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.2
-          ..color = const Color(0x377bc6c3),
-      );
+    final positions = Float32List(cols * rows * 2);
+    final colors = Int32List(cols * rows);
+    final elevation = Float32List(cols * rows);
+    final indices = Uint16List((cols - 1) * (rows - 1) * 6);
+    var index = 0;
+    for (var j = 0; j < rows; j++) {
+      for (var i = 0; i < cols; i++) {
+        final n = j * cols + i;
+        final u = i / (cols - 1), v = j / (rows - 1);
+        final x = u * size.width, y = v * size.height;
+        positions[n * 2] = x;
+        positions[n * 2 + 1] = y;
+        final edge = math.sqrt(math.pow(2 * u - 1, 2) + math.pow(2 * v - 1, 2));
+        final a = x / 164 + sample(x / 237, y / 237) * .8;
+        final b = y / 164 + sample(y / 209, x / 209) * .8;
+        double height = .54 - .63 * edge * edge;
+        for (var f = 1; f <= 16; f *= 2) {
+          height += sample(a * f, b * f) * .76 / f;
+        }
+        elevation[n] = height;
+        if (i == 0 || j == 0) continue;
+        indices[index++] = n - cols - 1;
+        indices[index++] = n - cols;
+        indices[index++] = n;
+        indices[index++] = n - cols - 1;
+        indices[index++] = n;
+        indices[index++] = n - 1;
+      }
     }
-    final land = coast(1);
-    canvas.drawPath(
-      land,
-      paint
-        ..strokeWidth = 12
-        ..color = const Color(0xff498888),
-    );
-    canvas.drawPath(
-      land,
-      paint
-        ..strokeWidth = 4
-        ..color = const Color(0xffc8c69c),
-    );
-    canvas.save();
-    canvas.clipPath(land);
-    canvas.drawRect(
-      rect.inflate(size.longestSide),
-      paint
-        ..style = PaintingStyle.fill
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xff315b57),
-            Color(0xff81916a),
-            Color(0xff486f5e),
-            Color(0xff254e4d),
-          ],
-        ).createShader(rect),
-    );
-    paint.shader = null;
-    for (int i = 0; i < math.min(440, size.width * size.height / 9700); i++) {
-      final origin = Offset(
-        random.nextDouble() * size.width,
-        random.nextDouble() * size.height,
+    const palette = [
+      Color(0xff203d53),
+      Color(0xff37677a),
+      Color(0xff86a59d),
+      Color(0xff426b69),
+      Color(0xff36565c),
+      Color(0xff586e78),
+      Color(0xffa6b5b8),
+    ];
+    const levels = [-.25, -.035, 0.0, .06, .3, .55, .87];
+    for (var n = 0; n < colors.length; n++) {
+      final h = elevation[n];
+      var k = 1;
+      while (k < levels.length - 1 && h > levels[k]) {
+        k++;
+      }
+      final t = ((h - levels[k - 1]) / (levels[k] - levels[k - 1])).clamp(
+        0.0,
+        1.0,
       );
-      canvas.save();
-      canvas.translate(origin.dx, origin.dy);
-      canvas.rotate(random.nextDouble() * 3);
-      final length = 30 + random.nextDouble() * 95;
-      final ridge = Path();
-      final angle = random.nextDouble() * math.pi * 2;
-      for (int j = 0; j < 72; j++) {
-        final a = j * math.pi / 36;
-        final r =
-            length *
-            (.86 +
-                .15 * math.cos(3 * a + angle) +
-                .08 * math.sin(5 * a) +
-                .045 * math.cos(9 * a + angle));
-        final x = r * math.cos(a), y = r * math.sin(a) * .54;
-        if (j == 0) {
-          ridge.moveTo(x, y);
-        } else {
-          ridge.lineTo(x, y);
+      final base = Color.lerp(palette[k - 1], palette[k], t)!;
+      final slope = (n >= cols && n % cols != 0)
+          ? (2 * h - elevation[n - 1] - elevation[n - cols]) / step
+          : 0.0;
+      final shade = h > 0 ? (slope * 11).clamp(-.32, .29) : 0.0;
+      final color = Color.lerp(
+        base,
+        shade > 0 ? const Color(0xffe2ebdc) : const Color(0xff061628),
+        shade.abs(),
+      )!;
+      final edge = math.min(
+        math.min(positions[n * 2], size.width - positions[n * 2]),
+        math.min(positions[n * 2 + 1], size.height - positions[n * 2 + 1]),
+      );
+      colors[n] = color
+          .withValues(alpha: (edge / 70).clamp(0.0, 1.0))
+          .toARGB32();
+    }
+    final terrain = ui.Vertices.raw(
+      ui.VertexMode.triangles,
+      positions,
+      colors: colors,
+      indices: indices,
+    );
+    canvas.drawVertices(terrain, BlendMode.src, Paint());
+    terrain.dispose();
+
+    // Intersect each triangle with the waterline and evenly spaced elevations.
+    final coast = Path(), contours = Path();
+    for (var i = 0; i < indices.length; i += 3) {
+      final a = indices[i], b = indices[i + 1], c = indices[i + 2];
+      final lo = math.min(elevation[a], math.min(elevation[b], elevation[c]));
+      final hi = math.max(elevation[a], math.max(elevation[b], elevation[c]));
+      for (
+        var level = math.max(0, (lo * 10).ceil());
+        level / 10 < hi;
+        level++
+      ) {
+        final h = level / 10;
+        final path = level == 0 ? coast : contours;
+        var first = true;
+        for (int j = 0; j < 3; j++) {
+          final from = indices[i + j], to = indices[i + (j + 1) % 3];
+          if ((elevation[from] > h) == (elevation[to] > h)) continue;
+          final t = (h - elevation[from]) / (elevation[to] - elevation[from]);
+          final x = positions[2 * from] * (1 - t) + positions[2 * to] * t;
+          final y =
+              positions[2 * from + 1] * (1 - t) + positions[2 * to + 1] * t;
+          if (first) {
+            path.moveTo(x, y);
+          } else {
+            path.lineTo(x, y);
+          }
+          first = false;
         }
       }
-      ridge.close();
-      for (int k = 0; k < 5; k++) {
-        canvas.drawPath(
-          ridge,
-          paint
-            ..style = PaintingStyle.fill
-            ..color = const Color(0x09112f31),
-        );
-        canvas.drawPath(
-          ridge,
-          paint
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = .8
-            ..color = const Color(0x26e1db9d),
-        );
-        canvas.translate(3, 1);
-        canvas.scale(.79);
-      }
-      canvas.restore();
     }
-    final river = Path();
-    for (double x = -size.width * .2; x < size.width * 1.2; x += 3) {
-      final y =
-          center.dy +
-          math.sin(x / 194 + phase) * size.height * .12 +
-          math.cos(x / 73) * 39 +
-          math.sin(x / 22) * 7;
-      if (x == -size.width * .2) {
-        river.moveTo(x, y);
-      } else {
-        river.lineTo(x, y);
-      }
-    }
+    final ink = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
     canvas.drawPath(
-      river,
-      paint
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 12
-        ..color = const Color(0x889bbf9e),
+      contours,
+      ink
+        ..color = const Color(0x2bbcd9db)
+        ..strokeWidth = .65,
     );
     canvas.drawPath(
-      river,
-      paint
-        ..strokeWidth = 8
-        ..color = const Color(0xff317581),
+      coast,
+      ink
+        ..color = const Color(0x99c3e6da)
+        ..strokeWidth = 1.3,
     );
-    canvas.restore();
   }
 
   @override
@@ -456,17 +452,15 @@ class _NovelWorldMapPageState extends State<_NovelWorldMapPage>
 
   Widget _atlasLabel(_WorldMapEntry e, bool region, VoidCallback tap) {
     final color = e.current
-        ? const Color(0xffffdb89)
+        ? const Color(0xffffda94)
         : e.unlocked
-        ? const Color(0xfffff9e8)
-        : const Color(0xffd1d7ce);
+        ? const Color(0xfff4f8fc)
+        : const Color(0xffa5b8c8);
     final width = region ? 168.0 : 208.0;
-    final height = region ? 112.0 : 166.0;
+    final height = region ? 120.0 : 166.0;
     final diameter = region ? 62.0 : 68.0;
     const shadow = [
-      Shadow(blurRadius: 4, color: Colors.black),
-      Shadow(blurRadius: 8, color: Colors.black),
-      Shadow(offset: Offset(0, 1), blurRadius: 2, color: Colors.black),
+      Shadow(offset: Offset(0, 1), blurRadius: 4, color: Color(0xb0102032)),
     ];
     return SizedBox(
       width: width,
@@ -485,17 +479,40 @@ class _NovelWorldMapPageState extends State<_NovelWorldMapPage>
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: color,
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x80000000),
-                      blurRadius: 8,
-                      offset: Offset(0, 3),
+                  boxShadow: [
+                    const BoxShadow(
+                      color: Color(0x55304051),
+                      blurRadius: 10,
+                      offset: Offset(0, 4),
                     ),
+                    if (e.current) ...[
+                      const BoxShadow(
+                        color: Color(0x3bffcb72),
+                        blurRadius: 22,
+                        spreadRadius: 4,
+                      ),
+                      const BoxShadow(
+                        color: Color(0x55ffda94),
+                        spreadRadius: 5,
+                      ),
+                    ],
                   ],
                 ),
                 child: ClipOval(child: _WorldSceneImage(source: e.imageUrl)),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 9),
+            ] else ...[
+              Icon(
+                e.current
+                    ? Icons.my_location_rounded
+                    : e.unlocked
+                    ? Icons.location_on_outlined
+                    : Icons.lock_outline_rounded,
+                size: e.current ? 26 : 18,
+                color: color,
+                shadows: shadow,
+              ),
+              const SizedBox(height: 5),
             ],
             Text(
               e.name,
@@ -503,7 +520,7 @@ class _NovelWorldMapPageState extends State<_NovelWorldMapPage>
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: color,
-                fontSize: region ? 21 : 16,
+                fontSize: region ? 19 : 15,
                 fontWeight: FontWeight.w700,
                 letterSpacing: region ? 2 : .4,
                 shadows: shadow,
@@ -522,7 +539,7 @@ class _NovelWorldMapPageState extends State<_NovelWorldMapPage>
             else if (e.people.isNotEmpty) ...[
               const SizedBox(height: 5),
               FittedBox(
-                child: NovelMapCharacterFaces(people: e.people, size: 40),
+                child: NovelMapCharacterFaces(people: e.people, size: 32),
               ),
             ],
           ],
@@ -799,112 +816,122 @@ class _NovelWorldMapPageState extends State<_NovelWorldMapPage>
                         void overview() =>
                             focus(atlas.size.center(Offset.zero), fit);
 
-                        return Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            GestureDetector(
-                              onDoubleTapDown: (d) => _doubleTapDetails = d,
-                              onDoubleTap: () {
-                                if (_transformController.value
-                                        .getMaxScaleOnAxis() >
-                                    1) {
-                                  overview();
-                                  return;
-                                }
-                                focus(
-                                  _transformController.toScene(
-                                    _doubleTapDetails!.localPosition,
-                                  ),
-                                  1.5,
-                                );
-                              },
-                              child: InteractiveViewer(
-                                transformationController: _transformController,
-                                onInteractionStart: (_) =>
-                                    _zoomAnimController.stop(),
-                                constrained: false,
-                                minScale: fit,
-                                maxScale: 3.6,
-                                boundaryMargin: EdgeInsets.all(
-                                  viewport.longestSide / fit,
-                                ),
-                                child: SizedBox.fromSize(
-                                  size: atlas.size,
-                                  child: Stack(
-                                    clipBehavior: Clip.none,
-                                    children: [
-                                      Positioned.fill(
-                                        child: RepaintBoundary(
-                                          child: CustomPaint(
-                                            painter: _AtlasGround(_layoutSeed),
-                                          ),
-                                        ),
+                        return GestureDetector(
+                          onDoubleTapDown: (d) => _doubleTapDetails = d,
+                          onDoubleTap: () {
+                            if (_transformController.value.getMaxScaleOnAxis() >
+                                1) {
+                              overview();
+                              return;
+                            }
+                            focus(
+                              _transformController.toScene(
+                                _doubleTapDetails!.localPosition,
+                              ),
+                              1.5,
+                            );
+                          },
+                          child: InteractiveViewer(
+                            transformationController: _transformController,
+                            onInteractionStart: (_) =>
+                                _zoomAnimController.stop(),
+                            constrained: false,
+                            minScale: fit,
+                            maxScale: 3.6,
+                            boundaryMargin: EdgeInsets.all(
+                              viewport.longestSide / fit,
+                            ),
+                            child: SizedBox.fromSize(
+                              size: atlas.size,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Positioned.fill(
+                                    child: RepaintBoundary(
+                                      child: CustomPaint(
+                                        painter: _AtlasGround(_layoutSeed),
                                       ),
-                                      Positioned.fill(
-                                        child: ValueListenableBuilder<bool>(
-                                          valueListenable: _showPlaces,
-                                          builder: (context, detail, _) {
-                                            final points = <Offset>[];
-                                            final pins = <Widget>[];
+                                    ),
+                                  ),
+                                  Positioned.fill(
+                                    child: ValueListenableBuilder<bool>(
+                                      valueListenable: _showPlaces,
+                                      builder: (context, detail, _) {
+                                        final points = <Offset>[];
+                                        final pins = <Widget>[];
+                                        for (
+                                          var i = 0;
+                                          i < entries.length;
+                                          i++
+                                        ) {
+                                          final region = entries[i];
+                                          final center = atlas.centers[i];
+                                          if (detail &&
+                                              region.children.isNotEmpty) {
                                             for (
-                                              var i = 0;
-                                              i < entries.length;
-                                              i++
+                                              var k = 0;
+                                              k < region.children.length;
+                                              k++
                                             ) {
-                                              final region = entries[i];
-                                              final center = atlas.centers[i];
-                                              if (detail &&
-                                                  region.children.isNotEmpty) {
-                                                for (
-                                                  var k = 0;
-                                                  k < region.children.length;
-                                                  k++
-                                                ) {
-                                                  final place =
-                                                      region.children[k];
-                                                  points.add(atlas.place(i, k));
-                                                  pins.add(
-                                                    _atlasLabel(
-                                                      place,
-                                                      false,
-                                                      () => _onEntryTap(place),
-                                                    ),
-                                                  );
-                                                }
-                                              } else {
-                                                points.add(center);
-                                                pins.add(
-                                                  _atlasLabel(
-                                                    region,
-                                                    true,
-                                                    () => focus(
-                                                      center,
-                                                      _locationZoom,
-                                                    ),
-                                                  ),
-                                                );
-                                              }
+                                              final place = region.children[k];
+                                              points.add(atlas.place(i, k));
+                                              pins.add(
+                                                _atlasLabel(
+                                                  place,
+                                                  false,
+                                                  () => _onEntryTap(place),
+                                                ),
+                                              );
                                             }
-                                            return Flow(
-                                              clipBehavior: Clip.none,
-                                              delegate: _AtlasPinFlow(
-                                                _transformController,
-                                                viewport,
-                                                points,
+                                          } else {
+                                            points.add(center);
+                                            pins.add(
+                                              _atlasLabel(
+                                                region,
+                                                true,
+                                                () => focus(
+                                                  center,
+                                                  _locationZoom,
+                                                ),
                                               ),
-                                              children: pins,
                                             );
-                                          },
-                                        ),
-                                      ),
-                                    ],
+                                          }
+                                        }
+                                        return Flow(
+                                          clipBehavior: Clip.none,
+                                          delegate: _AtlasPinFlow(
+                                            _transformController,
+                                            viewport,
+                                            points,
+                                          ),
+                                          children: pins,
+                                        );
+                                      },
+                                    ),
                                   ),
-                                ),
+                                ],
                               ),
                             ),
-                          ],
+                          ),
                         );
                       },
+                    ),
+                  ),
+                  const IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color(0x99101d30),
+                            Colors.transparent,
+                            Colors.transparent,
+                            Color(0x55101d30),
+                          ],
+                          stops: [0, .2, .78, 1],
+                        ),
+                      ),
                     ),
                   ),
                   Positioned(
@@ -960,7 +987,7 @@ class _WorldMapPageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final leftInset = desktopMode ? 46.0 : 10.0;
     final rightInset = desktopMode ? 54.0 : 12.0;
-    final contentMaxWidth = desktopMode ? 1440.0 : 560.0;
+    final contentMaxWidth = desktopMode ? 1440.0 : double.infinity;
     final topInset = desktopMode ? 14.0 : 4.0;
 
     return Center(
@@ -996,7 +1023,7 @@ class _WorldMapPageHeader extends StatelessWidget {
                     const Text(
                       '地图',
                       style: TextStyle(
-                        color: Color(0xFFE9E4D5),
+                        color: Color(0xFFF5F8FC),
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 1.6,
@@ -1021,7 +1048,11 @@ class _WorldSceneImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clean = source.trim();
-    final pixels = (68 * MediaQuery.devicePixelRatioOf(context)).ceil();
+    // Wide street art is center-cropped into a circular landmark.
+    final pixels = (192 * MediaQuery.devicePixelRatioOf(context))
+        .ceil()
+        .clamp(192, 512)
+        .toInt();
     final fallback = Container(color: Colors.transparent);
     if (clean.isEmpty) return fallback;
 

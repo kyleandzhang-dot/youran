@@ -2886,8 +2886,10 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
   static const double _sceneNpcMoveSpeedPx = 100.0 * _movementSpeedScale;
   double get _playerSpeedFactor =>
       1.3 * tileControls.speed * widget.movementSpeedMultiplier.clamp(0.0, 1.0);
+  static const _walkSpeed = 13.0 * 1.5;
+  static const _runSpeed = 24.0 * 1.4;
   double get _maxMoveSpeedPx => widget.playerPose == 'stand'
-      ? 165.0 * _movementSpeedScale * _playerSpeedFactor
+      ? 165.0 * _movementSpeedScale * _playerSpeedFactor * 1.5
       : 0.0;
 
   // Camera state lives in projected world coordinates. Keeping it independent
@@ -3786,7 +3788,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
       if (!npc.followingPath && npc.target!=null) continue;
       final desired=novelFollowSlot(position,novelFacingVector(leader?.facing ?? _facing),slot);
       final destination=_nearestWalkable(desired);
-      npc.followSpeed=math.max(_sceneNpcMoveSpeedPx,_maxMoveSpeedPx)*(gap>4 ? 1.65 : 1.08);
+      npc.followSpeed=math.max(_sceneNpcMoveSpeedPx,math.max(_maxMoveSpeedPx,_driveVelocityPx.distance))*(gap>4 ? 1.65 : 1.08);
       if (npc.target!=null && (npc.target!-destination).distance<.55) continue;
       final path=novelSceneFindPath(npc.position,destination,width:_gridWidth,height:_gridHeight,canStand:_canStand);
       npc.motionPath..clear()..addAll(path);
@@ -4765,7 +4767,13 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     final dt = math.min(ground == null ? .035 : .1, math.max(.001, now.difference(last).inMicroseconds / 1000000));
     final metrics = _sceneMetrics();
 
-    var intent = _combinedMoveIntent();
+    final input = novelMovementInput(
+      _keyboardIntent(), _joystickActive ? _joystickIntent : Offset.zero,
+      shift: HardwareKeyboard.instance.isShiftPressed,
+    );
+    final running = input.running;
+    final speed = _maxMoveSpeedPx * (running ? _runSpeed / _walkSpeed : 1);
+    var intent = input.intent;
     if(metrics.surface!=null&&intent.dy.abs()<intent.dx.abs()*.26)intent=Offset(intent.dx,0);
     final hasInput = intent.distance > .03;
     intent = _normalized(intent);
@@ -4783,19 +4791,17 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
     }
     if (ground != null) {
       if(widget.playerPose!='stand'){_stopMotionImmediately();return;}
-      final running=HardwareKeyboard.instance.isShiftPressed;
+
       if (_tileIntent != intent || running!=_tileRunning) {
         setState((){
           _tileRunning=running;
           _tileIntent=intent;
-          _driveVelocityPx=intent*_maxMoveSpeedPx;
+          _driveVelocityPx=intent*speed;
         });
       }
       return;
     }
-    final targetVelocity = hasInput
-        ? Offset(intent.dx * _maxMoveSpeedPx, intent.dy * _maxMoveSpeedPx)
-        : Offset.zero;
+    final targetVelocity = intent * speed;
     const velocityResponse = 13.0;
     final velocityFactor = 1.0 - math.exp(-velocityResponse * dt);
     _driveVelocityPx = Offset(
@@ -5602,7 +5608,7 @@ class _SceneAssetCanvasState extends State<_SceneAssetCanvas> with WidgetsBindin
                 params:jsonEncode([uv.dx,uv.dy,_tileZoom,_tilePitch,tileControls.style,(tileControls.relief*100).round(),tileControls.highDefinition,_customThreeSource==null && _sourceFloor["repeat_paving"]==true,metrics.three?.target,
                   widget.playerPose=='stand' ? [
                     widget.movementEnabled ? _tileIntent.dx : 0,widget.movementEnabled ? _tileIntent.dy : 0,
-                    (_tileRunning ? 24.0 : 13.0) * _playerSpeedFactor * _tileIntent.distance,
+                    (_tileRunning ? _runSpeed : _walkSpeed) * _playerSpeedFactor * _tileIntent.distance,
                     1.8*(.5-_playerRadius/_gridWidth),1.6*(.5-_playerRadius/_gridHeight),_tileRunning,
                     widget.playerPortraitUrl,_facing,
                   ] : null,_tileWarp,

@@ -51,7 +51,7 @@ class _MapController extends ChangeNotifier implements NovelGameController {
 void main() {
   for (final size in [const Size(390, 844), const Size(1280, 800)]) {
     testWidgets(
-      '$size opens centered on the current place, supports overview and recenter',
+      '$size opens centered on the current place, supports pinch and double tap without a toolbar',
       (tester) async {
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -66,7 +66,29 @@ void main() {
         final camera = viewer.transformationController!;
         final opening = camera.value.clone();
         final label = tester.widget<Text>(find.text('商店街'));
-        await tester.tap(find.byTooltip('放大'));
+        for (final label in ['放大', '缩小', '全图', '当前位置']) {
+          expect(find.byTooltip(label), findsNothing);
+        }
+        final center = size.center(Offset.zero);
+        expect(
+          (tester.getCenter(find.text('商店街')).dx - center.dx).abs(),
+          lessThan(1),
+        );
+        final left = await tester.startGesture(
+          center - const Offset(44, 0),
+          pointer: 1,
+        );
+        final right = await tester.startGesture(
+          center + const Offset(44, 0),
+          pointer: 2,
+        );
+        for (var i = 0; i < 6; i++) {
+          await left.moveBy(const Offset(-10, 0));
+          await right.moveBy(const Offset(10, 0));
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        await left.up();
+        await right.up();
         await tester.pumpAndSettle();
         expect(
           camera.value.getMaxScaleOnAxis(),
@@ -77,13 +99,10 @@ void main() {
         controller.refreshSnapshot();
         await tester.pumpAndSettle();
         expect(camera.value.storage, orderedEquals(manual.storage));
-        await tester.tap(find.byTooltip('当前位置'));
-        await tester.pumpAndSettle();
-        expect(
-          (tester.getCenter(find.text('商店街')).dx - size.width / 2).abs(),
-          lessThan(1),
-        );
-        await tester.tap(find.byTooltip('全图'));
+        final point = center + const Offset(0, 110);
+        await tester.tapAt(point);
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tapAt(point);
         await tester.pumpAndSettle();
         expect(find.text('北岸'), findsOneWidget);
         expect(find.text('商店街'), findsNothing);
@@ -94,12 +113,6 @@ void main() {
         expect(find.byType(Image), findsOneWidget);
         expect(tester.getRect(find.byType(Image)).width, closeTo(64, 0.1));
         expect(find.text('小'), findsOneWidget);
-        await tester.tap(find.byTooltip('全图'));
-        await tester.pumpAndSettle();
-        expect(find.text('商店街'), findsNothing);
-        await tester.tap(find.byTooltip('当前位置'));
-        await tester.pumpAndSettle();
-        expect(camera.value.storage, orderedEquals(opening.storage));
         await tester.pumpWidget(const SizedBox());
         controller.dispose();
       },

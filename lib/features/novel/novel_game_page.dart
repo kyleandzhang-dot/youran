@@ -3647,22 +3647,6 @@ class _NovelGamePageState extends State<NovelGamePage>
                         ),
                       ),
 
-                    if (keepMapVisible && controller.canExploreScene &&
-                        !controller.pendingFateRevert && _primaryTab == _NovelPrimaryTab.story)
-                      Positioned(
-                        right: 60, top: MediaQuery.paddingOf(context).top + 48,
-                        child: TextButton.icon(
-                          style: TextButton.styleFrom(foregroundColor: Colors.white,
-                              backgroundColor: Colors.black26),
-                          icon: const Icon(Icons.skip_next_outlined, size: 18),
-                          label: const Text('返回探索'),
-                          onPressed: () {
-                            controller.goLatest();
-                            _showMainView(exploring: true);
-                          },
-                        ),
-                      ),
-
                     // 移动输入只属于探索场景，插画剧情页不显示轮盘。
                     if (canMove && !(gameViewport.portraitPhone && keyboardActive))
                       Positioned(

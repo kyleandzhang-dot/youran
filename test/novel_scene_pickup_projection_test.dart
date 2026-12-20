@@ -3,6 +3,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_scene_walkability.dart';
 
 void main() {
+  test('stick ramps to walking, runs at 85%, stops on release', () {
+    const zero = Offset.zero;
+    expect(novelMovementInput(zero, const Offset(.2, 0), shift: false).intent.dx, .4);
+    expect(novelMovementInput(zero, const Offset(.5, 0), shift: false).intent.dx, 1);
+    expect(novelMovementInput(zero, const Offset(.84, 0), shift: false).running, isFalse);
+    expect(novelMovementInput(zero, const Offset(.85, 0), shift: false).running, isTrue);
+    expect(novelMovementInput(zero, zero, shift: true).intent, zero);
+    const right = Offset(1, 0);
+    expect(novelMovementInput(right, right, shift: false).running, isFalse);
+    expect(novelMovementInput(right, zero, shift: true).running, isTrue);
+  });
   test('Ground items and actors occlude each other according to foot depth', () {
     final actor={'kind':'player','depth':100.0};
     final item={'kind':'ground_item','depth':90.0};
