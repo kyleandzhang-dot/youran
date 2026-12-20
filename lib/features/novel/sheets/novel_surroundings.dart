@@ -654,7 +654,6 @@ class _SurroundRecipe {
     required this.label,
     required this.text,
     this.consume = const <String>[],
-    this.keep = const <String>[],
     this.resultType = _SurroundNodeType.product,
     this.resultCollectible = false,
   });
@@ -665,7 +664,6 @@ class _SurroundRecipe {
   final String label;
   final String text;
   final List<String> consume;
-  final List<String> keep;
   final _SurroundNodeType resultType;
   final bool resultCollectible;
 }
@@ -691,7 +689,6 @@ class _SurroundInfo {
     required this.text,
     this.title = '',
     this.consume = const <String>[],
-    this.keep = const <String>[],
     this.created = const <String>[],
     this.gain = const <String>[],
   });
@@ -699,7 +696,6 @@ class _SurroundInfo {
   final String text;
   final String title;
   final List<String> consume;
-  final List<String> keep;
   final List<String> created;
   final List<String> gain;
 }
@@ -1665,7 +1661,6 @@ class _NovelSurroundingsPageState extends State<_NovelSurroundingsPage> {
           title: '组合成功',
           text: recipe.text,
           consume: recipe.consume,
-          keep: recipe.keep,
           created: <String>[recipe.result],
         );
       });
@@ -2184,8 +2179,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
   static const int _columns = 6;
   static const int _rows = 6;
   static const int _startIndex = 20;
-  static const Color _dangerRed = Colors.white;
-  static const Color _rareGold = Colors.white;
 
   Map<int, _FogTileDef> _tiles = <int, _FogTileDef>{};
   final Map<int, List<_FogDrop>> _lootByTile = <int, List<_FogDrop>>{};
@@ -2194,12 +2187,9 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
   final Map<String, int> _bag = <String, int>{};
   final Map<String, int> _bagQuality = <String, int>{};
   OverlayEntry? _rewardToastEntry;
-  int? _scoreOverride;
 
   int _seed = 0;
   int _coconutBaseReward = 1;
-  String _message = '';
-  bool _completed = false;
   bool _developerBattleOpening = false;
   String _remoteSceneKey = '';
 
@@ -2234,8 +2224,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
   bool _walkLayoutReady = false;
   bool _playerFacingLeft = false;
   bool _playerMoving = false;
-  Uint8List? _previewBackgroundBytes;
-  Uint8List? _previewPortraitBytes;
   final Set<int> _walkSensed = <int>{};
 
   // 手机端：场景本身用拖动手势驱动浮动摇杆，而可拾取物也要接收点击。
@@ -2390,12 +2378,7 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     }
     _syncSceneImageRefresh();
 
-    if (payload.isEmpty) {
-      _message = widget.controller.isSurroundingsLoading
-          ? '正在生成当前场景的探索内容…'
-          : '当前探索内容尚未载入。';
-      return;
-    }
+    if (payload.isEmpty) return;
 
     final incomingSeed = intValue(payload['scene_seed']);
 
@@ -2413,7 +2396,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
               : const <dynamic>[20])
           .map(intValue));
     // 自由走路不在本地预扣体力；真正的格子 reveal 仍由后端 grid_energy 权威校验。
-    _completed = stringValue(payload['status']) == 'exhausted';
     if (sceneChanged) {
       _bag.clear();
       _bagQuality.clear();
@@ -2447,10 +2429,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
         _searched.add(entry.key);
       }
     }
-    final eventText = stringValue(asJsonMap(payload['event'])['text']).trim();
-    _message = eventText.isNotEmpty
-        ? eventText
-        : stringValue(payload['goal'], '在场景中自由走动，靠近后直接发现周围内容。');
   }
 
   Map<int, _FogTileDef> _generateRemoteMap(JsonMap payload) {
@@ -2515,7 +2493,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     _searched.clear();
     _bag.clear();
     _bagQuality.clear();
-    _completed = false;
     _walkLayoutReady = false;
     _playerWorldX = 0;
     _walkInput = Offset.zero;
@@ -2523,7 +2500,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     _walkJoystickKnobOffset = Offset.zero;
     _walkSensed.clear();
     _coconutBaseReward = 1 + math.Random(_seed ^ 0x5F3759DF).nextInt(2);
-    _message = '自由探索。走近后会直接看见物品、搜刮点、危险或敌人。';
   }
 
   int _quality(math.Random random, {int min = 1, int max = 6}) {
@@ -2872,56 +2848,8 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     );
   }
 
-  Iterable<int> _neighbors(int index) sync* {
-    final row = _rowOf(index);
-    final col = _columnOf(index);
-    for (var dr = -1; dr <= 1; dr++) {
-      for (var dc = -1; dc <= 1; dc++) {
-        if (dr == 0 && dc == 0) continue;
-        final nr = row + dr;
-        final nc = col + dc;
-        if (nr < 0 || nr >= _rows || nc < 0 || nc >= _columns) continue;
-        yield nr * _columns + nc;
-      }
-    }
-  }
-
-  bool _isFrontier(int index) {
-    if (_revealed.contains(index)) return false;
-    return _neighbors(index).any(_revealed.contains);
-  }
-
-  bool _isInteresting(_FogTileKind kind) {
-    return kind == _FogTileKind.genericItem ||
-        kind == _FogTileKind.branch ||
-        kind == _FogTileKind.stone ||
-        kind == _FogTileKind.vine ||
-        kind == _FogTileKind.coconutTree ||
-        kind == _FogTileKind.bottle ||
-        kind == _FogTileKind.scavenge ||
-        kind == _FogTileKind.cache;
-  }
-
-  int _nearbyInterest(int index) {
-    return _neighbors(index)
-        .where((other) =>
-            !_revealed.contains(other) && _isInteresting(_tileAt(other).kind))
-        .length;
-  }
-
-  int _nearbyDanger(int index) {
-    return _neighbors(index)
-        .where((other) =>
-            !_revealed.contains(other) &&
-            (_tileAt(other).kind == _FogTileKind.hazard ||
-                _tileAt(other).kind == _FogTileKind.normalEnemy ||
-                _tileAt(other).kind == _FogTileKind.eliteEnemy))
-        .length;
-  }
-
   bool get _hasHook => (_bag['简易椰钩'] ?? 0) > 0;
   int get _hookQuality => _bagQuality['简易椰钩'] ?? 1;
-  int get _foundCount => _searched.length;
   bool get _canCraftSharpStick => (_bag['木枝'] ?? 0) > 0 && (_bag['石片'] ?? 0) > 0;
   bool get _canCraftHook => (_bag['削尖长棍'] ?? 0) > 0 && (_bag['藤条'] ?? 0) > 0;
 
@@ -2982,29 +2910,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     return null;
   }
 
-  List<String> get _availableCraftInputs {
-    if (_remote) {
-      final recipe = _availableRemoteRecipe;
-      if (recipe == null) return const <String>[];
-      return <String>[
-        _remoteNodeLabel(stringValue(recipe['a'])),
-        _remoteNodeLabel(stringValue(recipe['b'])),
-      ];
-    }
-    return switch (_availableCraftResult) {
-      '简易椰钩' => const <String>['削尖长棍', '藤条'],
-      '削尖长棍' => const <String>['木枝', '石片'],
-      _ => const <String>[],
-    };
-  }
-
-  String get _availableCraftSummary {
-    final result = _availableCraftResult;
-    final inputs = _availableCraftInputs;
-    if (result == null || inputs.length != 2) return '';
-    return '${inputs[0]} + ${inputs[1]} → $result';
-  }
-
   void _craftAvailableRecipe() {
     if (_remote) {
       final recipe = _availableRemoteRecipe;
@@ -3018,9 +2923,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
         final resultQuality = _craftedQuality('木枝', '石片', bonus: 1);
         if (_consumeItem('木枝') && _consumeItem('石片')) {
           _addItem('削尖长棍', quality: resultQuality);
-          _message = _canCraftHook
-              ? '制作完成：获得「削尖长棍」· ${_qualityLabel(resultQuality)}。✦ 已可继续制作「简易椰钩」。'
-              : '制作完成：获得「削尖长棍」· ${_qualityLabel(resultQuality)}。搜到藤条后会自动提示下一步制作。';
         }
         return;
       }
@@ -3028,23 +2930,9 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
         final resultQuality = _craftedQuality('削尖长棍', '藤条', bonus: 1);
         if (_consumeItem('削尖长棍') && _consumeItem('藤条')) {
           _addItem('简易椰钩', quality: resultQuality);
-          _message = '制作完成：获得「简易椰钩」· ${_qualityLabel(resultQuality)}！靠近椰子树后即可直接互动。';
         }
       }
     });
-  }
-
-  String _craftHintAfterPickup() {
-    final summary = _availableCraftSummary;
-    return summary.isEmpty ? '' : ' ✦ 已发现可制作：$summary。';
-  }
-
-  void _reset() {
-    if (_remote) {
-      unawaited(widget.controller.loadSurroundings(force: true));
-      return;
-    }
-    setState(() => _startNewRun());
   }
 
   void _tapTile(int index) {
@@ -3118,7 +3006,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
       final reveal = _developerBlindBoxReveal(index);
       setState(() {
         _searched.add(index);
-        _message = '开发者预览：发现「福袋」！刮开约 40% 查看奖励。（不写入存档）';
       });
       _showRemoteRewardToast(
         text: '发现 福袋 ×1',
@@ -3135,18 +3022,11 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
           'reveal': reveal,
         },
       );
-      if (!mounted) return;
-      final revealName = stringValue(reveal['name'], '神秘奖励');
-      final revealAmount = intValue(reveal['score'] ?? reveal['quantity'], 1);
-      setState(() {
-        _message = '福袋刮奖预览：$revealName ×$revealAmount。（开发者预览，不写入存档）';
-      });
       return;
     }
 
     setState(() {
       _searched.add(index);
-      _message = '开发者奖励预览：${tile.label}${amount > 1 ? ' ×$amount' : ''}。（不写入存档）';
     });
     _showRemoteRewardToast(
       text: rewardType == 'score'
@@ -3159,40 +3039,15 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
 
   Future<void> _openDeveloperBattle(int index, _FogTileDef tile) async {
     final launcher = widget.previewBattleLauncher;
-    if (launcher == null || _developerBattleOpening) {
-      if (launcher == null) {
-        setState(() => _message = '当前开发者入口尚未接入战斗页面。');
-      }
-      return;
-    }
-
-    setState(() {
-      _developerBattleOpening = true;
-      _message = '正在进入与「${tile.label}」的战斗…';
-    });
+    if (launcher == null || _developerBattleOpening) return;
+    setState(() => _developerBattleOpening = true);
     try {
       final outcome = await launcher(
         enemyName: tile.label,
         quality: tile.quality,
         elite: tile.kind == _FogTileKind.eliteEnemy,
       );
-      if (!mounted) return;
-      setState(() {
-        switch (outcome) {
-          case 'victory':
-            _searched.add(index);
-            _message = '战斗胜利：「${tile.label}」已处理。本次测试不产生掉落。';
-            break;
-          case 'defeat':
-            _message = '战斗失败。「${tile.label}」仍可再次挑战。';
-            break;
-          case 'escaped':
-            _message = '已从测试战斗中逃跑。「${tile.label}」仍可再次挑战。';
-            break;
-          default:
-            _message = '已退出测试战斗。「${tile.label}」仍可再次挑战。';
-        }
-      });
+      if (mounted && outcome == 'victory') _searched.add(index);
     } finally {
       if (mounted) setState(() => _developerBattleOpening = false);
     }
@@ -3203,21 +3058,11 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     final a = stringValue(recipe['a']).trim();
     final b = stringValue(recipe['b']).trim();
     if (a.isEmpty || b.isEmpty) return;
-    setState(() => _message = '正在组合「${_remoteNodeLabel(a)}」与「${_remoteNodeLabel(b)}」…');
     try {
-      final payload = await widget.controller.combineSurroundNodes(a, b);
-      if (!mounted) return;
-      final event = asJsonMap(payload['event']);
-      setState(() {
-        _message = stringValue(event['text'], '组合成功，新的物品格已经出现。');
-      });
+      await widget.controller.combineSurroundNodes(a, b);
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _message = widget.controller.surroundingsError.trim().isEmpty
-            ? '组合失败，请重试。'
-            : widget.controller.surroundingsError.trim();
-      });
+      // The controller records the failure and notifies listeners.
+      return;
     }
   }
 
@@ -3283,7 +3128,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     if (widget.controller.isSurroundingsActionRunning) return;
 
     if (index == _startIndex) {
-      setState(() => _message = '这里是探索起点。继续向场景深处走动。');
       return;
     }
 
@@ -3307,25 +3151,12 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
           // reveal 会刷新 surroundingsData；重新读取，避免继续使用旧 tile。
           tile = _tileAt(index);
         } catch (_) {
-          if (!mounted) return;
-          setState(() {
-            _message = widget.controller.surroundingsError.trim().isEmpty
-                ? '这里暂时无法处理，请重试。'
-                : widget.controller.surroundingsError.trim();
-          });
           return;
         }
       }
     }
 
-    if (tile.nodeId.isEmpty) {
-      setState(() => _message = '这里暂时没有发现可以带走的东西。');
-      return;
-    }
-    if (_searched.contains(index)) {
-      setState(() => _message = '「${tile.label}」已经处理过了。');
-      return;
-    }
+    if (tile.nodeId.isEmpty || _searched.contains(index)) return;
     if (tile.kind == _FogTileKind.normalEnemy ||
         tile.kind == _FogTileKind.eliteEnemy) {
       widget.onClose?.call();
@@ -3339,15 +3170,11 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     if (_isRemoteRecipeInput(tile.nodeId)) {
       setState(() {
         _searched.add(index);
-        _message = _availableRemoteRecipe == null
-            ? '已收集「${tile.label}」。继续寻找与其匹配的材料。'
-            : '已收集「${tile.label}」。材料已经凑齐，可以制作。';
       });
       _showRemoteRewardToast(text: '收集 ${tile.label}');
       return;
     }
     if (!tile.collectible) {
-      setState(() => _message = tile.text.isEmpty ? '这里没有更多发现。' : tile.text);
       return;
     }
     try {
@@ -3370,25 +3197,10 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
         reward['image_asset'],
         _surroundRewardAsset(rewardType),
       ).trim();
-      final newScore = intValue(reward['new_score'], -1);
-      final reveal = isBlindBox ? asJsonMap(reward['reveal']) : <String, dynamic>{};
-      final revealScore = _surroundSpecialRewardType(reveal) == 'score'
-          ? intValue(reveal['new_score'], -1)
-          : -1;
-
       setState(() {
-        if (isScore && newScore >= 0) _scoreOverride = newScore;
-        if (revealScore >= 0) _scoreOverride = revealScore;
         if (!isSystemReward) {
           _addItem(name, amount: quantity, quality: quality);
         }
-        _message = isBlindBox
-            ? '拾取「福袋」，刮开查看奖励。'
-            : isScore
-                ? '拾取星块 ×$quantity。'
-                : isSystemReward
-                    ? '拾取$name${quantity > 1 ? ' ×$quantity' : ''}。'
-                    : '获得「$name${quantity > 1 ? ' ×$quantity' : ''}」· ${_qualityLabel(quality)}。';
       });
       _showRemoteRewardToast(
         text: isScore
@@ -3399,15 +3211,9 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
       );
       if (isBlindBox) {
         await _showSurroundBlindBoxScratch(context, widget.controller, reward);
-        if (!mounted) return;
       }
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _message = widget.controller.surroundingsError.trim().isEmpty
-            ? '领取失败，请重试。'
-            : widget.controller.surroundingsError.trim();
-      });
+      return;
     }
   }
 
@@ -3449,57 +3255,13 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     overlay.insert(entry);
   }
 
-  void _revealTile(int index) {
-    if (_revealed.contains(index)) return;
-    final tile = _tileAt(index);
-    final text = _walkRevealText(tile);
-    setState(() {
-      _revealed.add(index);
-      _walkSensed.add(index);
-      if (tile.kind == _FogTileKind.hazard) {
-        _searched.add(index);
-      }
-      _message = text;
-    });
-    _showRemoteRewardToast(text: text);
-  }
-
-  int _cascadeReveal(int origin) {
-    final queue = <int>[origin];
-    final visited = <int>{origin};
-    var opened = 0;
-
-    while (queue.isNotEmpty) {
-      final current = queue.removeLast();
-      for (final next in _neighbors(current)) {
-        if (visited.contains(next) || _revealed.contains(next)) continue;
-        visited.add(next);
-        final tile = _tileAt(next);
-        if (tile.kind == _FogTileKind.hazard ||
-            tile.kind == _FogTileKind.normalEnemy ||
-            tile.kind == _FogTileKind.eliteEnemy) continue;
-
-        _revealed.add(next);
-        opened += 1;
-        if (tile.kind == _FogTileKind.empty &&
-            _nearbyInterest(next) == 0 &&
-            _nearbyDanger(next) == 0) {
-          queue.add(next);
-        }
-      }
-    }
-    return opened;
-  }
-
   void _interactWithRevealed(int index) {
     if (index == _startIndex) {
-      setState(() => _message = '这里是探索起点。继续移动会直接发现周围内容，也可以随时返回。');
       return;
     }
 
     final tile = _tileAt(index);
     if (_searched.contains(index)) {
-      setState(() => _message = '「${tile.label}」已经处理过了。');
       return;
     }
     if (tile.previewRewardType.isNotEmpty) {
@@ -3509,24 +3271,10 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
 
     switch (tile.kind) {
       case _FogTileKind.empty:
-        final clue = _nearbyInterest(index);
-        final danger = _nearbyDanger(index);
-        setState(() {
-          _message = danger > 0
-              ? '周围还有 $clue 处未探索内容，同时有 $danger 处隐藏危险。'
-              : clue > 0
-                  ? '周围还有 $clue 处未探索内容。'
-                  : '这里没有更多发现。';
-        });
-        break;
       case _FogTileKind.hazard:
-        setState(() => _message = '这里的危险已经避开了。');
         break;
       case _FogTileKind.coconutTree:
-        if (!_hasHook) {
-          setState(() => _message = '椰子还在高处。需要一件能勾住树冠的长柄工具。');
-          return;
-        }
+        if (!_hasHook) return;
         final qualityBonus = _hookQuality >= 6 ? 1 : 0;
         final reward = _coconutBaseReward + qualityBonus;
         setState(() {
@@ -3536,13 +3284,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
             amount: reward,
             quality: math.max(2, math.min(7, _hookQuality)),
           );
-          _completed = true;
-          final bonusText = <String>[
-            if (qualityBonus > 0) '高品质工具 +1',
-          ];
-          _message = bonusText.isEmpty
-              ? '椰钩勾住果柄——获得「椰子 ×$reward」！现在可以返回。'
-              : '椰钩勾住果柄——获得「椰子 ×$reward」！${bonusText.join('、')}。可以现在返回，也可以继续寻找稀有搜刮点。';
         });
         _showRemoteRewardToast(text: '获得 椰子 ×$reward');
         break;
@@ -3560,7 +3301,7 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
         break;
       case _FogTileKind.scavenge:
       case _FogTileKind.cache:
-        _lootScavengePoint(index, tile);
+        _lootScavengePoint(index);
         break;
       case _FogTileKind.genericItem:
         _collect(index, tile.label, quality: tile.quality);
@@ -3572,25 +3313,13 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     }
   }
 
-  void _lootScavengePoint(int index, _FogTileDef tile) {
+  void _lootScavengePoint(int index) {
     final drops = _lootByTile[index] ?? const <_FogDrop>[];
     setState(() {
       _searched.add(index);
       for (final drop in drops) {
         _addItem(drop.name, amount: drop.amount, quality: drop.quality);
       }
-      final summary = drops.isEmpty
-          ? '没有找到可用物品'
-          : drops
-              .map(
-                (drop) =>
-                    '${drop.name}${drop.amount > 1 ? ' ×${drop.amount}' : ''} · ${_qualityLabel(drop.quality)}',
-              )
-              .join('、');
-      final craftHint = _craftHintAfterPickup();
-      _message = tile.rare
-          ? '稀有搜刮：$summary。$craftHint'
-          : '搜刮完成：$summary。$craftHint';
     });
     final total = drops.fold<int>(0, (sum, drop) => sum + drop.amount);
     _showRemoteRewardToast(
@@ -3602,10 +3331,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     setState(() {
       _searched.add(index);
       _addItem(itemName, quality: quality);
-      final craftHint = _craftHintAfterPickup();
-      _message = craftHint.isEmpty
-          ? '获得「$itemName」· ${_qualityLabel(quality)}。'
-          : '获得「$itemName」· ${_qualityLabel(quality)}。$craftHint';
     });
     _showRemoteRewardToast(text: '获得 $itemName');
   }
@@ -3633,52 +3358,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     final qa = _bagQuality[a] ?? 1;
     final qb = _bagQuality[b] ?? 1;
     return math.min(10, math.max(1, ((qa + qb) / 2).round() + bonus));
-  }
-
-  String _qualityLabel(int quality) {
-    if (quality <= 2) return '普通';
-    if (quality <= 4) return '良好';
-    if (quality <= 6) return '精良';
-    if (quality <= 8) return '稀有';
-    if (quality == 9) return '史诗';
-    return '传说';
-  }
-
-  Color _qualityColor(int quality) {
-    final normalized = quality.clamp(1, 10).toInt();
-    return Colors.white.withOpacity(.42 + normalized * .05);
-  }
-
-  Future<void> _pickWalkPreviewImage({required bool portrait}) async {
-    // 开发者完整预览可上传背景/立绘；正文底部嵌入版至少允许临时上传背景图测试效果。
-    if (!widget.developerPreview && !widget.embedded) return;
-    try {
-      // 与项目现有角色立绘上传逻辑保持一致。
-      final result = await FilePicker.pickFiles(
-        type: FileType.image,
-        allowMultiple: false,
-        withData: true,
-      );
-      final file = result?.files.single;
-      if (!mounted || file == null || file.bytes == null) return;
-      final bytes = file.bytes!;
-      if (bytes.isEmpty) {
-        setState(() => _message = '图片读取失败，请换一张 PNG / JPG / WEBP 再试。');
-        return;
-      }
-      setState(() {
-        if (portrait) {
-          _previewPortraitBytes = bytes;
-          _message = '主角立绘已载入。现在可以直接在场景里走动测试比例与待机效果。';
-        } else {
-          _previewBackgroundBytes = bytes;
-          _message = '场景背景已载入。走动时镜头会跟随主角横向移动。';
-        }
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _message = '选择图片失败，请重试。');
-    }
   }
 
   double _walkPlayerBaseHeight(double viewportHeight) {
@@ -4206,10 +3885,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
       _walkSensed.addAll(newlySensed);
       // 开发者预览没有远端“调查”状态，进入视野就直接视为已经发现。
       if (!_remote) _revealed.addAll(newlySensed);
-      final first = _tileAt(newlySensed.first);
-      _message = newlySensed.length == 1
-          ? '发现「${first.label}」。'
-          : '前方出现了新的探索目标。';
     });
   }
 
@@ -4252,22 +3927,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
       return Colors.white.withOpacity(.82);
     }
     return Colors.white.withOpacity(.72);
-  }
-
-  String _walkRevealText(_FogTileDef tile) {
-    if (tile.kind == _FogTileKind.normalEnemy ||
-        tile.kind == _FogTileKind.eliteEnemy) {
-      return '遭遇「${tile.label}」！';
-    }
-    if (tile.kind == _FogTileKind.scavenge ||
-        tile.kind == _FogTileKind.cache) {
-      return '发现「${tile.label}」。';
-    }
-    if (tile.kind == _FogTileKind.hazard) {
-      return tile.text.isEmpty ? '前方出现危险。' : tile.text;
-    }
-    if (tile.kind == _FogTileKind.empty) return '这里没有更多发现。';
-    return '发现「${tile.label}」。';
   }
 
   String _walkActionLabel(_FogTileDef tile) {
@@ -4541,10 +4200,9 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
   Widget _buildWalkPlayer(double cameraX, double cameraY) {
     final playerY = _walkWorldHeight * _playerDepth;
     final depthScale = _walkDepthScale(_playerDepth);
-    final portraitBytes = _previewPortraitBytes;
     final protagonist = widget.controller.protagonist;
 
-    // 立绘优先级：开发预览手动立绘 > protagonist.portraitUrl > avatarUrl > 本地男女资源。
+    // 立绘优先级：protagonist.portraitUrl > avatarUrl > 本地男女资源。
     // portrait / avatar 加载失败时也继续回退本地资源，不再显示“主角”占位块。
     final protagonistPortrait = protagonist?.portraitUrl.trim() ?? '';
     final protagonistAvatar = protagonist?.avatarUrl.trim() ?? '';
@@ -4559,7 +4217,7 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
             fallback: _walkPlayerFallback(),
           )
         : _walkPlayerFallback();
-    final bestPortrait = protagonistPortrait.isNotEmpty
+    final playerVisual = protagonistPortrait.isNotEmpty
         ? _walkImageSource(
             protagonistPortrait,
             fit: BoxFit.contain,
@@ -4567,15 +4225,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
             fallback: avatarFallback,
           )
         : avatarFallback;
-    final playerVisual = portraitBytes != null
-        ? Image.memory(
-            portraitBytes,
-            fit: BoxFit.contain,
-            alignment: Alignment.bottomCenter,
-            filterQuality: FilterQuality.high,
-            errorBuilder: (_, __, ___) => bestPortrait,
-          )
-        : bestPortrait;
 
     return Positioned(
       left: _playerWorldX - cameraX - playerWidth / 2,
@@ -4715,22 +4364,15 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
                   width: worldWidth,
                   height: worldHeight,
                   child: RepaintBoundary(
-                    child: _previewBackgroundBytes != null
-                        ? Image.memory(
-                            _previewBackgroundBytes!,
-                            fit: BoxFit.cover,
-                            alignment: Alignment.center,
-                            filterQuality: FilterQuality.medium,
-                          )
-                        : _remoteSceneImageUrl.trim().isNotEmpty
-                            ? _walkImageSource(
-                                _remoteSceneImageUrl.trim(),
-                                fit: BoxFit.cover,
-                                alignment: Alignment.center,
-                                filterQuality: FilterQuality.medium,
-                                fallback: _walkSceneImagePlaceholder(),
-                              )
-                            : _walkSceneImagePlaceholder(),
+                    child: _remoteSceneImageUrl.trim().isNotEmpty
+                      ? _walkImageSource(
+                          _remoteSceneImageUrl.trim(),
+                          fit: BoxFit.cover,
+                          alignment: Alignment.center,
+                          filterQuality: FilterQuality.medium,
+                          fallback: _walkSceneImagePlaceholder(),
+                        )
+                      : _walkSceneImagePlaceholder(),
                   ),
                 ),
                 // 全屏 BackdropFilter 在 Web/Chrome 上代价很高，且镜头移动时会持续重算。
@@ -4810,52 +4452,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     );
   }
 
-  Widget _walkInlineBackgroundButton() {
-    final replaced = _previewBackgroundBytes != null;
-    return Tooltip(
-      message: replaced ? '重新选择探索背景图' : '上传探索背景图',
-      child: Material(
-        color: Colors.black.withOpacity(.42),
-        shape: RoundedRectangleBorder(
-          side: BorderSide(
-            color: Colors.white.withOpacity(replaced ? .22 : .12),
-            width: .7,
-          ),
-          borderRadius: BorderRadius.zero,
-        ),
-        child: InkWell(
-          onTap: () => unawaited(_pickWalkPreviewImage(portrait: false)),
-          borderRadius: BorderRadius.zero,
-          child: SizedBox(
-            height: 30,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Icon(
-                    replaced ? Icons.image_rounded : Icons.add_photo_alternate_outlined,
-                    size: 14,
-                    color: Colors.white.withOpacity(.82),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    replaced ? '更换背景' : '上传背景',
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(.82),
-                      fontSize: 9.2,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _backButton() {
     return Tooltip(
       message: '返回',
@@ -4888,148 +4484,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
     );
   }
 
-  Widget _inventoryChip(String item, int count) {
-    final important = item == '简易椰钩' || item == '椰子' || item == '新鲜椰肉';
-    final quality = _bagQuality[item] ?? 1;
-    final qualityColor = _qualityColor(quality);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-      decoration: BoxDecoration(
-        color: important
-            ? _themeGreen.withOpacity(.055)
-            : Colors.white.withOpacity(.040),
-        border: Border.all(
-          color: quality >= 9
-              ? _rareGold.withOpacity(.44)
-              : important
-                  ? _themeGreen.withOpacity(.38)
-                  : Colors.white.withOpacity(.09),
-          width: .7,
-        ),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(
-                item,
-                style: TextStyle(
-                  color: Colors.white.withOpacity(.88),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              if (count > 1) ...<Widget>[
-                const SizedBox(width: 5),
-                Text(
-                  '×$count',
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(.40),
-                    fontSize: 8.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 2),
-          Text(
-            _qualityLabel(quality),
-            style: TextStyle(
-              color: qualityColor,
-              fontSize: 6.9,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget? _buildContextActionBar() {
-    final craftResult = _availableCraftResult;
-    if (craftResult != null) {
-      final summary = _availableCraftSummary;
-      return AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        width: double.infinity,
-        padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-        decoration: BoxDecoration(
-          color: _themeGreen.withOpacity(.045),
-          border: Border(
-            left: BorderSide(
-              color: _themeGreen.withOpacity(.55),
-              width: 2,
-            ),
-          ),
-        ),
-        child: Row(
-          children: <Widget>[
-            Icon(
-              Icons.auto_fix_high_rounded,
-              size: 14,
-              color: _themeGreen.withOpacity(.88),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    '可制作',
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(.88),
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    summary,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(.40),
-                      fontSize: 8,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: _craftAvailableRecipe,
-                borderRadius: BorderRadius.zero,
-                child: Container(
-                  height: 30,
-                  alignment: Alignment.center,
-                  padding: const EdgeInsets.symmetric(horizontal: 13),
-                  color: _themeGreen.withOpacity(.88),
-                  child: const Text(
-                    '制作',
-                    style: TextStyle(
-                      color: Color(0xFF000000),
-                      fontSize: 9,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return null;
-  }
-
   Widget _floatingCraftButton() {
     final result = _availableCraftResult;
     if (result == null) return const SizedBox.shrink();
@@ -5056,220 +4510,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildMapPanel() => _buildWalkStage();
-
-  Widget _buildMessagePanel() {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      width: double.infinity,
-      height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: _completed
-            ? _themeGreen.withOpacity(.055)
-            : Colors.white.withOpacity(.032),
-        border: Border.all(
-          color: _completed
-              ? _themeGreen.withOpacity(.30)
-              : Colors.white.withOpacity(.075),
-          width: .7,
-        ),
-      ),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Text(
-          _message,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: Colors.white.withOpacity(.73),
-            fontSize: 9.6,
-            height: 1.42,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBagPanel({bool fill = false}) {
-    final body = Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(9),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(.022),
-        border: Border.all(color: Colors.white.withOpacity(.065), width: .7),
-      ),
-      child: _bag.isEmpty
-          ? Center(
-              child: Text(
-                '还没有搜刮到物品',
-                style: TextStyle(
-                  color: Colors.white.withOpacity(.24),
-                  fontSize: 9,
-                ),
-              ),
-            )
-          : SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              child: Wrap(
-                spacing: 7,
-                runSpacing: 7,
-                children: _bag.entries
-                    .map((entry) => _inventoryChip(entry.key, entry.value))
-                    .toList(),
-              ),
-            ),
-    );
-
-    final action = _buildContextActionBar();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            Text(
-              '探索收获',
-              style: TextStyle(
-                color: Colors.white.withOpacity(.84),
-                fontSize: 10.5,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const Spacer(),
-            Text(
-              '${_bag.values.fold<int>(0, (sum, value) => sum + value)} 件',
-              style: TextStyle(
-                color: Colors.white.withOpacity(.26),
-                fontSize: 8.2,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 48,
-          child: action ??
-              Container(
-                width: double.infinity,
-                alignment: Alignment.centerLeft,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(.014),
-                  border: Border.all(
-                    color: Colors.white.withOpacity(.035),
-                    width: .7,
-                  ),
-                ),
-                child: Text(
-                  '继续探索，关键操作会在这里出现。',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(.20),
-                    fontSize: 8,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-        ),
-        const SizedBox(height: 8),
-        if (fill) Expanded(child: body) else SizedBox(height: 82, child: body),
-      ],
-    );
-  }
-
-  Widget _buildWideBody() {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1040),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 16, 22, 18),
-          child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(child: _buildMapPanel()),
-              ],
-            ),
-          ),
-          const SizedBox(width: 24),
-          SizedBox(
-            width: 276,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                _buildMessagePanel(),
-                const SizedBox(height: 14),
-                Expanded(child: _buildBagPanel(fill: true)),
-                const SizedBox(height: 10),
-                Text(
-                  _remote
-                      ? '提示 · 靠近危险点可进入战斗，材料齐全后自动出现制作入口'
-                      : '提示 · 微红代表危险，材料齐全后自动出现制作入口',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(.22),
-                    fontSize: 7.9,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCompactBody() {
-    final action = _buildContextActionBar();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Expanded(child: _buildMapPanel()),
-          const SizedBox(height: 7),
-          _buildMessagePanel(),
-          if (action != null) ...<Widget>[
-            const SizedBox(height: 7),
-            SizedBox(height: 48, child: action),
-          ],
-          const SizedBox(height: 7),
-          Container(
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            alignment: Alignment.centerLeft,
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(.022),
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: Colors.white.withOpacity(.055), width: .6),
-            ),
-            child: Text(
-              _bag.isEmpty
-                  ? '探索收获 · 暂无'
-                  : '探索收获 · ${_bag.values.fold<int>(0, (sum, value) => sum + value)} 件',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.white.withOpacity(.46),
-                fontSize: 8.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -7258,7 +6498,6 @@ class _SurroundInfoPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasResult = info.consume.isNotEmpty ||
-        info.keep.isNotEmpty ||
         info.created.isNotEmpty ||
         info.gain.isNotEmpty;
 
@@ -7316,14 +6555,6 @@ class _SurroundInfoPanel extends StatelessWidget {
                         child: _SurroundResultChip(
                           label: '消耗',
                           value: info.consume.map(labelOf).join('、'),
-                        ),
-                      ),
-                    if (info.keep.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: _SurroundResultChip(
-                          label: '保留',
-                          value: info.keep.map(labelOf).join('、'),
                         ),
                       ),
                     if (info.created.isNotEmpty)

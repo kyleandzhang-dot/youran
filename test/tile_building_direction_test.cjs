@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const bridge=fs.readFileSync(require.resolve('../assets/tile/bridge.js'),'utf8');
 const code=bridge.slice(bridge.indexOf('  function buildingWorldLayout('),bridge.indexOf('  let layoutKey='));
-function layout(rot){const c={X:128,Z:64,buildingCollider:()=>({front:.5})};vm.createContext(c);vm.runInContext(code,c);
+function layout(rot){const c={X:128,Z:64,playWidth:()=>128*1.8,buildingCollider:()=>({front:.5})};vm.createContext(c);vm.runInContext(code,c);
 return c.buildingWorldLayout({sceneObjectId:'shop',buildingSceneId:'scene',name:'shop',x:0,z:20,w:20,depth:50,rot});}
 test('bottom-side rotation puts the footprint behind the door and reports entrance toward the street',()=>{
  const north=layout(2),south=layout(0);
@@ -46,4 +46,60 @@ test('painted entrance uses the registered door instead of the hidden model',()=
   vm.runInContext(bridge.slice(bridge.indexOf('  let lastDoor='),bridge.indexOf('  function shopHighlight(')),ctx);
   ctx.publishEntrance('shop',0);
   assert.deepEqual([...ctx.result.doorAnchor],[.3,.6]);
+});
+
+test('street framing leads travel smoothly, recenters when blocked and clamps to art',()=>{
+  const ctx={innerWidth:900,innerHeight:450,dist:100,X:300,px:0,pz:0,current:[],
+    plate:{visible:true,geometry:{parameters:{height:360}},position:{z:-102}},
+    pitch:Math.PI/6,rolling:()=>false,terrainY:()=>0,orbitFocus:{set(){}},
+    clamp:(x,a,b)=>Math.min(b,Math.max(a,x)),target:{set(x){this.x=x}}};
+  vm.createContext(ctx);
+  vm.runInContext(bridge.slice(bridge.indexOf('  let streetLead='),bridge.indexOf('  function camera()')),ctx);
+  function step(frames,dx){
+    for(let i=0;i<frames;i++)ctx.updateStreetLead(1/60,dx*.32,0);
+    ctx.orbitTarget();
+    return ctx.target.x;
+  }
+  const start=step(12,-1);
+  assert.ok(start<3&&start>-3);
+  assert.ok(step(108,-1)<-12);
+  assert.ok(step(1,1)<-12);
+  assert.ok(step(30,1)<0);
+  assert.ok(step(120,1)>12);
+  ctx.px=195;
+  assert.equal(step(1,1),199);
+  ctx.px=0;
+  assert.equal(step(270,0),0);
+});
+
+test('precipitation travels opposite actual camera motion and settles at a stop',()=>{
+  const offset={x:0,y:0,z:0};
+  const ctx={innerWidth:900,innerHeight:450,dist:100,
+    cam:{matrixWorld:{elements:[1,0,0,0,0,1,0,0,0,0,1]}},
+    weatherFX:{particles:{visible:true},uniforms:{streetMotion:{value:offset}}},
+    clamp:(x,a,b)=>Math.min(b,Math.max(a,x))};
+  vm.runInNewContext(bridge.slice(bridge.indexOf('  function moveWeather('),bridge.indexOf('  function camera()')),ctx);
+  ctx.moveWeather(2,1,0,.05);
+  assert.equal(offset.x,-.01);
+  assert.equal(offset.y,-.01);
+  assert.ok(offset.z>0);
+  for(let i=0;i<60;i++)ctx.moveWeather(0,0,0,1/60);
+  assert.ok(Math.abs(offset.z)<.00001);
+  assert.equal(offset.x,-.01);
+  ctx.moveWeather(-2,-1,0,.05);
+  assert.equal(offset.x,0);
+  assert.equal(offset.y,0);
+  assert.ok(offset.z<0);
+});
+
+test('steps use distance, alternate feet and skip stationary or teleported actors',()=>{
+  const marks=[];
+  const ctx={footFX:{land:(...args)=>marks.push(args)}};
+  vm.runInNewContext(bridge.slice(bridge.indexOf('  function actorStep('),bridge.indexOf('  function drawNpcs(')),ctx);
+  const actor={x:0,z:0};
+  for(const dx of [0,100,1,1,1])ctx.actorStep(actor,dx,0,1);
+  assert.equal(marks.length,0);
+  for(let i=0;i<4;i++)ctx.actorStep(actor,1,0,1);
+  assert.equal(marks.length,2);
+  assert.ok(marks[0][1]*marks[1][1]<0);
 });

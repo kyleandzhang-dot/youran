@@ -344,6 +344,10 @@ class _ThreeSceneState extends State<ThreeScene> {
           try {
             final data = jsonDecode(msg.message) as Map;
             if (data['error'] != null) return fail(data['error']);
+            if (data['texture'] is String) {
+              unawaited(_sendTexture(c, data['texture'] as String));
+              return;
+            }
             if (data['layout'] is Map) {
               widget.onLayout?.call(
                 Map<String, dynamic>.from(data['layout'] as Map),
@@ -390,6 +394,38 @@ class _ThreeSceneState extends State<ThreeScene> {
       if (!mounted) return;
       setState(() => controller = c);
       await c.loadFlutterAsset('assets/tile/index.html');
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  // Only packaged scene textures may be read through the WebView channel.
+  static const _textures = {
+    'asagaya-facade.jpg': 'jpeg',
+    'asagaya-202.png': 'png',
+    'asagaya-props.png': 'png',
+    'room202-art.png': 'png',
+    'room202-depth.png': 'png',
+    'pedestrians.webp': 'webp',
+  };
+
+  Future<void> _sendTexture(WebViewController c, String name) async {
+    final type = _textures[name];
+    if (type == null || failed || !mounted) return;
+    try {
+      final data = await rootBundle.load('assets/tile/$name');
+      final encoded = base64Encode(
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      );
+      const chunk = 196608;
+      for (var i = 0; i < encoded.length; i += chunk) {
+        if (!mounted || failed) return;
+        final end = math.min(i + chunk, encoded.length);
+        final part = encoded.substring(i, end);
+        await c.runJavaScript(
+          "tile.texture('$name','$type','$part',${end == encoded.length});void 0",
+        );
+      }
     } catch (e) {
       fail(e);
     }
@@ -486,4 +522,41 @@ class _ThreeSceneState extends State<ThreeScene> {
   Widget build(BuildContext context) => controller == null
       ? const SizedBox.expand()
       : WebViewWidget(controller: controller!);
+}
+
+/// Isolated from the running story, including its WebView message channel.
+class StageRehearsal extends StatefulWidget {
+  const StageRehearsal({super.key});
+
+  @override
+  State<StageRehearsal> createState() => _StageRehearsalState();
+}
+
+class _StageRehearsalState extends State<StageRehearsal> {
+  late final Widget scene;
+
+  @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) {
+      scene = rehearsalView();
+    } else {
+      final controller = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..loadFlutterAsset('assets/tile/rehearsal.html');
+      scene = WebViewWidget(controller: controller);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xff111d21),
+    appBar: AppBar(
+      backgroundColor: const Color(0xff111d21),
+      foregroundColor: const Color(0xffefdbb6),
+      toolbarHeight: 44,
+      title: const Text('本地排演  /  议事堂', style: TextStyle(fontSize: 15)),
+    ),
+    body: SafeArea(child: scene),
+  );
 }

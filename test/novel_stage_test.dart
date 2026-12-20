@@ -2,6 +2,80 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_stage.dart';
 
 void main() {
+  test(
+    'silent cast members stay directed through the reader pause, never the player',
+    () {
+      final plan = NovelStagePlan.parse(
+        {
+          'scene_id': 'hall',
+          'camera': 'auto',
+          'actors': {},
+          'cast': ['2', '3', 'player'],
+        },
+        'turn',
+        'hall',
+      )!;
+      expect(plan.controls('2'), isTrue);
+      expect(plan.controls('player'), isFalse);
+      expect(plan.controls('4'), isFalse);
+      final control = StageControl();
+      bool sync(bool directed, bool reading) => control.update(
+        directed: directed,
+        reading: reading,
+        resting: false,
+        pending: true,
+      );
+      expect(sync(false, true), isFalse);
+      expect(sync(plan.controls('2'), true), isTrue);
+      expect(sync(false, true), isTrue);
+      expect(sync(false, false), isFalse);
+      expect(sync(false, true), isFalse);
+    },
+  );
+
+  test(
+    'a paused pending task waits for rest to end or the task to disappear',
+    () {
+      for (final cancelled in [false, true]) {
+        final control = StageControl();
+        bool sync(bool directed, bool resting, bool pending) => control.update(
+          directed: directed,
+          reading: false,
+          resting: resting,
+          pending: pending,
+        );
+        expect(sync(true, false, true), isTrue);
+        expect(sync(false, true, true), isTrue);
+        expect(sync(false, cancelled, !cancelled), isFalse);
+      }
+    },
+  );
+
+  test(
+    'arrival waits for the current node, rendered room and visible cast',
+    () {
+      final stage = {
+        'scene_id': 'hall',
+        'node_id': 'n',
+        'actors': {'1': 'host', '2': 'guest'},
+        'event_id': 'cue',
+      };
+      final snapshot = <String, dynamic>{
+        'scene_id': 'hall',
+        'stage_ready': false,
+        'stage_actor_ids': ['1'],
+      };
+      String check() => readyArrivalEvent(stage, snapshot, 'hall', 'n');
+      expect(check(), isEmpty);
+      snapshot['stage_ready'] = true;
+      expect(check(), isEmpty);
+      snapshot['stage_actor_ids'] = ['1', '2'];
+      expect(check(), 'cue');
+      expect(readyArrivalEvent(stage, snapshot, 'hall', 'next'), isEmpty);
+      snapshot['scene_id'] = 'outside';
+      expect(check(), isEmpty);
+    },
+  );
   const raw = {
     'scene_id': 'street',
     'camera': 'close',
@@ -123,6 +197,94 @@ void main() {
     stage.clear();
     expect(stage.repliesFor('42', 'street'), isEmpty);
     expect(stage.forTurn('42', 'street'), isNull);
+  });
+
+  test('dialogue redirects attention without replaying the movement', () {
+    const scene = {
+      'scene_id': 'street',
+      'camera': 'auto',
+      'actors': {},
+      'cast': ['5', '6', '7', '8'],
+    };
+    final plan = NovelStagePlan.parse(scene, '1', 'street')!;
+    expect(plan.scale, 1);
+    final first = plan.focus('5');
+    expect(first.attentionFor('5'), 'player');
+    expect(first.attentionFor('6'), '5');
+    expect(first.attentionFor('unknown'), isNull);
+    expect(plan.focus('unknown').speaker, isEmpty);
+    final next = plan.focus('8');
+    expect(next.attentionFor('5'), '8');
+    expect(next.movementId, first.movementId);
+    expect(
+      next.cameraAnchor('8', {
+        'scene_id': 'street',
+        'player': {'x': .3, 'y': .5},
+        'actors': [
+          {'id': '8', 'x': .8, 'y': .5},
+        ],
+      }).dx,
+      greaterThan(0),
+    );
+  });
+
+  test(
+    'verified ensemble targets survive ordered beats and reject self or missing targets',
+    () {
+      final frame = {
+        ...raw,
+        'cast': ['5', '6', '7', '8'],
+        'actors': {'5': 'approach', '6': 'face', '7': 'withdraw', '8': 'away'},
+        'targets': {'5': '8', '6': '5'},
+      };
+      final plan = NovelStagePlan.parse(
+        {
+          ...frame,
+          'beats': [
+            for (final n in [1, 2, 3, 4]) {...frame, 'when': '第$n步'},
+          ],
+        },
+        '1',
+        'street',
+      )!;
+      expect(plan.actors, hasLength(4));
+      expect(plan.beats.last.$2.step, 4);
+      expect(plan.beats.last.$2.focus('5').attentionFor('5'), '8');
+      for (final target in ['5', 'ghost', 1]) {
+        expect(
+          NovelStagePlan.parse(
+            {
+              ...frame,
+              'targets': {'5': target},
+            },
+            '1',
+            'street',
+          ),
+          isNull,
+        );
+      }
+    },
+  );
+
+  test('two actors can reserve distinct marks facing the same NPC', () {
+    const target = Offset(7, 4);
+    StageMovement approach(List<Offset> reserved) => StageMovement(
+      '2',
+      StageAction.approach,
+      const Offset(1, 4),
+      target,
+      width: 12,
+      height: 12,
+      canStand: (_) => true,
+      busy: false,
+      occupied: reserved,
+      target: '7',
+    );
+    final first = approach([]).path.last;
+    final second = approach([first]);
+    expect(second.target, '7');
+    expect((second.path.last - first).distance, greaterThan(1));
+    expect((second.path.last - target).distance, closeTo(1.35, .01));
   });
 
   test('approach respects collision, personal space and pending errands', () {

@@ -90,9 +90,14 @@ void main() {
     ))));
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(4, 4));
+    await tester.enterText(find.byType(TextField), "草稿");
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isTrue);
     for (final outside in [false, true, false]) {
       await tester.tap(find.byTooltip('引用物品'));
       await tester.pump();
+      expect(focus.hasFocus, isFalse);
+      expect(text.text, "草稿");
       expect(find.byIcon(Icons.close),findsOneWidget);
       if (outside) {
         await tester.tapAt(const Offset(12, 12));

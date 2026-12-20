@@ -99,7 +99,6 @@ class _NovelFloatingSurroundingsAction extends StatefulWidget {
   const _NovelFloatingSurroundingsAction({
     required this.scope,
     this.compact = false,
-    this.endBleed = 0,
   });
 
   final NovelChoiceDockActionScope scope;
@@ -107,7 +106,6 @@ class _NovelFloatingSurroundingsAction extends StatefulWidget {
 
   /// 只移动可见的指南针/波纹，不移动点击热区。
   /// Reader 用它把视觉右缘和右侧 HUD 的统一边距对齐。
-  final double endBleed;
 
   @override
   State<_NovelFloatingSurroundingsAction> createState() =>
@@ -117,7 +115,6 @@ class _NovelFloatingSurroundingsAction extends StatefulWidget {
 class _NovelFloatingSurroundingsActionState
     extends State<_NovelFloatingSurroundingsAction>
     with SingleTickerProviderStateMixin {
-  static const Color _exploreGold = Color(0xFFF1C36A);
 
   late final AnimationController _pulse;
   bool _animationsDisabled = false;
@@ -754,7 +751,6 @@ class _NovelDialogFooter extends StatelessWidget {
     );
     final compact = viewport.compactContent;
     final shortViewport = viewport.shortViewport;
-    final shortWide = viewport.shortWide;
     final wideDialogueLayout = viewport.useDesktopDialogue;
     final keyboardVisible = media.viewInsets.bottom > 0;
 
@@ -1125,68 +1121,6 @@ class _CutoutVoiceWavePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CutoutVoiceWavePainter oldDelegate) =>
       oldDelegate.speaking != speaking;
-}
-
-class _StoryImageAction extends StatelessWidget {
-  const _StoryImageAction({
-    required this.asset,
-    required this.label,
-    required this.compact,
-    required this.onTap,
-  });
-
-  final String asset;
-  final String label;
-  final bool compact;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final imageSize = compact ? 28.0 : 31.0;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(5),
-      splashColor: Colors.white.withOpacity(.05),
-      highlightColor: Colors.white.withOpacity(.025),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            SizedBox(
-                width: imageSize,
-                height: imageSize,
-                child: NovelArtwork(
-                  assetCandidates: <String>[asset],
-                  fit: BoxFit.contain,
-                  fallbackText: label,
-                )),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                color: NovelPalette.text.withOpacity(.94),
-                fontSize: 9.8,
-                fontWeight: FontWeight.w700,
-                letterSpacing: .20,
-                shadows: const <Shadow>[
-                  Shadow(
-                    color: Color(0xD9000000),
-                    blurRadius: 6,
-                    offset: Offset(0, 1),
-                  ),
-                  Shadow(
-                    color: Color(0x99000000),
-                    blurRadius: 12,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _GameContinueButton extends StatelessWidget {

@@ -411,6 +411,18 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
             ),
           ),
           const SizedBox(height: 18),
+          const _DeveloperSectionTitle(
+            title: '3D 舞台剧 · 第一章「断契」',
+            subtitle: '九人议事堂 · 自主接话 · 双结局。离线排演，不消耗积分，不写入存档。',
+          ),
+          FilledButton.icon(
+            icon: const Icon(Icons.theater_comedy_outlined),
+            label: const Text('进入舞台排演'),
+            onPressed: supportsThreeScene ? () => Navigator.of(context, rootNavigator: true).push(
+              MaterialPageRoute<void>(builder: (_) => const StageRehearsal()),
+            ) : null,
+          ),
+          const SizedBox(height: 18),
           if (actions.showFps case final fps?)
             ValueListenableBuilder<bool>(
               valueListenable: fps,

@@ -1076,7 +1076,6 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   String _depthError = '';
   String _shaderError = '';
   int _depthToken = 0;
-  ui.FragmentProgram? _parallaxProgram;
   ui.FragmentShader? _parallaxShader;
   ui.Image? _parallaxSourceImage;
   ui.Image? _parallaxDepthImage;
@@ -1500,7 +1499,6 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
         return;
       }
       _parallaxShader?.dispose();
-      _parallaxProgram = program;
       _parallaxShader = shader;
       _shaderError = '';
       _syncLegacyBackgroundMotion();

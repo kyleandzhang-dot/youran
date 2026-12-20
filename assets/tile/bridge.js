@@ -1,6 +1,34 @@
 // Installed after the bundled Tile document finishes loading.
 (() => {
   const send = data => window.Yoran.postMessage(JSON.stringify(data));
+  // WKWebView gives local file images opaque origins. Drawing them directly
+  // taints the canvas and prevents WebGL uploads. Request only what is used.
+  const bundled=new Map();
+  function textureUrl(name){
+    if(window.location?.protocol!=='file:')return Promise.resolve(name);
+    if(!bundled.has(name)){
+      let resolve,reject;
+      const promise=new Promise((ok,no)=>{resolve=ok;reject=no});
+      const timer=setTimeout(()=>{
+        bundled.delete(name);
+        reject(Error('Texture timeout: '+name));
+      },20000);
+      bundled.set(name,{promise,resolve,timer,parts:[]});
+      send({texture:name});
+    }
+    return bundled.get(name).promise;
+  }
+  function texture(name,type,part,done){
+    const entry=bundled.get(name);
+    if(!entry||!entry.parts)return;
+    entry.parts.push(part);
+    if(done){
+      clearTimeout(entry.timer);
+      entry.resolve('data:image/'+type+';base64,'+entry.parts.join(''));
+      entry.parts=null;
+    }
+  }
+  async function decodeBundled(name){return decode(await textureUrl(name))}
   let current, active=false, scheduled=false, last=0, settings='', chunks=[], highDefinition=null;
   let baseImage=null,sourceReady=false, cameraDirty=false;
   const originalSetTerrainMap=setTerrainMap;
@@ -62,7 +90,7 @@
   function heights() {
     const values=[];
     for(let j=0;j<=32;j++)for(let i=0;i<=64;i++){
-      values.push(Math.round(terrainY((i/64-.5)*X*1.8,(j/32-.5)*Z*1.6)*100));
+      values.push(Math.round(terrainY((i/64-.5)*playWidth(),(j/32-.5)*Z*1.6)*100));
     }
     return values;
   }
@@ -101,7 +129,7 @@
     }
     if(door===lastDoor && x===lastDoorX && y===lastDoorY)return;
     lastDoor=door;lastDoorX=x;lastDoorY=y;
-    send({layout:{doorContact:door,doorAnchor:door&&group&&art?[x/innerWidth,y/innerHeight]:null}});
+    send({layout:{doorContact:door,doorAnchor:door&&((group&&art)||(continuousStreet&&o))?[x/innerWidth,y/innerHeight]:null}});
   }
   function shopHighlight(){
     let selected=-1,best=Infinity,door="",doorIndex=-1,doorDistance=Infinity;
@@ -116,7 +144,9 @@
       const dz=Math.max(0,v-box.front,box.back-v);
       // Use the same contact tolerance as the outline, on the front facade only.
       const approach=v-box.front;
-      if(o.buildingSceneId && approach>=-.05 && approach<=.035 && Math.abs(u)<=box.half){
+      const nearDoor=continuousStreet ? approach>=-.1 && approach<=17 && Math.abs(u)<=22
+        : approach>=-.05 && approach<=.035 && Math.abs(u)<=box.half;
+      if(o.buildingSceneId && nearDoor){
         const d=Math.hypot(u,approach);
         if(d<doorDistance){doorDistance=d;door=o.buildingSceneId;doorIndex=i}
       }
@@ -133,12 +163,19 @@
     }
     const o=placed[selected],body=o?models.children[selected]:null;
     // Facade pixels, from the apartment entrance to the foot of the stairs.
-    if(plate?.visible && !window.tileEditor && pz<=0){
+    if(!continuousStreet && plate?.visible && !window.tileEditor && pz<=0){
       const u=(px+X)*streetPixelsPerUnit;
       if(u>=1430 && u<=1925)door='local-room-202';
     }
     if(window.tileEditor)door="";
     publishEntrance(door,doorIndex);
+    if(continuousStreet && door && !window.tileEditor){
+      shopLabel.textContent=placed[doorIndex].name;
+      shopLabel.style.display='block';
+      shopLabel.style.left=Math.max(65,Math.min(innerWidth-65,lastDoorX))+'px';
+      shopLabel.style.top=Math.max(60,lastDoorY-10)+'px';
+      return;
+    }
     if(!o||!body||window.tileEditor){shopLabel.style.display='none';return}
     if(!plate?.visible&&!shopOutlines.has(body)){
       const a=assets[o.id],material=new T.ShaderMaterial({
@@ -182,7 +219,7 @@
     removeNpcShadow(n);
     n.img.remove();
     n.contact.remove();
-    n.filter.remove();
+    n.filter?.remove();
   }
 
   // Keep the source image intact, even when its CDN disallows pixel reads.
@@ -200,26 +237,26 @@
       <feComposite in="warm" in2="inset" operator="out" result="edge"/>
       <feComposite in="edge" in2="base" operator="atop"/>
     </filter></defs>`;
-    const contact=document.createElement('div');
-    contact.style.cssText='position:absolute;pointer-events:none;transform:translate(-50%,-50%);background:radial-gradient(ellipse closest-side,rgba(25,20,32,.28),rgba(25,20,32,.11) 52%,transparent)';
-    npcLayer.append(filter,contact);
+    npcLayer.append(filter);
     img.style.filter='url(#'+id+')';
-    return {filter,contact,matrix:filter.querySelector('feColorMatrix'),
+    return {filter,matrix:filter.querySelector('feColorMatrix'),
       offset:filter.querySelector('feOffset'),flood:filter.querySelector('feFlood')};
   }
-  function lightPortrait(n,tone,x,y,height,flip){
+  function lightFallback(n,tone,height,flip){
     const {r,g,b,rim}=tone;
     const values=[r,g,b].map(v=>v.toFixed(3));
     const key=values.join(',');
     if(n.grade!==key){
       n.grade=key;
       const [red,green,blue]=values;
-      n.matrix.setAttribute('values',`${red} 0 0 0 .012  0 ${green} 0 0 .012  0 0 ${blue} 0 .012  0 0 0 1 0`);
+      n.matrix.setAttribute('values',`${red} 0 0 0 0  0 ${green} 0 0 0  0 0 ${blue} 0 0  0 0 0 1 0`);
     }
-    const opacity=(Math.abs(rim)*.26).toFixed(2);
+    const opacity=(Math.abs(rim)*.075).toFixed(2);
     const shift=(-Math.sign(rim)*flip*height*.014).toFixed(1);
     if(n.shift!==shift){n.offset.setAttribute('dx',shift);n.shift=shift}
     if(n.rim!==opacity){n.flood.setAttribute('flood-opacity',opacity);n.rim=opacity}
+  }
+  function positionContact(n,x,y,height){
     const style=n.contact.style;
     style.left=x+'px';style.top=y+'px';
     style.width=height*.32+'px';style.height=height*.07+'px';
@@ -235,7 +272,10 @@
       if(n&&n.url!==spec.url){removePortrait(n);sprites.delete(spec.id);n=null}
       if(!n){
         const img=document.createElement('img');
-        n={img,...portraitEffects(img),url:spec.url,x:(spec.u-.5)*X*1.8,z:(spec.v-.5)*Z*1.6,ready:false};
+        const contact=document.createElement('div');
+        contact.style.cssText='position:absolute;pointer-events:none;transform:translate(-50%,-50%);background:radial-gradient(ellipse closest-side,rgba(25,20,32,.28),rgba(25,20,32,.11) 52%,transparent)';
+        npcLayer.appendChild(contact);
+        n={img,contact,url:spec.url,x:(spec.u-.5)*playWidth(),z:(spec.v-.5)*Z*1.6,ready:false};
         sprites.set(spec.id,n);
         img.style.cssText='position:absolute;left:0;top:0;max-width:none;transform-origin:50% 100%;will-change:transform;visibility:hidden';
         img.onload=()=>{if(sprites.get(spec.id)!==n)return;n.ready=true;n.settled=true;drawNpcs(0);notifyReady()};
@@ -254,28 +294,54 @@
   let portraitHeight=8.9*1.05*1.38;
   const playLens=36;
   const npcPoint=new T.Vector3();
+  function actorStep(actor,dx,dz,scale){
+    const distance=Math.hypot(dx,dz),stride=scale*3.35;
+    if(distance<.001||distance>stride*1.5)return;
+    actor.footTravel=(actor.footTravel||0)+distance;
+    if(actor.footTravel<stride)return;
+    actor.footTravel%=stride;
+    actor.leftFoot=!actor.leftFoot;
+    const side=(actor.leftFoot?1:-1)*scale*.58/distance;
+    footFX.land(actor.x+dz*side,actor.z-dx*side,Math.atan2(dx,dz),scale,true);
+  }
   function drawNpcs(dt){
     if(indoors)return;
     npcLayer.style.display=window.tileEditor?'none':'block';
     for(const sprites of [npcSprites,staffSprites,playerSprites])for(const n of sprites.values()){
       if(!n.ready)continue;
-      const s=n.spec,tx=(s.u-.5)*X*1.8,rawZ=(s.v-.5)*Z*1.6;
+      const s=n.spec,tx=(s.u-.5)*playWidth(),rawZ=(s.v-.5)*Z*1.6;
       const tz=plate?.visible?clamp(rawZ,-20,43):rawZ;
       const k=1-Math.exp(-dt*18);
       if(sprites===playerSprites){n.x=px;n.z=pz}
-      else{n.x+=(tx-n.x)*k;n.z+=(tz-n.z)*k}
+      else{
+        const dx=(tx-n.x)*k,dz=(tz-n.z)*k;
+        n.x+=dx;n.z+=dz;
+        if((s.opacity??1)>.5)actorStep(n,dx,dz,traveller.scale.y);
+      }
       if(!n.shadowChecked){makeNpcShadow(n);n.shadowChecked=true}
       npcPoint.set(n.x,Math.max(terrainY(n.x,n.z),sea)-drop(n.x,n.z),n.z).project(cam);
       const x=(npcPoint.x+1)*innerWidth/2,y=(1-npcPoint.y)*innerHeight/2;
       const height=portraitHeight*Math.cos(pitch)*innerHeight/dist;
+      const flip=s.facing==='W'?-1:1;
+      const stride=s.stride||0;
+      const tone=portraitTone(n.x,n.z);
+      positionContact(n,x,y,height);
+      updateNpcShadow(n);
+      if(n.caster.userData.grade){
+        if(roadReflection()&&!n.caster.userData.reflection)
+          n.caster.userData.reflection=window.YoranCrowd.reflect(T,n.caster,n.bottom);
+        n.caster.userData.reflection?.update(roadReflection());
+        n.caster.userData.grade(tone,flip,s.opacity??1);
+        continue;
+      }
+      // Cross-origin images without pixel access cannot be uploaded to WebGL.
+      if(!n.filter)Object.assign(n,portraitEffects(n.img));
       const width=height*n.img.naturalWidth/n.img.naturalHeight;
       n.img.style.width=width+'px';n.img.style.height=height+'px';
       n.img.style.visibility='visible';n.img.style.opacity=s.opacity??1;
-      updateNpcShadow(n);
-      const flip=s.facing==='W'?-1:1;
-      lightPortrait(n,portraitTone(n.x,n.z),x,y,height,flip);
+      lightFallback(n,tone,height,flip);
       n.img.style.zIndex=String(Math.round(y));
-      n.img.style.transform='translate('+(x-width/2)+'px,'+(y-height*(1-n.bottom))+'px) scaleX('+flip+')';
+      n.img.style.transform='translate('+(x-width/2)+'px,'+(y-height*(1-n.bottom+.018*Math.abs(stride)))+'px) rotate('+(stride*.023)+'rad) scaleX('+flip+')';
     }
   }
   let actorReady=false, actorTime=0, lastWarp=-1;
@@ -337,19 +403,54 @@
     reportLayout();
   }
   const orbitFocus=new T.Vector3();
+  // Track actual travel rather than joystick intent, so pushing against a
+  // wall settles the camera. Two smoothing stages soften direction changes.
+  let streetLead=0,streetDirection=0,streetLag=0,streetHold=0;
+  function resetStreetCamera(){
+    streetLead=streetDirection=streetLag=streetHold=0;
+  }
+  function updateStreetLead(dt,dx,dz){
+    const responseDt=dt*.85;
+    const distance=Math.hypot(dx,dz);
+    const direction=distance>.0001?dx/distance:0;
+    const span=dist*innerWidth/innerHeight;
+    // Filter the centre separately. Limit lag on narrow portrait screens.
+    streetLag=clamp((streetLag-dx)*Math.exp(-responseDt*6),-span*.055,span*.055);
+    if(Math.abs(direction)>.18)streetHold=.36;
+    else streetHold=Math.max(0,streetHold-dt);
+    if(!streetHold||Math.abs(direction)>.18)
+      streetDirection+=(direction-streetDirection)*(1-Math.exp(-responseDt*3.2));
+    const ease=1-Math.exp(-responseDt*(streetHold?2.7:2));
+    streetLead+=clamp((streetDirection-streetLead)*ease,-responseDt*1.15,responseDt*1.15);
+    if(Math.abs(streetLag)<.002)streetLag=0;
+    if(!streetHold&&Math.abs(streetLead)+Math.abs(streetDirection)<.004)streetLead=streetDirection=0;
+  }
   function orbitTarget(){
+    const ahead=streetLag+streetLead*Math.min(27,dist*innerWidth/innerHeight*.085);
     const mix=current[14]||0;
     if(rolling()){
-      target.set(px,9,pz-10);
+      target.set(px+ahead,9,pz-10);
     }else if(plate?.visible){
       // Keep the street framed within the painting centred on the plate.
       const limit=Math.max(0,X-1-dist*.5*innerWidth/innerHeight);
       const halfDepth=dist*.5/Math.sin(pitch);
       const travel=Math.max(0,plate.geometry.parameters.height/2-1-halfDepth);
-      target.set(clamp(px,-limit,limit),2.1,clamp(pz-halfDepth*.44,plate.position.z-travel,plate.position.z+travel));
+      target.set(clamp(px+ahead,-limit,limit),2.1,clamp(pz-halfDepth*.44,plate.position.z-travel,plate.position.z+travel));
     }else if(current[19]===true && Array.isArray(current[8]))target.set(...current[8]);
     else target.set(px*(1-mix),(terrainY(px,pz)+4.6)*(1-mix)+18*mix,pz*(1-mix));
     orbitFocus.set(target.x,terrainY(target.x,target.z)+4.6,target.z);
+  }
+  // Integrate the actual focus displacement, including coast and edge clamps.
+  // Keep the offset in screen units so resizing never jumps the rain field.
+  function moveWeather(dx,dy,dz,dt){
+    const motion=weatherFX.uniforms.streetMotion.value;
+    if(!dt||!weatherFX.particles.visible){motion.set(0,0,0);return}
+    const m=cam.matrixWorld.elements;
+    const right=(dx*m[0]+dy*m[1]+dz*m[2])/dist;
+    const up=(dx*m[4]+dy*m[5]+dz*m[6])/dist;
+    motion.x-=right*innerHeight/innerWidth;
+    motion.y-=up;
+    motion.z+=(clamp(right/dt,-.55,.55)-motion.z)*(1-Math.exp(-dt*12));
   }
   function camera() {
     const [u,v,zoom,depth]=current;
@@ -359,8 +460,10 @@
     traveller.visible=Array.isArray(drive);
     const spawn=!actorReady || !drive || lastWarp!==current[10];
     if(spawn){
+      resetStreetCamera();
+      if(drive)moveWeather(0,0,0,0);
       if(drive)resetChase();
-      px=(u-.5)*X*1.8; pz=(v-.5)*Z*1.6;
+      px=(u-.5)*playWidth(); pz=(v-.5)*Z*1.6;
       if(plate?.visible)pz=clamp(pz,-20,44);
       actorReady=!!drive;lastWarp=current[10];pendingReport=!!drive;
       if(drive)moveActor(0,drive);
@@ -453,7 +556,7 @@
     if(key===voiceKey)return;
     voiceKey=key;
     const {position,uv}=mesh.geometry.attributes;
-    const cx=(current[0]-.5)*X*1.8,cz=(current[1]-.5)*Z*1.6;
+    const cx=(current[0]-.5)*playWidth(),cz=(current[1]-.5)*Z*1.6;
     for(let i=0;i<count;i++){
       const dx=rays[i*2]/100,dz=rays[i*2+1]/100;
       const strength=Math.min(1,Math.hypot(dx,dz)/(8.9*1.05*5.32875));
@@ -473,6 +576,7 @@
     crowdCasting=false;crowdElapsed=0;
     crowd?.dispose();crowd=null;crowdKey='';
   }
+  let pedestrianAtlas;
   function pedestrians(dt,elapsed,moving){
     const spec=current?.[17];
     if(spec?.paused){crowdElapsed=0;return}
@@ -483,7 +587,7 @@
     }
     if(spec.key!==crowdKey){
       resetCrowd();crowdKey=spec.key;
-      const width=X*1.8,depth=Z*1.6;
+      const width=playWidth(),depth=Z*1.6;
       const doors=placed.filter(o=>o.sceneBuilding).map(o=>{
         const entrance=buildingWorldLayout(o).entrance;
         const angle=(o.rot||0)*Math.PI/2;
@@ -494,7 +598,7 @@
       });
       let lastStaff='[]';
       crowd=window.YoranCrowd.create(T,S,npcLayer,{
-        width,depth,doors,portraitHeight,actorScale:traveller.scale.y,
+        width,depth,doors,portraitHeight,painted:!!plate?.visible,actorScale:traveller.scale.y,pedestrianAtlas,
         // Reuse the scene portrait pipeline (including its light and shadow
         // handling) without adding a second actor to scene presence.
         syncStaff(list){
@@ -511,6 +615,7 @@
         },
         staffReady:id=>staffSprites.get(id)?.ready,
         portraitTone,
+        roadReflection,actorStep,
         projectedDrop:drop,
         height:(x,z)=>Math.max(sea,terrainY(x,z)),
         free:(x,z)=>!blocked(x,z)&&(city||!water.visible||terrainY(x,z)>=sea-.06),
@@ -530,10 +635,12 @@
       R.shadowMap.needsUpdate=true;lastCrowdShadow=now;
     }
   }
+  let lastRoomCast;
   let room202=null,roomLoading=false,indoors=false,atRoomExit=false;
   function syncRoom(requested){
     if(indoors===requested)return;
     indoors=requested;
+    lastRoomCast=null;
     atRoomExit=false;
     npcLayer.style.display=indoors?'none':'block';
     actorTime=0;
@@ -545,9 +652,14 @@
       room202.reset();
     }else if(!roomLoading){
       roomLoading=true;
-      window.createRoom202(T,decode,createWalkerRig).then(room=>{
+      const layout=current[21]?.layout;
+      window.createRoom202(T,layout?fetchArt:decodeBundled,decodeBundled,layout,baseImage).then(room=>{
         room202=room;
         room.reset();
+        if(layout){
+          send({layout:room.layout});
+          send({layout:{sceneReady:true}});
+        }
       }).catch(error=>{
         console.error('202 apartment unavailable',error);
         if(indoors)send({layout:{room202Failed:true}});
@@ -564,6 +676,18 @@
       if(room202&&!document.hidden){
         advanceEnvironment(dt);
         room202.render(R,dt,drive,current[21],current[12],visualNight,t,lightning(t));
+        if(current[21].layout && t-last>80){
+          last=t;
+          const [x,y]=room202.position;
+          const roomPeople=room202.people;
+          const signature=JSON.stringify(roomPeople);
+          if(lastRoomCast!==signature){
+            lastRoomCast=signature;
+            send({layout:{roomPeople,sceneId:current[21].sceneId}});
+          }
+          if(current[0]!==x/1024 || current[1]!==y/512)
+            send({walk:[x/1024,y/512,current[10],0,0,0,null]});
+        }
         if(atRoomExit!==room202.atExit){
           atRoomExit=room202.atExit;
           send({layout:{room202Exit:atRoomExit}});
@@ -586,7 +710,11 @@
         moveActor(dt,drive);
         // Resolve movement, collision and follow before rendering this frame.
         const tx=target.x,ty=target.y,tz=target.z;
-        if(Number.isFinite(current[13]))orbitTarget();
+        if(Number.isFinite(current[13])){
+          if(plate?.visible||rolling())updateStreetLead(dt,px-x,pz-z);
+          orbitTarget();
+          moveWeather(target.x-tx,target.y-ty,target.z-tz,dt);
+        }
         else followWalk(dt,px-x,pz-z,true);
         if(tx!==target.x||ty!==target.y||tz!==target.z){
           view();cam.clearViewOffset();cam.updateProjectionMatrix();
@@ -594,16 +722,19 @@
         }
         pendingReport ||= px!==x||pz!==z;
         if(pendingReport && (t-lastReport>=30 || !walking)){
-          send({walk:[px/(X*1.8)+.5,pz/(Z*1.6)+.5,lastWarp,target.x,target.y,target.z,traveller.userData.walkYaw??null]});
+          send({walk:[px/(playWidth())+.5,pz/(Z*1.6)+.5,lastWarp,target.x,target.y,target.z,traveller.userData.walkYaw??null]});
           lastReport=t;pendingReport=false;
         }
       }
+      if(!drive)footFX.tick(dt);
       cameraDirty=false;
       const animate=t-last>=32;
       const windStep=last?Math.min(.08,(t-last)*.001):.033;
       if(animate)last=t;
-      if(animate&&$('motion').classList.contains('on')){
-        wind.value+=windStep;water.material.uniforms.time.value=wind.value;drift(wind.value);
+      if(animate){
+        const motion=$('motion').classList.contains('on');
+        if(motion||weatherFX.particles.visible)wind.value+=windStep;
+        if(motion){water.material.uniforms.time.value=wind.value;drift(wind.value)}
       }
       voiceWave(t);
       advanceEnvironment(dt);
@@ -820,7 +951,7 @@
       lastLayout.buildings=placed.filter(o=>o.sceneBuilding).map(buildingWorldLayout);
       send({layout:lastLayout});
     }
-    if(!painted)candidates.sort((a,b)=>a.distance-b.distance);
+    if(!painted||continuousStreet)candidates.sort((a,b)=>a.distance-b.distance);
     const count=Math.min(painted?3:highDefinition?2:1,candidates.length);
     while(shopLamps.length<count)shopLamps.push(makeLamp());
     for(let i=0;i<shopLamps.length;i++){
@@ -856,6 +987,8 @@
     n.shadowChecked=false;
     S.remove(n.caster);
     n.caster.geometry.dispose();
+    n.caster.userData.reflection?.dispose();
+    n.caster.customDepthMaterial?.dispose();
     n.caster.material.map?.dispose();
     n.caster.material.dispose();
     R.shadowMap.needsUpdate=true;
@@ -866,7 +999,7 @@
     const canvas=document.createElement('canvas');
     canvas.height=256;canvas.width=Math.max(1,Math.min(256,Math.round(256*n.img.naturalWidth/n.img.naturalHeight)));
     const ctx=canvas.getContext('2d');
-    // Display the original image in screen space. Only its shadow uses a small mask.
+    // The small mask measures the foot baseline without resizing the texture.
     n.bottom=0;
     let pixels;
     try{
@@ -889,14 +1022,14 @@
         ctx.beginPath();ctx.ellipse(x,y,w,h,0,0,Math.PI*2);ctx.fill();
       }
     }
-    const mat=new T.MeshBasicMaterial({map:new T.CanvasTexture(canvas),alphaTest:.38,
-      colorWrite:false,depthWrite:false,side:T.DoubleSide});
-    const mesh=new T.Mesh(new T.PlaneGeometry(1,1),mat);
+    const mesh=pixels?window.YoranCrowd.portrait(T,n.img):
+      new T.Mesh(new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({
+        map:new T.CanvasTexture(canvas),alphaTest:.38,colorWrite:false,depthWrite:false,side:T.DoubleSide}));
     mesh.visible=false;mesh.castShadow=true;mesh.frustumCulled=false;
     S.add(mesh);n.caster=mesh;
     R.shadowMap.needsUpdate=true;
   }
-  // Screen portraits and instanced walkers share one display-space grade.
+  // Both layers sample the same canopy, time and storefront lights.
   function portraitTone(px,pz){
     const night=visualNight??current?.[12]?.night??0;
     const sunlit=(skyMode===0?1:.35)*(1-night);
@@ -929,14 +1062,11 @@
     }
     const warm=clamp(illumination);
     const dusk=4*night*(1-night)*(skyMode===0?1:.45);
-    // Retain at least 85% of each original channel. Ease through gold at
-    // twilight, cool open shadows at night, and recover warmth by shop lamps.
     const daylight=sunlit*(1-shade);
-    const canopy=shade*sunlit;
     return {
-      r:.85+.16*daylight+.045*canopy+.108*dusk+warm*(.16*night+.03),
-      g:.88+.12*daylight+.04*canopy+.015*dusk+warm*.105,
-      b:.94+.045*daylight+.012*canopy-.066*dusk-warm*.025,
+      r:.48+.24*(1-night)+.15*daylight+.09*dusk+.28*warm,
+      g:.53+.19*(1-night)+.14*daylight+.035*dusk+.17*warm,
+      b:.63+.12*(1-night)+.09*daylight-.055*dusk+.045*warm,
       rim:side/Math.max(1,illumination),
     };
   }
@@ -948,8 +1078,11 @@
       if(mesh.visible!==enabled)R.shadowMap.needsUpdate=true;
       mesh.visible=enabled;
       if(enabled){
-        const h=portraitHeight,w=h*mesh.material.map.image.width/256;
-        const y=Math.max(terrainY(n.x,n.z),sea)+h*(.5-n.bottom);
+        const h=portraitHeight,image=mesh.material.map.image;
+        const w=h*image.width/image.height*(mesh.userData.grade?Math.cos(pitch):1);
+        const stride=n.spec.stride||0;
+        const y=Math.max(terrainY(n.x,n.z),sea)+.06+h*(.5-n.bottom+.018*Math.abs(stride));
+        mesh.rotation.z=-stride*.023;
         const sx=n.spec.facing==='W'?-w:w;
         if(Math.hypot(mesh.position.x-n.x,mesh.position.z-n.z,mesh.position.y-y)>.025||mesh.scale.x!==sx||mesh.rotation.y!==yaw){
           mesh.position.set(n.x,y,n.z);mesh.rotation.y=yaw;mesh.scale.set(sx,h,1);
@@ -1030,7 +1163,7 @@
     }
   }
   function buildingWorldLayout(o){
-    const box=buildingCollider(o),width=X*1.8,length=Z*1.6,angle=(o.rot||0)*Math.PI/2;
+    const box=buildingCollider(o),width=playWidth(),length=Z*1.6,angle=(o.rot||0)*Math.PI/2;
     const c=Math.cos(angle),s=Math.sin(angle),depth=o.w*o.depth/100;
     const world=(x,z)=>({x:o.x+x*c+z*s,z:o.z-x*s+z*c});
     const corners=[world(-o.w/2,0),world(o.w/2,0),world(-o.w/2,-depth),world(o.w/2,-depth)];
@@ -1047,7 +1180,7 @@
     for(let j=0;j<32;j++){
       let row='';
       for(let i=0;i<32;i++){
-        const x=((i+.5)/32-.5)*X*1.8,z=((j+.5)/32-.5)*Z*1.6;
+        const x=((i+.5)/32-.5)*playWidth(),z=((j+.5)/32-.5)*Z*1.6;
         row+=blocked(x,z)||(!city&&water.visible&&terrainY(x,z)<sea-.06)?'1':'0';
       }
       rows.push(row);
@@ -1066,7 +1199,52 @@
   // Door centres and lit storefronts in source pixels from the left edge of the Asagaya painting.
   const streetPixelsPerUnit=4;
   let terrainHalfWidth;
-  const paintedDoors=window.asagayaShops;
+  let paintedDoors=window.asagayaShops;
+  let continuousStreet=false;
+  // Fixed side clearance keeps the outermost entrances reachable as the street grows.
+  function playWidth(){return continuousStreet && plate?.visible ? X*2-12 : X*1.8}
+
+  async function fetchArt(url){
+    const response=await fetch(url,{credentials:'omit',signal:AbortSignal.timeout?.(30000)});
+    if(!response.ok)throw Error('Scene art HTTP '+response.status);
+    const src=URL.createObjectURL(await response.blob());
+    try{return await decode(src)}finally{URL.revokeObjectURL(src)}
+  }
+
+  async function joinStreet(street,buildings){
+    // Preserve the logical width even when a mobile GPU needs a smaller texture.
+    const facade=document.createElement('canvas');
+    facade.width=Math.min(street.width,R.capabilities.maxTextureSize,8192);
+    facade.height=street.baseline;
+    const scale=facade.width/street.width;
+    const ctx=facade.getContext('2d');
+    const draw=(img,src,width,x)=>{
+      const a=Math.round(x*scale),b=Math.round((x+width)*scale);
+      ctx.drawImage(img,src,0,width,facade.height,a,0,b-a,facade.height);
+    };
+    draw(baseImage,0,street.cut,0);
+    let x=street.cut;
+    for(let i=0;i<street.segments.length;i+=4){
+      const batch=street.segments.slice(i,i+4);
+      const images=await Promise.all(batch.map(s=>fetchArt(s.url)));
+      for(const [j,part] of batch.entries()){
+        draw(images[j],0,part.width,x);
+        x+=part.width;
+      }
+    }
+    if(x+baseImage.width-street.cut!==street.width)throw Error('Street width mismatch');
+    draw(baseImage,street.cut,baseImage.width-street.cut,x);
+    paintedDoors=Object.create(null);
+    for(const shop of buildings){
+      const id=shop.building_scene_id;
+      const u=shop.door_px,w=shop.span_px*.36;
+      paintedDoors[id]={door:u,left:(u-w)*scale,right:(u+w)*scale,color:0xffca89};
+      // The painting already contains this building. Keep only its interaction data.
+      placed.push({plateOnly:true,sceneObjectId:shop.id,buildingSceneId:id,name:shop.name,
+        sceneBuilding:true,matrixPlacement:true,rot:0,x:0,z:-21,w:15,depth:190,lit:36});
+    }
+    return window.composeAsagayaStreet(facade);
+  }
   let plate=null;
   const originalShops=new Map();
   let lightKey=null;
@@ -1079,23 +1257,64 @@
       .map(o=>o.buildingSceneId);
     const key=open.join();
     if(lightKey===key)return;
-    window.paintAsagayaLights(mat.emissiveMap.image,mat.map.image,open);
+    window.paintAsagayaLights(mat.emissiveMap.image,mat.map.image,open,paintedDoors);
     mat.emissiveMap.needsUpdate=true;
     lightKey=key;
   }
-  async function prepareStreet(){
-    const [facade,apartment]=await Promise.all([
-      decode('asagaya-facade.jpg'),decode('asagaya-202.png')
-    ]);
-    const image=window.composeAsagayaStreet(facade,apartment);
+  // The storefront and paving share a texture. Anchor drops in pavement
+  // coordinates so a moving camera cannot drag the rings across the road.
+  function roadReflection(){
+    return plate?.visible?weatherPower.value:0;
+  }
+  function wetStreet(material,width){
+    material.onBeforeCompile=shader=>{
+      shader.uniforms.streetRain=weatherPower;
+      shader.uniforms.streetTime=wind;
+      shader.uniforms.streetWidth={value:width};
+      shader.fragmentShader='uniform float streetRain,streetTime,streetWidth;\n'+
+        shader.fragmentShader.replace('#include <opaque_fragment>',`
+          float lane=198.-vMapUv.y*724.;
+          if(streetRain>0. && lane>0.){
+            vec2 pavement=vec2(vMapUv.x*streetWidth,lane*2.);
+            vec2 cell=pavement/34.;
+            vec2 seed=fract(floor(cell)*vec2(.1031,.1379));
+            seed+=dot(seed,seed.yx+19.19);
+            vec2 jitter=fract(seed*vec2(7.27,12.71));
+            float cycle=streetTime*(1.1+.85*jitter.y)+jitter.x*37.;
+            float phase=fract(cycle);
+            vec2 center=fract(jitter+floor(cycle)*vec2(.618,.414));
+            float d=length(fract(cell)-.5-(center-.5)*.52);
+            float ring=1.-smoothstep(.018,.069,abs(d-.24*phase));
+            float hit=1.-smoothstep(.01,.095,d);
+            float splash=(ring*(1.-phase)+hit*max(0.,1.-phase*6.))*step(fract(center.y*17.),streetRain*.64);
+            float wet=streetRain*smoothstep(0.,12.,lane);
+            float wave=sin(lane*1.76+streetTime*.93)*sin(lane*.29+pavement.x*.013);
+            vec2 reflected=vec2(vMapUv.x+(wave*1.8+(jitter.x-.5)*2.)/streetWidth,
+              (198.+lane*1.12+wave*2.4)/724.);
+            vec3 shop=texture2D(map,reflected).rgb*.21+
+              texture2D(emissiveMap,reflected).rgb*emissive*.32;
+            outgoingLight*=1.-wet*vec3(.28,.20,.12);
+            outgoingLight+=wet*(shop*(1.-lane/198.)+vec3(.064,.098,.125)*splash);
+          }
+          #include <opaque_fragment>`);
+    };
+  }
+  async function prepareStreet(street,buildings){
+    const image=continuousStreet ? await joinStreet(street,buildings)
+      : window.composeAsagayaStreet(...await Promise.all([
+      decodeBundled('asagaya-facade.jpg'),decodeBundled('asagaya-202.png')
+    ]));
+    // Fail before sceneReady if WebKit would reject this canvas as a texture.
+    image.getContext('2d').getImageData(0,0,1,1);
     const texture=new T.Texture(image);
     texture.colorSpace=T.SRGBColorSpace;
     texture.needsUpdate=true;
-    plate=new T.Mesh(new T.PlaneGeometry(image.width/streetPixelsPerUnit,image.height*2/streetPixelsPerUnit),new T.MeshStandardMaterial({map:texture,roughness:1,fog:false}));
+    plate=new T.Mesh(new T.PlaneGeometry((street?.width??image.width)/streetPixelsPerUnit,image.height*2/streetPixelsPerUnit),new T.MeshStandardMaterial({map:texture,roughness:1,fog:false}));
     const lights=document.createElement('canvas');
     lights.width=image.width;lights.height=image.height;
     plate.material.emissiveMap=new T.CanvasTexture(lights);
     plate.material.emissive.set(0xffffff);
+    wetStreet(plate.material,plate.geometry.parameters.width*streetPixelsPerUnit);
     plate.rotation.x=-Math.PI/2;
     // At 30 degrees the 526px threshold meets the walkable lane at z = -20.
     plate.position.set(0,2.1,-102);
@@ -1168,7 +1387,8 @@
     current=args;
     displayStreet(window.tileStreetBoard&&!window.tileEditor);
     if(!window.tileEditor)environment(args[12]);
-    syncRoom(!!(plate?.visible && args[21]));
+    syncRoom(!!(args[21]?.layout || (plate?.visible && args[21])));
+    if(indoors && force)send({heights:heights(),width:playWidth(),length:Z*1.6});
     if(indoors)return;
     syncDistrict();
     syncBusiness();
@@ -1188,7 +1408,7 @@
     if(force){
       drawScene(cam);
       if(R.getContext().isContextLost())throw Error('WebGL unavailable');
-      send({heights:heights(),width:X*1.8,length:Z*1.6});
+      send({heights:heights(),width:playWidth(),length:Z*1.6});
     }
   }
   const done=document.createElement('button');
@@ -1349,6 +1569,7 @@
     return aprons;
   }
   window.tile={
+    texture,
     append:chunk=>{chunks.push(chunk)},
     start:async (args,buildings=[],street=null)=>{
       try{
@@ -1368,12 +1589,14 @@
         displayGrades();
         changeCamera(Number.isFinite(args[13])?2:1);setQuality(args[6]!==false);onresize();
         update(args,true);sourceReady=true;active=true;schedule();
-        const painted=args[20]===true && !street;
-        const fronts=Array.isArray(buildings)?await importBuildings(buildings,terrainMap.img,linear):[];
+        if(args[21]?.layout)return;
+        continuousStreet=street?.version===2;
+        const painted=continuousStreet || (args[20]===true && !street);
+        const fronts=!continuousStreet&&Array.isArray(buildings)?await importBuildings(buildings,terrainMap.img,linear):[];
         syncBusiness();shopHighlight();updateShopLights();
         if(painted){
-          try{await prepareStreet();displayStreet(window.tileStreetBoard);update(args,true)}
-          catch(e){console.warn('Asagaya plate unavailable',e)}
+          try{await prepareStreet(street,buildings);displayStreet(window.tileStreetBoard);update(args,true);syncBusiness();updateShopLights()}
+          catch(e){if(continuousStreet)throw e; console.warn('Asagaya plate unavailable',e)}
         }
         if(street?.version===1){
           try{
@@ -1382,7 +1605,7 @@
             if(district)district.generated=true;
           }catch(error){console.warn('Street furniture unavailable',error)}
         }else if(!painted && args[20] && window.AsagayaStreet){
-          const sheet=await decode('asagaya-props.png').catch(()=>null);
+          const sheet=await decodeBundled('asagaya-props.png').catch(()=>null);
           district=window.AsagayaStreet.create(T,terrainY,placed,sheet,buildingWhiteMatte);
         }
         if(!painted && fronts?.some(f=>f.props?.length||f.paving?.steps))district=window.YoranFrontage.addProps(T,district,fronts);
@@ -1391,6 +1614,7 @@
           S.add(district.group);
           syncDistrict();
         }
+        pedestrianAtlas=await textureUrl('pedestrians.webp');
         buildingsReady=true;
         const deadline=performance.now()+40000;
         while([...npcSprites.values()].some(n=>!n.settled) && performance.now()<deadline)

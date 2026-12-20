@@ -755,7 +755,7 @@ class NovelGameController extends ChangeNotifier {
     if (stageGate.eventId.isNotEmpty && (!cue || stageGate.eventId != eventId)) {
       stageGate.cancel();
     }
-    if (cue && eventId.isNotEmpty && !isGenerating && !currentGoalEnded &&
+    if (cue && event['reason'] != 'stage_entry' && eventId.isNotEmpty && !isGenerating && !currentGoalEnded &&
         (currentGoalNodeId.isEmpty || currentGoalNodeId == event['node_id']) &&
         (stringValue(event['scene_id']).isEmpty || event['scene_id'] == sceneMap.currentSceneId)) {
       stageGate.queue(eventId, sceneMap.currentSceneId, currentStoryboardTurnId, eventId: eventId);
@@ -983,6 +983,10 @@ class NovelGameController extends ChangeNotifier {
   JsonMap currentQuestContract = <String, dynamic>{};
   String currentGoalNodeId = '';
   final stageGate = NovelStageGate();
+
+  String get readyArrival => currentGoalEnded || downed ? '' : readyArrivalEvent(
+    sceneMapPayload['arrival_stage'], sceneSpatialSnapshot, sceneMap.currentSceneId, currentGoalNodeId,
+  );
   final stage = NovelStageSession();
   bool get isPrologue => currentTurn == 0 &&
       lastAssistantMessage?.customAttributes['is_prologue'] == true;
@@ -1012,8 +1016,16 @@ class NovelGameController extends ChangeNotifier {
 
   NovelStagePlan? get currentStage {
     if (!stage.active) return stage.forTurn(currentStoryboardTurnId, sceneMap.currentSceneId);
-    final read = sentences.take(currentSentenceIndex + 1).map((line) => line.readerText).join(' ');
-    return stage.forTurn(currentStoryboardTurnId, sceneMap.currentSceneId, readText: read);
+    // A local echo of the player's input never triggers a Writer cue.
+    final first = sentences.firstOrNull;
+    final echo = first != null && first.isProtagonist && first.sourceItemIndices.isEmpty;
+    if (echo && currentSentenceIndex == 0) return null;
+    final read = sentences.take(currentSentenceIndex + 1).skip(echo ? 1 : 0)
+        .map((line) => line.readerText).join(' ');
+    final frame = stage.forTurn(currentStoryboardTurnId, sceneMap.currentSceneId, readText: read);
+    final line = currentSentence;
+    if (frame == null || line == null || line.isNarration || line.isProtagonist) return frame;
+    return frame.focus(line.characterId);
   }
   int currentGoalIndex = 0;
   int currentGoalTotal = 0;
@@ -3125,8 +3137,8 @@ class NovelGameController extends ChangeNotifier {
       }
     } catch (_) {}
 
-    if (lastBackendError != null && lastBackendError!.statusCode != 404) {
-      throw lastBackendError!;
+    if (lastBackendError != null && lastBackendError.statusCode != 404) {
+      throw lastBackendError;
     }
     throw const NovelBackendException('立绘生成超时，请稍后重试');
   }
@@ -3161,7 +3173,7 @@ class NovelGameController extends ChangeNotifier {
     // 头像与立绘是两个独立字段，禁止用 portrait 自动兜底写入 avatar。
     final shouldUpdateAvatar = avatarUrl != null;
     final avatar = shouldUpdateAvatar
-        ? avatarUrl!.trim()
+        ? avatarUrl.trim()
         : character.avatarUrl.trim();
     if (portrait.isEmpty) {
       throw const NovelBackendException('立绘地址为空，无法保存');
@@ -4215,7 +4227,7 @@ class NovelGameController extends ChangeNotifier {
       clientHistory: historyPayload,
       sceneSpatialSnapshot:
           sceneSpatialSnapshot?['scene_id'] == sceneMap.currentSceneId
-          ? {...?sceneSpatialSnapshot, 'stage_ready': true}
+          ? {...?sceneSpatialSnapshot, 'stage_ready': sceneSpatialSnapshot?['stage_ready'] != false}
           : null,
     );
 

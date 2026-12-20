@@ -98,6 +98,7 @@ class _NovelGamePageState extends State<NovelGamePage>
   final ValueNotifier<bool> _joystickActive = ValueNotifier(false);
   bool _joystickTouched = false;
   Timer? _sceneIdleTimer;
+  int _arrivalWaitSeconds = 0;
   final _sceneIdleGate = NovelSceneIdleGate();
   final _sceneIdleClock = Stopwatch()..start();
 
@@ -313,9 +314,21 @@ class _NovelGamePageState extends State<NovelGamePage>
     _sceneIdleTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       final snapshot = controller.sceneSpatialSnapshot;
+      final waiting = asJsonMap(controller.sceneMapPayload['arrival_stage'])['waiting'] == true;
+      if (!waiting) {
+        _arrivalWaitSeconds = 0;
+      } else if (!_worldPaused && !controller.isGenerating && !controller.isSceneMapLoading) {
+        // Presence can settle after the room. Back off and stop polling after 30s.
+        if (const {2, 5, 10, 20, 30}.contains(++_arrivalWaitSeconds)) {
+          unawaited(controller.refreshSceneMap(force: true));
+        }
+      }
+      final arrival = controller.readyArrival;
+      final readerSettled = controller.usesStoryMap && !controller.hasNext &&
+          !controller.isReaderRevealing && !controller.isPrologue && !controller.stage.active;
       final available =
           !_worldPaused &&
-          _joystickTouched &&
+          (_joystickTouched || (arrival.isNotEmpty && readerSettled)) &&
           _explorationSceneLoaded &&
           controller.canExploreScene &&
           _inputController.text.trim().isEmpty &&
@@ -334,11 +347,16 @@ class _NovelGamePageState extends State<NovelGamePage>
           (snapshot['player'] is! Map ||
               snapshot['player']['moving'] != true) &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      final ready = available && ModalRoute.of(context)?.isCurrent == true &&
+          !_joystickActive.value && !_fateOpen && !_balanceOpen;
+      if (ready && arrival.isNotEmpty) {
+        controller.stageGate.queue(arrival, controller.sceneMap.currentSceneId,
+            controller.currentStoryboardTurnId, eventId: arrival);
+      }
       final eventId = controller.stageGate.eventId;
       if (controller.stageGate.take(
         controller.sceneMap.currentSceneId, controller.currentStoryboardTurnId,
-        ready: available && ModalRoute.of(context)?.isCurrent == true &&
-            !_joystickActive.value && !_fateOpen && !_balanceOpen,
+        ready: ready,
       )) {
         _showMainView(exploring: false);
         unawaited(_continueFromExploration(eventId));
@@ -347,7 +365,7 @@ class _NovelGamePageState extends State<NovelGamePage>
       if (!_sceneIdleGate.takeAttempt(
         _sceneIdleClock.elapsed,
         sceneId: controller.sceneMap.currentSceneId,
-        available: available,
+        available: available && _joystickTouched && arrival.isEmpty && !waiting,
         local: controller.localNpcEnabled,
       )) {
         return;
@@ -958,7 +976,6 @@ class _NovelGamePageState extends State<NovelGamePage>
           'status': 'selected',
           'item_mode': true,
         };
-        _requestStoryInputFocusAfterFrame();
       }
     } else if (state['status'] == 'cancelled' || state.isEmpty) {
       final wasItemReference = _pendingItemReference;
@@ -1049,6 +1066,7 @@ class _NovelGamePageState extends State<NovelGamePage>
           )
         : _resolvedTalkTargets.where((a) => a.id == actorId).firstOrNull;
     if (actor == null) return;
+    _inputFocusNode.unfocus();
     if (actorId != 'self' &&
         !novelCanPrivateTalk(controller.sceneSpatialSnapshot, actorId)) {
       _handleTalkTargetTap(actor);
@@ -1074,7 +1092,6 @@ class _NovelGamePageState extends State<NovelGamePage>
       'item_mode': true,
     };
     controller.referenceInteractionItem(item);
-    _requestStoryInputFocusAfterFrame();
   }
 
   Future<void> _offerStoryAction(JsonMap result) async {
@@ -1257,12 +1274,6 @@ class _NovelGamePageState extends State<NovelGamePage>
                 _inputController.text.isEmpty) {
               _inputController.text = text;
             }
-            if (result.containsKey('audience') &&
-                (result['audience'] as List).isEmpty) {
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(const SnackBar(content: Text('附近没有角色听见，请走近后再说。')));
-            }
           })
           .catchError((Object error) {
             if (!mounted) return;
@@ -1274,11 +1285,6 @@ class _NovelGamePageState extends State<NovelGamePage>
             ).showSnackBar(SnackBar(content: Text('$error')));
           }),
     );
-  }
-
-  Future<void> _openSceneMap() async {
-    _inputFocusNode.unfocus();
-    await showNovelSceneMapSheet(context, controller);
   }
 
   Future<void> _openStorySettings() => showNovelSettingsSheet(
@@ -1488,38 +1494,6 @@ class _NovelGamePageState extends State<NovelGamePage>
       effectsEnabled: enabled,
       force: true,
     );
-  }
-
-  Future<void> _cycleWeatherPreview() async {
-    final next = switch (_weatherPreviewOverride) {
-      null => NovelWeatherEffect.none,
-      NovelWeatherEffect.none => NovelWeatherEffect.cloudy,
-      NovelWeatherEffect.cloudy => NovelWeatherEffect.rain,
-      NovelWeatherEffect.rain => NovelWeatherEffect.heavyRain,
-      NovelWeatherEffect.heavyRain => NovelWeatherEffect.thunderstorm,
-      NovelWeatherEffect.thunderstorm => NovelWeatherEffect.snow,
-      NovelWeatherEffect.snow => NovelWeatherEffect.blizzard,
-      NovelWeatherEffect.blizzard => NovelWeatherEffect.fog,
-      NovelWeatherEffect.fog => NovelWeatherEffect.wind,
-      NovelWeatherEffect.wind => NovelWeatherEffect.sandstorm,
-      NovelWeatherEffect.sandstorm => null,
-    };
-    if (mounted) setState(() => _weatherPreviewOverride = next);
-    _lastWeatherSyncToken = '';
-    await _syncActiveWeatherAudio(force: true);
-  }
-
-  void _cycleTimePreview() {
-    final next = switch (_timePreviewOverride) {
-      null => NovelTimePeriod.morning,
-      NovelTimePeriod.morning => NovelTimePeriod.noon,
-      NovelTimePeriod.noon => NovelTimePeriod.afternoon,
-      NovelTimePeriod.afternoon => NovelTimePeriod.evening,
-      NovelTimePeriod.evening => NovelTimePeriod.night,
-      NovelTimePeriod.night => NovelTimePeriod.midnight,
-      NovelTimePeriod.midnight => null,
-    };
-    if (mounted) setState(() => _timePreviewOverride = next);
   }
 
   final _showFps = ValueNotifier(false);
@@ -2917,8 +2891,8 @@ class _NovelGamePageState extends State<NovelGamePage>
               final stage = allowMap ? controller.currentStage : null;
               final liveStage = controller.stage.active ? stage : null;
               final anchor = liveStage?.cameraAnchor(
-                  controller.currentSentence?.characterId ?? '', controller.sceneSpatialSnapshot) ?? Offset.zero;
-              final keepMapVisible = stage != null || (allowMap && controller.usesStoryMap) ||
+                  liveStage.speaker, controller.sceneSpatialSnapshot) ?? Offset.zero;
+              final keepMapVisible = stage != null || (allowMap && (controller.usesStoryMap || controller.isGenerating)) ||
                   (_continuingFromExploration && controller.isGenerating);
               final hasDialogueBackground = !keepMapVisible && (
                   hasBackgroundPreview ||
@@ -3888,110 +3862,6 @@ class _FatalError extends StatelessWidget {
                       child: const Text('重新载入'),
                     ),
                   ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _NovelWeatherTestButton extends StatelessWidget {
-  const _NovelWeatherTestButton({
-    required this.effect,
-    required this.isAuto,
-    required this.onTap,
-  });
-
-  final NovelWeatherEffect effect;
-  final bool isAuto;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return _NovelPreviewButton(
-      tooltip: '天气预览：自动 / 晴 / 阴 / 小雨 / 大雨 / 雷暴雨 / 雪 / 暴雪',
-      icon: isAuto ? Icons.sync_rounded : effect.icon,
-      label: isAuto ? '天气·自动' : '天气·${effect.label}',
-      onTap: onTap,
-    );
-  }
-}
-
-class _NovelTimeTestButton extends StatelessWidget {
-  const _NovelTimeTestButton({
-    required this.period,
-    required this.isAuto,
-    required this.onTap,
-  });
-
-  final NovelTimePeriod period;
-  final bool isAuto;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return _NovelPreviewButton(
-      tooltip: '时间预览：自动 / 早晨 / 中午 / 下午 / 傍晚 / 夜晚 / 深夜',
-      icon: isAuto ? Icons.schedule_rounded : period.icon,
-      label: isAuto ? '时间·自动' : '时间·${period.label}',
-      onTap: onTap,
-    );
-  }
-}
-
-class _NovelPreviewButton extends StatelessWidget {
-  const _NovelPreviewButton({
-    required this.tooltip,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final String tooltip;
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            constraints: const BoxConstraints(minWidth: 52),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-            decoration: BoxDecoration(
-              color: const Color(0xB51A1C20),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.white.withOpacity(.14)),
-              boxShadow: const <BoxShadow>[
-                BoxShadow(
-                  color: Color(0x4A000000),
-                  blurRadius: 12,
-                  offset: Offset(0, 5),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(icon, size: 17, color: Colors.white.withOpacity(.94)),
-                const SizedBox(height: 3),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(.90),
-                    fontSize: 9.2,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: .15,
-                  ),
                 ),
               ],
             ),

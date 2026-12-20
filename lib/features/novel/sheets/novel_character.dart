@@ -265,14 +265,10 @@ class _NovelCharacterHub extends StatefulWidget {
   const _NovelCharacterHub({
     required this.controller,
     this.embedded = false,
-    this.focusCharacterKey = '',
-    this.focusRequestId = 0,
   });
 
   final NovelGameController controller;
   final bool embedded;
-  final String focusCharacterKey;
-  final int focusRequestId;
 
   @override
   State<_NovelCharacterHub> createState() => _NovelCharacterHubState();
@@ -295,22 +291,8 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
   @override
   void initState() {
     super.initState();
-    selectedCharacterKey = widget.focusCharacterKey.trim();
-    if (selectedCharacterKey.isNotEmpty) _section = _TeamSection.characters;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_refresh());
-    });
-  }
-
-  @override
-  void didUpdateWidget(covariant _NovelCharacterHub oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final changed = widget.focusRequestId != oldWidget.focusRequestId ||
-        widget.focusCharacterKey != oldWidget.focusCharacterKey;
-    if (!changed || widget.focusCharacterKey.trim().isEmpty) return;
-    setState(() {
-      selectedCharacterKey = widget.focusCharacterKey.trim();
-      _section = _TeamSection.characters;
     });
   }
 
@@ -468,22 +450,6 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
       character.status['star'] ?? character.status['stars'],
       0,
     ).clamp(0, 10).toInt();
-  }
-
-  String _summaryOf(NovelCharacter character) {
-    final values = <dynamic>[
-      character.status['description'],
-      character.persona['description'],
-      character.status['background'],
-      character.persona['background'],
-      character.status['personality'],
-      character.persona['personality'],
-    ];
-    for (final value in values) {
-      final text = stringValue(value).trim();
-      if (text.isNotEmpty) return text;
-    }
-    return '更多故事，将在与你的相遇中逐渐解锁。';
   }
 
   void _message(String text) {
@@ -700,7 +666,7 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
                 : _TeamSection.characters);
         final firstOwnedNpc =
             ownedCharacters.isEmpty ? null : ownedCharacters.first;
-        final hero = selected != null && _isOwned(selected!)
+        final hero = selected != null && _isOwned(selected)
             ? selected
             : firstOwnedNpc;
         // 第一次进入角色页时 roster 是异步读取的。此时星级是“未知”，不是 0。
@@ -790,15 +756,18 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 1280),
                         child: Padding(
-                          padding: const EdgeInsets.all(10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 36,
+                            vertical: 18,
+                          ),
                           child: buildBody(mode),
                         ),
                       ),
                     );
                   case _CharacterViewportMode.landscape:
-                    // 手机横屏：独立画布。横向空间全部使用，纵向间距单独收紧。
+                    // 手机横屏为立绘和聊天保留更多纵向空间。
                     return Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 2, 10, 2),
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
                       child: buildBody(mode),
                     );
                   case _CharacterViewportMode.portrait:
@@ -807,7 +776,7 @@ class _NovelCharacterHubState extends State<_NovelCharacterHub> {
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 560),
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 4, 12, 4),
+                          padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
                           child: buildBody(mode),
                         ),
                       ),
@@ -1658,7 +1627,7 @@ class _PulseContinueTextState extends State<_PulseContinueText> with SingleTicke
 }
 
 class _CharacterDrawResultCard extends StatefulWidget {
-  const _CharacterDrawResultCard({super.key, required this.result, required this.revealIndex});
+  const _CharacterDrawResultCard({required this.result, required this.revealIndex});
   final _CharacterDrawResult result;
   final int revealIndex;
   @override
@@ -4133,13 +4102,11 @@ class _CharacterSkillDialogAction extends StatelessWidget {
     required this.label,
     required this.foreground,
     required this.onTap,
-    this.icon,
     this.fillColor = Colors.transparent,
     this.borderColor = Colors.transparent,
   });
 
   final String label;
-  final IconData? icon;
   final Color foreground;
   final Color fillColor;
   final Color borderColor;
@@ -4173,10 +4140,6 @@ class _CharacterSkillDialogAction extends StatelessWidget {
                   letterSpacing: .78,
                 ),
               ),
-              if (icon != null) ...<Widget>[
-                const SizedBox(width: 5),
-                Icon(icon, size: 12.5, color: foreground),
-              ],
             ],
           ),
         ),
@@ -4487,7 +4450,7 @@ class _CharacterCompactMeta extends StatelessWidget {
     return DecoratedBox(
       decoration: const BoxDecoration(),
       child: Padding(
-        padding: const EdgeInsets.only(right: 9),
+        padding: const EdgeInsets.only(right: 3),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: <Widget>[
@@ -4800,13 +4763,9 @@ class _CharacterInlineChatState extends State<_CharacterInlineChat> {
       final parts = <String>[];
       if (role == 'assistant') {
         for (final rawPart in asJsonList(item['messages'])) {
-          final part = rawPart is Map
-              ? stringValue(
-                  asJsonMap(rawPart)['text'] ??
-                      asJsonMap(rawPart)['content'] ??
-                      asJsonMap(rawPart)['message'],
-                ).trim()
-              : stringValue(rawPart).trim();
+          final part = stringValue(
+            rawPart['text'] ?? rawPart['content'] ?? rawPart['message'],
+          ).trim();
           if (part.isNotEmpty) parts.add(part);
         }
       }
@@ -5280,345 +5239,4 @@ class _CharacterOrbitPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CharacterOrbitPainter oldDelegate) => false;
-}
-
-class _CharacterGameDetail extends StatelessWidget {
-  const _CharacterGameDetail({
-    required this.character,
-    required this.characters,
-    required this.owned,
-    required this.recruitable,
-    required this.fragments,
-    required this.star,
-    required this.summary,
-    required this.compact,
-    required this.onSelect,
-    required this.onSummon,
-  });
-
-  final NovelCharacter character;
-  final List<NovelCharacter> characters;
-  final bool owned;
-  final bool recruitable;
-  final int fragments;
-  final int star;
-  final String summary;
-  final bool compact;
-  final ValueChanged<NovelCharacter> onSelect;
-  final VoidCallback onSummon;
-
-  @override
-  Widget build(BuildContext context) {
-    final fallbackAsset = character.gender.trim() == '男'
-        ? 'assets/images/portrait_male.png'
-        : 'assets/images/portrait_female.png';
-    final identity = stringValue(
-      character.status['identity'] ?? character.persona['identity'],
-    ).trim();
-    String stat(List<String> keys) {
-      for (final key in keys) {
-        final value = character.status[key];
-        if (value != null && value.toString().trim().isNotEmpty) {
-          return value.toString();
-        }
-      }
-      return '—';
-    }
-
-    final stats = <MapEntry<String, String>>[
-      MapEntry<String, String>('生命', stat(<String>['hp', 'health', 'max_hp'])),
-      MapEntry<String, String>('攻击', stat(<String>['attack', 'strength'])),
-      MapEntry<String, String>('防御', stat(<String>['defense', 'tenacity'])),
-      MapEntry<String, String>('敏捷', stat(<String>['agility', 'speed'])),
-      MapEntry<String, String>('暴击', stat(<String>['critical', 'crit_rate'])),
-      MapEntry<String, String>('好感', '${character.affection}'),
-    ];
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        gradient: RadialGradient(
-          center: const Alignment(-.18, .05),
-          radius: 1.05,
-          colors: <Color>[
-            _characterBlue.withOpacity(.2),
-            const Color(0x00171B22),
-          ],
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          if (!compact)
-            Positioned(
-              left: 2,
-              top: 26,
-              bottom: 26,
-              width: 54,
-              child: _CharacterPortraitRail(
-                characters: characters,
-                selected: character,
-                onSelect: onSelect,
-              ),
-            ),
-          Positioned(
-            left: compact ? -75 : 64,
-            top: compact ? 22 : 2,
-            bottom: -12,
-            width: compact ? 300 : 540,
-            child: NovelArtwork(
-              url: CdnUtil.resize(
-                character.portraitUrl.trim().isNotEmpty
-                    ? character.portraitUrl
-                    : character.avatarUrl,
-                width: 1100,
-              ),
-              assetCandidates: <String>[
-                    fallbackAsset,
-                    'assets/images/portrait_female.png',
-                    'assets/images/portrait_male.png',
-                  ],
-              fit: BoxFit.contain,
-              alignment: Alignment.bottomCenter,
-              fallbackText: '',
-              fallbackIcon: Icons.person_outline_rounded,
-            ),
-          ),
-          Positioned(
-            left: compact ? 128 : 420,
-            top: 30,
-            bottom: 30,
-            width: 1,
-            child: ColoredBox(color: _characterGold.withOpacity(.11)),
-          ),
-          Positioned(
-            right: compact ? 10 : 28,
-            top: compact ? 15 : 28,
-            bottom: compact ? 15 : 28,
-            width: compact ? 190 : 370,
-            child: Padding(
-              padding: EdgeInsets.only(left: compact ? 12 : 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    character.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: _characterText,
-                      fontSize: compact ? 25 : 38,
-                      height: 1,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: compact ? 1 : 2,
-                    ),
-                  ),
-                  if (identity.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 8),
-                    Text(
-                      identity,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: _characterTextMuted,
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: .6,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  if (owned)
-                    _CharacterArchiveStars(star: star)
-                  else
-                    Text(
-                      '碎片  $fragments / $_characterRecruitFragmentsRequired',
-                      style: const TextStyle(
-                        color: _characterTextSoft,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1,
-                      ),
-                    ),
-                  Container(
-                    height: 1,
-                    margin: const EdgeInsets.symmetric(vertical: 13),
-                    color: _characterGold.withOpacity(.42),
-                  ),
-                  const Text(
-                    '属性',
-                    style: TextStyle(
-                      color: _characterText,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                  const SizedBox(height: 7),
-                  Wrap(
-                    spacing: 5,
-                    runSpacing: 5,
-                    children: stats.map((entry) {
-                      return Container(
-                        width: compact ? 82 : 164,
-                        height: 25,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        color: Colors.white.withOpacity(.045),
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                entry.key,
-                                style: const TextStyle(
-                                  color: _characterTextMuted,
-                                  fontSize: 8.5,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              entry.value,
-                              style: const TextStyle(
-                                color: _characterText,
-                                fontSize: 9,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 13),
-                  const Text(
-                    '记忆',
-                    style: TextStyle(
-                      color: _characterText,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      physics: const BouncingScrollPhysics(),
-                      child: Text(
-                        summary,
-                        style: TextStyle(
-                          color: _characterTextSoft.withOpacity(.9),
-                          fontSize: compact ? 9.3 : 10.5,
-                          height: 1.65,
-                          fontWeight: FontWeight.w400,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (!owned && recruitable) ...<Widget>[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(99),
-                      child: LinearProgressIndicator(
-                        value: fragments / _characterRecruitFragmentsRequired,
-                        minHeight: 3,
-                        backgroundColor: Colors.white.withOpacity(.08),
-                        valueColor: const AlwaysStoppedAnimation<Color>(
-                          _characterBlueBright,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 9),
-                    _CharacterDetailButton(
-                      label: '前往鲜花结缘',
-                      primary: true,
-                      onTap: onSummon,
-                    ),
-                  ] else if (!owned)
-                    const _CharacterLockedNotice(),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CharacterDetailButton extends StatelessWidget {
-  const _CharacterDetailButton({
-    required this.label,
-    required this.onTap,
-    this.primary = false,
-    this.enabled = true,
-  });
-
-  final String label;
-  final VoidCallback onTap;
-  final bool primary;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(2),
-        child: Container(
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: !enabled
-                ? Colors.white.withOpacity(.035)
-                : primary
-                    ? _characterBlue.withOpacity(.78)
-                    : Colors.white.withOpacity(.065),
-            border: Border.all(
-              color: primary && enabled
-                  ? _characterGold.withOpacity(.55)
-                  : Colors.white.withOpacity(.08),
-            ),
-            borderRadius: BorderRadius.circular(2),
-          ),
-          child: Center(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: enabled ? _characterText : _characterTextMuted,
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CharacterLockedNotice extends StatelessWidget {
-  const _CharacterLockedNotice();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(.04),
-        borderRadius: BorderRadius.circular(2),
-      ),
-      child: const Text(
-        '该角色暂不可结缘',
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          color: _characterTextMuted,
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
 }

@@ -1909,7 +1909,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
             ),
             child: SafeArea(
               child: Padding(
-                padding: EdgeInsets.only(right: rail),
+                padding: EdgeInsets.fromLTRB(0, 8, rail, 8),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1160),
@@ -1917,7 +1917,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                       builder: (context, box) {
                         final dense =
                             box.maxHeight <= 540 || box.maxWidth < 840;
-                        final margin = dense ? 14.0 : 32.0;
+                        final margin = dense ? 18.0 : 36.0;
                         final split =
                             box.maxWidth >= 640 ||
                             box.maxHeight <= 500 && box.maxWidth >= 555;
@@ -1947,7 +1947,7 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
                                 padding: EdgeInsets.fromLTRB(
                                   margin,
                                   dense ? 16 : 34,
-                                  margin,
+                                  dense ? 16 : 32,
                                   24,
                                 ),
                                 child: profile,
@@ -1956,7 +1956,10 @@ class _GameStyleInventoryPageState extends State<_GameStyleInventoryPage> {
 
                             Expanded(
                               child: Padding(
-                                padding: inset.copyWith(top: dense ? 2 : 16),
+                                padding: inset.copyWith(
+                                  left: dense ? 12 : 32,
+                                  top: dense ? 2 : 16,
+                                ),
                                 child: _items(backpack, dense: dense),
                               ),
                             ),

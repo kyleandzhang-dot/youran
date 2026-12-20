@@ -1,5 +1,14 @@
 // The Flux edit includes 192px of context on either side of the apartment.
 window.composeAsagayaStreet = function (facade, apartment) {
+  if (!apartment) {
+    const image = document.createElement('canvas');
+    image.width = facade.width;
+    image.height = 724;
+    const ctx = image.getContext('2d');
+    ctx.drawImage(facade, 0, 0, image.width, 526, 0, 0, image.width, 526);
+    ctx.drawImage(drawPaving(image.width), 0, 526);
+    return image;
+  }
   const cut = 1326;
   const context = 192;
   const insert = apartment.width - 2 * context;
@@ -129,7 +138,7 @@ window.asagayaShops = {
 };
 
 // Emission is a linear texture. Bake only when the set of open shops changes.
-window.paintAsagayaLights = function (canvas, street, open) {
+window.paintAsagayaLights = function (canvas, street, open, shops = window.asagayaShops) {
   const ctx = canvas.getContext('2d');
   ctx.save();
   ctx.fillStyle = '#000';
@@ -151,7 +160,7 @@ window.paintAsagayaLights = function (canvas, street, open) {
   }
 
   for (const id of open) {
-    const {left,right,color}=window.asagayaShops[id];
+    const {left,right,color}=shops[id];
     const tint='#'+color.toString(16);
     const width=right-left, mid=(left+right)/2;
     // Long overhead fixtures fall off across the merchandise. The 3D lamps
@@ -183,6 +192,7 @@ window.paintAsagayaLights = function (canvas, street, open) {
     glow(x + w / 2, y + h * .45, w * .96, h, '#ffab45', strength);
     ctx.restore();
   }
+  if (shops === window.asagayaShops) {
   curtain(666, 193, 43, 79, .67);
   curtain(714, 193, 42, 79, .46);
   curtain(765, 193, 43, 79, .46);
@@ -196,6 +206,7 @@ window.paintAsagayaLights = function (canvas, street, open) {
     glow(x, y, 31, 36, '#ffad44', .69);
   }
   glow(1540, 525, 129, 79, '#ffab48', .21);
+  }
   // Modulate the light with the original detail, keeping frames and shadows.
   ctx.globalCompositeOperation = 'multiply';
   ctx.globalAlpha = .98;
@@ -206,7 +217,7 @@ window.paintAsagayaLights = function (canvas, street, open) {
   ctx.globalCompositeOperation = 'lighter';
   ctx.globalAlpha = 1;
   for (const id of open) {
-    const {left,right,color}=window.asagayaShops[id];
+    const {left,right,color}=shops[id];
     const tint='#'+color.toString(16);
     for(const f of [.18,.5,.82]){
       const x=left+(right-left)*f;
@@ -214,7 +225,7 @@ window.paintAsagayaLights = function (canvas, street, open) {
       glow(x,388,25,2.6,tint,.91);
     }
   }
-  for (const [x,y] of [[1761,218],[1540,380]]) {
+  if (shops === window.asagayaShops) for (const [x,y] of [[1761,218],[1540,380]]) {
     glow(x,y,10,14,'#ffb553',.95);
     glow(x,y,5,8,'#fff6bf',1);
   }

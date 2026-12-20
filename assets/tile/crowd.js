@@ -27,14 +27,14 @@ window.YoranCrowd = (() => {
       return modes[tier];
     };
   }
-  function population(spec, minute, weather, period) {
+  function population(spec, minute, weather, period, capacity=20) {
     const hour = Number.isFinite(minute) ? minute/60 :
       ({night:2,midnight:2,dawn:5,morning:9,evening:19,dusk:18}[period] ?? 13);
     const day = hour<5 ? .05 : hour<7 ? .25 : hour<9 ? .65 : hour<18 ? 1 : hour<21 ? .64 : .22;
     const night = hour<2 ? .55 : hour<6 ? .08 : hour<16 ? .15 : hour<18 ? .55 : 1;
     const density = spec.hours==='night' ? night : spec.hours==='all' ? Math.max(day,.38) : day;
     const weatherScale = spec.indoor ? 1 : /heavy|thunder|blizzard|sandstorm/i.test(weather) ? .27 : /rain|snow/i.test(weather) ? .63 : 1;
-    return Math.min(20,Math.max(0,Math.round(spec.count*density*weatherScale)));
+    return Math.min(20,Math.max(0,Math.round(Math.min(spec.count,capacity)*density*weatherScale)));
   }
 
   // Compact navigation graph, built once after the buildings arrive. Check the
@@ -126,45 +126,147 @@ window.YoranCrowd = (() => {
     return [];
   }
 
+  const portraitPass={value:false};
+  function fading(material,atlas=true){
+    // The shadow pass samples exactly the same mirrored pose as the colour pass.
+    material.onBeforeCompile=shader=>{
+      if(material.isMeshBasicMaterial&&material.map){
+        const image=material.map.image;
+        shader.uniforms.texel={value:atlas?[1/1792,1/1248]:[1/image.width,1/image.height]};
+        shader.uniforms.portraitPass=portraitPass;
+        shader.vertexShader='attribute vec4 portraitTone; varying vec4 tone;\n'+
+          shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ntone=portraitTone;');
+        // White matte is concentrated in partly covered texels. Clamp their
+        // colour to a more opaque neighbour, preserving white fabric inside.
+        shader.fragmentShader='varying vec4 tone; uniform bool portraitPass; uniform vec2 texel;\n'+shader.fragmentShader.replace(
+          '#include <opaque_fragment>',`
+          vec3 colour=outgoingLight;
+          float coverage=diffuseColor.a;
+          vec2 stepUV=max(1.5*texel,fwidth(vMapUv));
+          if(coverage<.99){
+            vec4 inner=vec4(colour,coverage);
+            vec4 q=texture2D(map,vMapUv+vec2(stepUV.x,0.));
+            if(q.a>inner.a)inner=q;
+            q=texture2D(map,vMapUv-vec2(stepUV.x,0.));
+            if(q.a>inner.a)inner=q;
+            q=texture2D(map,vMapUv+vec2(0.,stepUV.y));
+            if(q.a>inner.a)inner=q;
+            q=texture2D(map,vMapUv-vec2(0.,stepUV.y));
+            if(q.a>inner.a)inner=q;
+            colour=mix(colour,min(colour,inner.rgb),smoothstep(.025,.19,inner.a-coverage));
+          }
+          vec3 pixel=sRGBTransferOETF(vec4(colour,1.)).rgb*tone.rgb;
+          if(abs(tone.a)>.01){
+            float inset=texture2D(map,vMapUv+vec2(sign(tone.a)*${atlas?'3.*texel.x':'.014*texel.x/texel.y'},0.)).a;
+            pixel=mix(pixel,vec3(1.,.839,.604),abs(tone.a)*.075*(1.-inset));
+          }
+          outgoingLight=mix(pow((pixel+.055)/1.055,vec3(2.4)),pixel/12.92,lessThanEqual(pixel,vec3(.04045)));
+          #include <opaque_fragment>
+          if(portraitPass)gl_FragColor.a=0.;`);
+      }
+      shader.vertexShader='attribute float crowdFade; varying float visibility;\n'+
+        shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvisibility=crowdFade;');
+      if(atlas&&material.map){
+        shader.vertexShader='attribute vec3 pose;\n'+shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
+          vMapUv=(vec2(pose.x,5.-pose.y)+vec2(pose.z<0.?1.-uv.x:uv.x,uv.y))/vec2(16.,6.);`);
+      }
+      shader.fragmentShader='varying float visibility;\n'+shader.fragmentShader.replace('void main() {',`void main() {
+        if(visibility<1. && visibility<=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))) discard;`);
+    };
+    material.customProgramCacheKey=()=>atlas?'crowd-atlas':'scene-portrait';
+    return material;
+  }
+  function maskPass(renderer){
+    portraitPass.value=!!renderer.getRenderTarget()?.depthTexture;
+  }
+  // Single portraits keep their original resolution but use the same cutout,
+  // exposure, depth buffer and fade as the instanced pedestrian atlas.
+  function portrait(T,image){
+    const map=new T.Texture(image);
+    map.colorSpace=T.SRGBColorSpace;map.needsUpdate=true;
+    const cutout={map,alphaTest:.56,side:T.DoubleSide};
+    const geo=new T.PlaneGeometry(1,1);
+    const tone=new T.BufferAttribute(new Float32Array(16),4);
+    const fade=new T.BufferAttribute(new Float32Array(4),1);
+    geo.setAttribute('portraitTone',tone);
+    geo.setAttribute('crowdFade',fade);
+    const mesh=new T.Mesh(geo,fading(new T.MeshBasicMaterial({...cutout,fog:false,toneMapped:false}),false));
+    mesh.customDepthMaterial=fading(new T.MeshDepthMaterial({...cutout,depthPacking:T.RGBADepthPacking}),false);
+    mesh.onBeforeRender=maskPass;
+    mesh.userData.grade=({r,g,b,rim},flip,opacity)=>{
+      for(let i=0;i<4;i++)tone.setXYZW(i,r,g,b,rim*flip);
+      tone.needsUpdate=true;
+      if(fade.getX(0)!==opacity){fade.array.fill(opacity);fade.needsUpdate=true}
+    };
+    return mesh;
+  }
+
+  // Flatten a mirrored copy onto the wet lane, sharing the live pose and
+  // texture. All pedestrians still require only one extra draw on rainy days.
+  function reflect(T,body,bottom){
+    const atlas=body.isInstancedMesh;
+    const mat=new T.ShaderMaterial({
+      uniforms:{art:{value:body.material.map},foot:{value:bottom},rain:{value:0}},
+      transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
+      vertexShader:`
+        attribute float crowdFade;
+        attribute vec4 portraitTone;
+        #ifdef USE_INSTANCING
+          attribute vec3 pose;
+        #endif
+        uniform float foot;
+        varying vec2 sampleUV;
+        varying vec4 tint;
+        varying float rise;
+        void main(){
+          mat4 actor=modelMatrix;
+          sampleUV=uv;
+          #ifdef USE_INSTANCING
+            actor=actor*instanceMatrix;
+            sampleUV=(vec2(pose.x,5.-pose.y)+vec2(pose.z<0.?1.-uv.x:uv.x,uv.y))/vec2(16.,6.);
+          #endif
+          rise=uv.y-foot;
+          vec4 world=actor*vec4(position,1.);
+          world.y=2.13;
+          world.z+=rise*length(actor[1].xyz)*1.18;
+          tint=vec4(portraitTone.rgb,crowdFade);
+          gl_Position=projectionMatrix*viewMatrix*world;
+        }`,
+      fragmentShader:`
+        uniform sampler2D art;
+        uniform float rain;
+        varying vec2 sampleUV;
+        varying vec4 tint;
+        varying float rise;
+        void main(){
+          if(rise<0. || rise>.74)discard;
+          vec2 ripple=vec2(sin(rise*132.)*sin(rise*55.),0.)*rise*${atlas?'.004':'.044'};
+          vec4 tex=texture2D(art,sampleUV+ripple);
+          float fade=1.-smoothstep(.01,.74,rise);
+          gl_FragColor=vec4(tex.rgb*tint.rgb*tint.rgb,.43*rain*fade*tint.a*tex.a);
+          #include <colorspace_fragment>
+        }`
+    });
+    const mirror=atlas?new T.InstancedMesh(body.geometry,mat,body.instanceMatrix.count):new T.Mesh(body.geometry,mat);
+    if(atlas)mirror.instanceMatrix=body.instanceMatrix;
+    mirror.frustumCulled=false;
+    body.add(mirror);
+    return {
+      update(rain){
+        mirror.visible=rain>0;
+        if(atlas)mirror.count=body.count;
+        mat.uniforms.rain.value=rain;
+      },
+      dispose(){body.remove(mirror);mirror.dispose?.();mat.dispose()}
+    };
+  }
+
   function create(T,scene,layer,world) {
     const {nodes,shops,edges}=streets(world);
     const people=[], recent=[],inside=[];
     // Use the same screen-door fade in the colour and shadow passes. Opaque
     // instances still depth-test normally, with no sorting of limbs or people.
     const neutral={r:1,g:1,b:1,rim:0};
-    const portraitPass={value:false};
-    function fading(material){
-      // The shadow pass samples exactly the same mirrored pose as the colour pass.
-      material.onBeforeCompile=shader=>{
-        if(material.isMeshBasicMaterial&&material.map){
-          shader.uniforms.portraitPass=portraitPass;
-          shader.vertexShader='attribute vec4 portraitTone; varying vec4 tone;\n'+
-            shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ntone=portraitTone;');
-          // Match the screen portraits in sRGB. The rim samples three texels
-          // toward the lamp, flipping with the walking frame.
-          shader.fragmentShader='varying vec4 tone; uniform bool portraitPass;\n'+shader.fragmentShader.replace(
-            '#include <opaque_fragment>',`
-            vec3 pixel=sRGBTransferOETF(vec4(outgoingLight,1.)).rgb;
-            pixel=clamp(pixel*tone.rgb+.012,0.,1.);
-            if(abs(tone.a)>.01){
-              float inset=texture2D(map,vMapUv+vec2(sign(tone.a)*3./1792.,0.)).a;
-              pixel=mix(pixel,vec3(1.,.839,.604),abs(tone.a)*.26*(1.-inset));
-            }
-            outgoingLight=mix(pow((pixel+.055)/1.055,vec3(2.4)),pixel/12.92,lessThanEqual(pixel,vec3(.04045)));
-            #include <opaque_fragment>
-            if(portraitPass)gl_FragColor.a=0.;`);
-        }
-        shader.vertexShader='attribute float crowdFade; varying float visibility;\n'+
-          shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvisibility=crowdFade;');
-        if(material.map){
-          shader.vertexShader='attribute vec3 pose;\n'+shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
-            vMapUv=(vec2(pose.x,5.-pose.y)+vec2(pose.z<0.?1.-uv.x:uv.x,uv.y))/vec2(16.,6.);`);
-        }
-        shader.fragmentShader='varying float visibility;\n'+shader.fragmentShader.replace('void main() {',`void main() {
-          if(visibility<1. && visibility<=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))) discard;`);
-      };
-      return material;
-    }
     // Each 208px cell contains about 188px of character. During stance the
     // planted shoe travels 6px per frame. One full stride spans 15 frames.
     const actorScale=world.actorScale??1;
@@ -174,9 +276,9 @@ window.YoranCrowd = (() => {
     function advanceStride(p,travel){
       p.step=(p.step+travel/(stride*p.size))%1;
     }
-    const atlas=new T.TextureLoader().load('pedestrians.webp');
+    const atlas=new T.TextureLoader().load(world.pedestrianAtlas||'pedestrians.webp');
     atlas.colorSpace=T.SRGBColorSpace;
-    const cutout={map:atlas,alphaTest:.42,side:T.DoubleSide};
+    const cutout={map:atlas,alphaTest:.56,side:T.DoubleSide};
     const depth=fading(new T.MeshDepthMaterial({...cutout,depthPacking:T.RGBADepthPacking}));
     let opacity=1;
     // One instanced cutout batch plus contact shadows.
@@ -193,7 +295,8 @@ window.YoranCrowd = (() => {
     }
     const body=batch(new T.PlaneGeometry(112/208,1),new T.MeshBasicMaterial({...cutout,fog:false,toneMapped:false}),20);
     // Only the map's offscreen depth pass uses alpha as a grading mask.
-    body.onBeforeRender=renderer=>{portraitPass.value=!!renderer.getRenderTarget()?.depthTexture};
+    body.onBeforeRender=maskPass;
+    let reflection;
     const tones=new T.InstancedBufferAttribute(new Float32Array(20*4),4);
     body.geometry.setAttribute('portraitTone',tones);
     const poses=new T.InstancedBufferAttribute(new Float32Array(20*3),3);
@@ -240,8 +343,11 @@ window.YoranCrowd = (() => {
     }
     let time=0,nextTalk=3,speaker=null,until=0,nextSpawn=0;
     let obstacles=[],initial=true;
+    // Keep the same street density as new storefronts extend the painting.
+    const capacity=world.painted?Math.max(1,Math.floor(world.width/(portraitHeight*1.1))):20;
+    const spacing=world.painted?portraitHeight*.47:5;
     function spawn(spec,player){
-      const available=q=>obstacles.every(o=>distance(q,o)>5)&&people.every(p=>distance(q,p)>5&&p.visit!==q);
+      const available=q=>obstacles.every(o=>distance(q,o)>spacing)&&people.every(p=>distance(q,p)>spacing&&p.visit!==q);
       const index=inside.findIndex(item=>!item.entry.door.closed&&item.at<=time&&available(item.entry)&&available(item.entry.door));
       if(index>=0){
         const {person,entry}=inside.splice(index,1)[0];
@@ -530,7 +636,7 @@ window.YoranCrowd = (() => {
            posts.some(other=>other.door.staff.id===d.staff.id))continue;
         posts.push(q);
       }
-      const walkers=spec.types?.length?population(spec,spec.minute,spec.weather,spec.period):0;
+      const walkers=spec.types?.length?population(spec,spec.minute,spec.weather,spec.period,capacity):0;
       const count=Math.min(limit,walkers+posts.length);
       if(people.length>=count||time>3.5)initial=false;
       if(time>=nextSpawn){
@@ -561,7 +667,9 @@ window.YoranCrowd = (() => {
         const p=people[i];
         p.life=Math.max(0,Math.min(1,(p.life||0)+(p.retire?-1:1)*dt*2));
         if(!p.life&&p.retire){people.splice(i,1);continue}
+        const oldX=p.x,oldZ=p.z;
         move(p,dt);
+        if(!p.post&&p.fade>.5)world.actorStep?.(p,p.x-oldX,p.z-oldZ,actorScale*p.size);
         if(p.done){initial=false;p.done=false;people.splice(i,1);continue}
       }
       // Retire at the portal, not at the centre of the street. A returning
@@ -584,6 +692,9 @@ window.YoranCrowd = (() => {
         if(budget&&!inView(p,camera))continue;
         draw(p,camera);
       }
+      const rain=world.roadReflection?.()??0;
+      if(rain&&!reflection)reflection=reflect(T,body,6/208);
+      reflection?.update(rain);
       poses.needsUpdate=tones.needsUpdate=true;
       for(const mesh of group.children){
         mesh.geometry.attributes.crowdFade.needsUpdate=true;
@@ -594,10 +705,11 @@ window.YoranCrowd = (() => {
     }
     function dispose(){
       world.syncStaff?.([]);
+      reflection?.dispose();
       scene.remove(group);bubble.remove();depth.dispose();atlas.dispose();inside.length=0;
       for(const mesh of group.children){mesh.dispose();mesh.geometry.dispose();mesh.material.dispose()}
     }
     return {tick,dispose,get count(){return people.length}};
   }
-  return {create,population,streets,route,performanceBudget};
+  return {create,portrait,reflect,population,streets,route,performanceBudget};
 })();

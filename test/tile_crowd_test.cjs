@@ -1,8 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const read=name=>fs.readFileSync(require.resolve('../assets/tile/'+name),'utf8');
-const three=read('index.html').split('<script>/*The MIT License')[1].split('</script>')[0];
+const three=read('three.min.js');
 const ctx={window:{},console:{warn(){}},document:{createElement:()=>({style:{},append(){},remove(){}})}};
-vm.runInNewContext('/*The MIT License'+three,ctx);
+vm.runInNewContext(three,ctx);
 vm.runInNewContext(read('crowd.js'),ctx);
 const C=ctx.window.YoranCrowd,T=ctx.THREE;
 T.TextureLoader.prototype.load=function(url){
@@ -47,7 +47,7 @@ test('real Three.js crowd batches, changes population and cleans up',()=>{
   spec.minute=125;advance();if(!c.count)c.tick(.05,spec,{x:0,z:0},camera);assert.equal(c.count,1);
   c.dispose();assert.equal(scene.children.length,0);
 });
-test('walkers share portrait exposure, contrast and shop warmth without world shading',()=>{
+test('walkers and story actors dim together in shade and at night, with local shop warmth',()=>{
   const bridge=read('bridge.js');
   const source=bridge.slice(bridge.indexOf('  function portraitTone('),bridge.indexOf('  function updateNpcShadow('));
   const env={visualNight:0,skyMode:0,plate:{visible:true},shopLamps:[],sources:[],yaw:0,portraitHeight:40,
@@ -76,13 +76,27 @@ test('walkers share portrait exposure, contrast and shop warmth without world sh
     return expected;
   }
   const day=sample();
-  assert.ok(day.r>day.b&&day.g===1);
+  assert.ok(day.r>day.b&&day.g<.9);
+  const actor=C.portrait(T,{width:576,height:1254});
+  assert.ok(actor.material.depthTest&&actor.material.depthWrite&&!actor.material.transparent);
+  assert.equal(actor.material.alphaTest,body.material.alphaTest);
+  actor.userData.grade(day,-1,1);
+  assert.equal(actor.geometry.attributes.portraitTone.getY(0),Math.fround(day.g));
+  assert.equal(actor.geometry.attributes.crowdFade.getX(0),1);
+  for(const mat of [actor.material,actor.customDepthMaterial]){
+    const shader={...T.ShaderLib[mat===actor.material?'basic':'depth']};
+    mat.onBeforeCompile(shader);
+    assert.doesNotMatch(shader.vertexShader,/attribute vec3 pose/);
+    assert.match(shader.fragmentShader,/visibility<=fract/);
+  }
+  assert.equal(body.material.alphaTest,body.customDepthMaterial.alphaTest);
+  assert.ok(body.material.alphaTest>.5);
   env.visualNight=.5;
   const sunset=sample();
-  assert.ok(sunset.r>day.r&&sunset.b<day.b);
+  assert.ok(sunset.r<day.r&&sunset.r>sunset.b&&sunset.b<day.b);
   env.visualNight=1;
   const night=sample();
-  assert.ok(night.r>=.85&&night.r<night.g&&night.g<night.b);
+  assert.ok(night.r<.55&&night.r<night.g&&night.g<night.b);
   const m=body.instanceMatrix.array;
   env.shopLamps.push({visible:true,position:{x:m[12]+12,z:m[14]-17}});
   const lit=sample();
@@ -335,4 +349,32 @@ test('walk cycles keep pace with travel at both street scales and match portrait
     assert.ok(Math.abs(frames*6/208*body.instanceMatrix.array[0]-travel)<.5*actorScale);
     crowd.dispose();
   }
+});
+
+test('rain reflections reuse actor geometry, follow batch count and hide when dry',()=>{
+  for(const actor of [C.portrait(T,{width:576,height:1254}),
+    new T.InstancedMesh(new T.PlaneGeometry(),new T.MeshBasicMaterial(),20)]){
+    const reflection=C.reflect(T,actor,.03);
+    const mirror=actor.children[0];
+    assert.equal(mirror.geometry,actor.geometry);
+    assert.equal(mirror.material.depthWrite,false);
+    if(actor.isInstancedMesh){
+      assert.equal(mirror.instanceMatrix,actor.instanceMatrix);
+      actor.count=7;
+    }
+    reflection.update(.85);
+    assert.equal(mirror.visible,true);
+    if(actor.isInstancedMesh)assert.equal(mirror.count,7);
+    reflection.update(0);
+    assert.equal(mirror.visible,false);
+    reflection.dispose();
+    assert.equal(actor.children.length,0);
+  }
+});
+
+test('street capacity limits the baseline before applying weather and keeps quiet streets quiet',()=>{
+  assert.equal(C.population({count:20},720,'clear','day',11),11);
+  assert.equal(C.population({count:20},720,'heavyRain','day',11),3);
+  assert.equal(C.population({count:4},720,'clear','day',11),4);
+  assert.equal(C.population({count:0},720,'clear','day',11),0);
 });

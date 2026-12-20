@@ -289,7 +289,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
       _quantities.remove(item.id);
     }
     _insertInventoryReference(item);
-    if (choose != null) _closeInventoryPicker(focusInput:true);
+    if (choose != null) _closeInventoryPicker();
   }
 
   void _insertInventoryReference(NovelInventoryItem item) {
@@ -354,6 +354,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null || widget.gameController == null) return;
 
+    widget.focusNode.unfocus();
     final entry = OverlayEntry(
       builder: (overlayContext) {
         if (!mounted || _inventoryOverlay == null) return const SizedBox.shrink();
@@ -906,7 +907,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
         if (owned == null) return;
         setState(() => _referenceKeys.add(_referenceKey(owned)));
         widget.gameController?.referenceInteractionItem(owned);
-        _requestInputFocusAfterFrame();
+        widget.focusNode.unfocus();
       },
       child: LayoutBuilder(
       builder: (context, constraints) {
@@ -932,7 +933,6 @@ class _NovelInputBarState extends State<NovelInputBar> {
       desktopMode: widget.gameController?.desktopMode ?? false,
     );
     final shortViewport = viewport.shortViewport;
-    final shortWide = viewport.shortWide;
     final targetActorName = widget.targetActorName.trim();
     final targetActorActive = targetActorName.isNotEmpty;
     final gameController = widget.gameController;
@@ -1091,6 +1091,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
                                       : widget.targetActorMode == 'interaction' ? '对$targetActorName做什么？' : '对$targetActorName说…')
                                   : (widget.luckyCardActive
                                       ? '运气已加持…'
+                                      : !widget.isExploring ? '说点什么，或描述你的行动…'
                                       : showVoiceHint && !_hasText ? '对附近的人说…' : '你想要说什么…'),
                   hintStyle: TextStyle(
                     color: speechBusy

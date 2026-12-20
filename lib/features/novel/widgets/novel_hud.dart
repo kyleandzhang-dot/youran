@@ -1000,131 +1000,6 @@ class NovelLocationHud extends StatelessWidget {
   }
 }
 
-class _NovelLocationMapGlyphPainter extends CustomPainter {
-  const _NovelLocationMapGlyphPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // 小地图本身直接绘制在场景之上，再用径向 alpha 遮罩让圆周自然消散。
-    // 不画圆形底板、硬边框或阴影。
-    final layerBounds = Offset.zero & size;
-    canvas.saveLayer(layerBounds, Paint());
-
-    // 浅色剧情背景上也要看得清，但只在圆心保留一层很轻的主题深蓝，
-    // 到圆周完全透明，不形成黑色卡片或可见硬边。
-    canvas.drawRect(
-      layerBounds,
-      Paint()
-        ..shader = RadialGradient(
-          center: Alignment.center,
-          radius: .74,
-          colors: const <Color>[
-            Color(0x7010172A),
-            Color(0x4810172A),
-            Color(0x1610172A),
-            Color(0x0010172A),
-          ],
-          stops: const <double>[0, .46, .76, 1],
-        ).createShader(layerBounds),
-    );
-
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..strokeCap = StrokeCap.round
-      ..color = Colors.white.withOpacity(.76);
-    final faint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = .75
-      ..color = Colors.white.withOpacity(.34);
-    final glow = Paint()
-      ..color = NovelPalette.accent.withOpacity(.92);
-
-    final bounds = Rect.fromLTWH(
-      size.width * .19,
-      size.height * .20,
-      size.width * .62,
-      size.height * .56,
-    );
-    final land = Path()
-      ..moveTo(bounds.left, bounds.top + bounds.height * .38)
-      ..cubicTo(
-        bounds.left + bounds.width * .16,
-        bounds.top,
-        bounds.left + bounds.width * .40,
-        bounds.top + bounds.height * .10,
-        bounds.left + bounds.width * .52,
-        bounds.top + bounds.height * .05,
-      )
-      ..cubicTo(
-        bounds.right,
-        bounds.top + bounds.height * .04,
-        bounds.right,
-        bounds.top + bounds.height * .48,
-        bounds.right - bounds.width * .08,
-        bounds.top + bounds.height * .62,
-      )
-      ..cubicTo(
-        bounds.right - bounds.width * .20,
-        bounds.bottom,
-        bounds.left + bounds.width * .28,
-        bounds.bottom,
-        bounds.left + bounds.width * .10,
-        bounds.bottom - bounds.height * .17,
-      )
-      ..cubicTo(
-        bounds.left - bounds.width * .04,
-        bounds.top + bounds.height * .68,
-        bounds.left + bounds.width * .04,
-        bounds.top + bounds.height * .52,
-        bounds.left,
-        bounds.top + bounds.height * .38,
-      )
-      ..close();
-    canvas.drawPath(land, line);
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: bounds.center + const Offset(-3, 2),
-        width: bounds.width * .45,
-        height: bounds.height * .20,
-      ),
-      faint,
-    );
-    canvas.drawCircle(
-      Offset(bounds.right - bounds.width * .25, bounds.top + bounds.height * .38),
-      2.2,
-      glow,
-    );
-    canvas.drawCircle(
-      Offset(bounds.left + bounds.width * .24, bounds.bottom - bounds.height * .26),
-      1.6,
-      Paint()..color = Colors.white.withOpacity(.52),
-    );
-
-    canvas.drawRect(
-      layerBounds,
-      Paint()
-        ..blendMode = BlendMode.dstIn
-        ..shader = RadialGradient(
-          center: Alignment.center,
-          radius: .72,
-          colors: const <Color>[
-            Color(0xFFFFFFFF),
-            Color(0xE8FFFFFF),
-            Color(0x78FFFFFF),
-            Color(0x00FFFFFF),
-          ],
-          stops: const <double>[0, .46, .72, 1],
-        ).createShader(layerBounds),
-    );
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _NovelLocationMapGlyphPainter oldDelegate) =>
-      false;
-}
-
 class NovelHudIconButton extends StatelessWidget {
   const NovelHudIconButton({
     required this.tooltip,
@@ -2022,12 +1897,11 @@ class _HealthBar extends StatelessWidget {
 }
 
 class _RailButton extends StatelessWidget {
-  const _RailButton({required this.icon, required this.label, required this.onTap, this.color});
+  const _RailButton({required this.icon, required this.label, required this.onTap});
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
-  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -2036,7 +1910,7 @@ class _RailButton extends StatelessWidget {
         child: InkResponse(
           onTap: onTap,
           radius: 24,
-          child: SizedBox(width: 43, height: 42, child: Icon(icon, color: color ?? Colors.white, size: 19)),
+          child: SizedBox(width: 43, height: 42, child: Icon(icon, color: Colors.white, size: 19)),
         ));
   }
 }

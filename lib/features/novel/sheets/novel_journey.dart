@@ -5,7 +5,6 @@ part of '../novel_sheets.dart';
 // ============================================================================
 
 // 【色彩重构】抛弃土味的蓝金配色，采用极致的暗场+纯白+高亮绿点缀
-const Color _journeyInk = Color(0xFF171B22); // 呼应地图的深空黑
 const Color _journeyInkSoft = Color(0xFF242A33); // 深灰背景
 const Color _journeyAccent = NovelPalette.accent; // 极简现代感的高亮核心色
 const Color _journeyText = Color(0xFFFFFFFF); // 纯白，保留你喜欢的“白”的干净感

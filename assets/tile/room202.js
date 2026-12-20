@@ -1,6 +1,6 @@
-// Local apartment trial. Artwork, depth and hand-traced footprints share a 1024 x 512 projection.
-window.createRoom202 = async function (T, decode, createRig) {
-  const [art,depth] = await Promise.all(['room202-art.png','room202-depth.png'].map(url=>decode(url)));
+// Depth, collision and actor positions share a 1024 x 512 projection.
+window.createRoom202 = async function (T, decode, decodeBundled, layout, source) {
+  const [art,depth] = layout ? [source,await decode(layout.depth_url)] : await Promise.all(['room202-art.png','room202-depth.png'].map(url=>decode(url)));
   function texture(image){
     const t=new T.Texture(image);
     t.minFilter=T.LinearFilter;
@@ -11,7 +11,7 @@ window.createRoom202 = async function (T, decode, createRig) {
   // Depth V2 high and low bytes in RG, apartment silhouette in B.
   const uniforms={
     art:{value:texture(art)}, depthField:{value:texture(depth)},
-    gradient:{value:0.002210607778047146}, intercept:{value:-0.44116331472898274},
+    gradient:{value:layout?.gradient??0.002210607778047146}, intercept:{value:layout?.intercept??-0.44116331472898274},
     day:{value:1},gold:{value:0},side:{value:0},bulb:{value:0},
     cloud:{value:0},skyTint:{value:new T.Vector3()},precip:{value:0},seconds:{value:0},flash:{value:0},
     moving:{value:0},point:{value:new T.Vector2()},viewport:{value:new T.Vector3()}
@@ -90,7 +90,7 @@ void main(){
  base*=1.-(1.-day)*.27*smoothstep(.49,.92,lightness);
  vec3 ambient=mix(vec3(.248,.346,.55),vec3(.77,.805,.86),day);
  vec3 sunlight=mix(vec3(.40,.36,.29),vec3(.94,.43,.14),gold);
- float win=spot(p,vec2(492.,124.),vec2(123.,106.))+spot(p,vec2(340.,101.),vec2(86.,64.))+spot(p,vec2(113.,226.),vec2(53.,80.))+spot(p,vec2(691.,128.),vec2(64.,52.));
+ float win=${layout?'1.-smoothstep(.025,.075,abs(mask-.62745))':'spot(p,vec2(492.,124.),vec2(123.,106.))+spot(p,vec2(340.,101.),vec2(86.,64.))+spot(p,vec2(113.,226.),vec2(53.,80.))+spot(p,vec2(691.,128.),vec2(64.,52.))'};
  vec3 illumination=ambient+sunlight*day*(.18+.76*facing)*(1.-cloud)+vec3(.06,.14,.29)*(1.-day)*(win+.2*facing);
  illumination*=skyTint*(1.-cloud*(.08+.16*day));
  illumination+=vec3(.4,.5,.68)*flash*(.35+win);
@@ -116,20 +116,20 @@ void main(){
  illumination+=torch*vec3(3.65,2.87,1.88);
  vec3 col=base*illumination+vec3(.08,.049,.021)*(pool*bulb+torch);
  col+=win*vec3(.046,.052,.075)*lightness;
- float glass=glassMask(p);
+ float glass=${layout?'win':'glassMask(p)'};
  if(glass>0.){
    col=mix(col,skyTint*(.13+.62*day),glass*cloud*.36);
    if(precip!=0.)col+=glass*particles(p)*vec3(.48,.56,.61);
  }
  vec3 excess=max(col-.81,0.);
  col=min(col,vec3(.81))+.19*(1.-exp(-excess/.19));
- gl_FragColor=vec4(mix(outside,col,mask),1.);
+ gl_FragColor=vec4(mix(outside,col,${layout?'smoothstep(.01,.24,mask)':'mask'}),1.);
 }`
   });
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-512,512,256,-256,1,4000);
   const backdrop=new T.Mesh(new T.PlaneGeometry(2,2),material);
   backdrop.renderOrder=-10;backdrop.frustumCulled=false;
-  const body=new T.Group(),rig=createRig(body,0x356977);
+  const body=new T.Group();
   body.scale.setScalar(15.5);
   const sun=new T.DirectionalLight(),ambient=new T.HemisphereLight(0xfff3da,0xbfa088),light=new T.PointLight(0xffbf77,0,450,2);
   scene.add(backdrop,body,sun,ambient,light);
@@ -176,14 +176,21 @@ void main(){
       ctx.fill();
     }
   }
-  paint(floor,'white');paint(obstacles,'black');
+  if(layout)ctx.drawImage(depth,0,0);
+  else {paint(floor,'white');paint(obstacles,'black');}
   const pixels=ctx.getImageData(0,0,1024,512).data;
   function free(x,y){
+    if(x<11||x>1012||y<7||y>504)return false;
     for(let i=-10;i<=10;i+=2)for(let j=-6;j<=6;j+=2){
-      if(i*i/100+j*j/36<=1 && !(pixels[4*((Math.round(y)+j)*1024+Math.round(x)+i)]>=200))return false;
+      if(i*i/100+j*j/36<=1 && !(pixels[4*((Math.round(y)+j)*1024+Math.round(x)+i)+(layout?2:0)]>=200))return false;
     }
     return true;
   }
+  const spawn=layout?.spawn??[504,403];
+  if(layout&&!free(...spawn))throw Error('Room entrance obstructed');
+  const collision=layout ? {size:[32,32],buildings:[],blocked_rows:
+    Array.from({length:32},(_,j)=>Array.from({length:32},(_,i)=>
+      free(i*32+16,j*16+8)?'0':'1').join(''))} : null;
   let navigation;
   const actors=new Map();
   const stops=[[512,314],[612,288],[724,336],[320,282],[488,245]];
@@ -195,83 +202,124 @@ void main(){
     }
     return false;
   }
+  const loader=new T.TextureLoader();
+  let fallbackAtlas;
+  function clearPortrait(a){
+    a.url=null;
+    if(!a.plane)return;
+    a.body.remove(a.plane);
+    a.plane.geometry.dispose();
+    a.plane.material.map.dispose();
+    a.plane.material.dispose();
+    a.plane=null;
+  }
+  async function portrait(a,url,slot){
+    if(a.url===url)return;
+    a.url=url;
+    let map;
+    if(url)map=await loader.loadAsync(url).catch(()=>null);
+    const fallback=!map;
+    if(fallback){
+      fallbackAtlas??=decodeBundled('pedestrians.webp');
+      const atlas=await fallbackAtlas;
+      map=new T.Texture(atlas);
+      map.repeat.set(1/16,1/6);
+      map.offset.set(0,(5-slot%6)/6);
+      map.needsUpdate=true;
+    }
+    if(a.url!==url){map.dispose();return}
+    clearPortrait(a);
+    a.url=url;
+    map.colorSpace=T.SRGBColorSpace;
+    const h=9.5,aspect=fallback?112/208:map.image.width/map.image.height;
+    const mat=new T.MeshLambertMaterial({map,alphaTest:.5,side:T.DoubleSide});
+    const plane=new T.Mesh(new T.PlaneGeometry(h*aspect*Math.sqrt(.75),h),mat);
+    plane.position.y=h*(.5-(fallback?6/208:0));
+    plane.scale.x=a.facing||1;
+    a.body.add(plane);
+    a.plane=plane;
+    dirty=true;
+  }
   function release(a){
     scene.remove(a.body,a.shadow);
-    const resources=new Set();
-    a.body.traverse(part=>{
-      if(part.isMesh){
-        resources.add(part.geometry);
-        resources.add(part.material);
-        if(part.material.map)resources.add(part.material.map);
-      }
-    });
-    for(const resource of resources)resource.dispose();
+    clearPortrait(a);
+    a.label.remove();
     actors.delete(a.id);
     dirty=true;
   }
   function leave(){
+    clearPortrait(player);
     for(const a of actors.values())release(a);
   }
   function addPerson(spec,slot){
-    navigation??=window.createRoom202Navigation(free);
-    const entry=spec.following?[slot%2?460:540,421]:stops[slot%stops.length];
-    const cell=navigation.nearest(...entry,occupied);
+    navigation??=window.createRoom202Navigation(free,layout?.spawn);
+    const entry=spec.following?[spawn[0]+(slot%2?-44:44),spawn[1]+12]:stops[slot%stops.length];
+    const cell=navigation.stageSlot(layout?.stage_marks?.[spec.zone],spec.anchor,occupied)
+      ??navigation.nearest(...entry,occupied);
     if(!cell)return;
     const body=new T.Group(),foot=shadow.clone();
-    const rig=createRig(body,[0xa56146,0x617452,0x664f80,0xa78851][slot%4]);
     body.scale.setScalar(15);
-    const a={id:spec.id,url:spec.url,body,shadow:foot,rig,cell,x:cell.x,y:cell.y,
+    const label=document.createElement('span');
+    label.setAttribute('data-yoran-npcs','');
+    label.style.cssText='position:fixed;left:0;top:0;pointer-events:none;z-index:1;color:#f6f1e4;font:700 15px system-ui;letter-spacing:.8px;white-space:nowrap;text-shadow:0 1px 3px #000,0 0 6px #0009';
+    document.body.appendChild(label);
+    const a={id:spec.id,label,body,shadow:foot,cell,x:cell.x,y:cell.y,
       phase:0,path:[],nextStop:slot,wait:1+slot*.8,plan:0};
     actors.set(a.id,a);
     scene.add(body,foot);
     dirty=true;
-    if(!spec.url)return;
-    // Depth-tested cutouts keep the character artwork behind furniture.
-    new T.TextureLoader().load(spec.url,map=>{
-      if(actors.get(a.id)!==a){map.dispose();return}
-      map.colorSpace=T.SRGBColorSpace;
-      const h=9.5,w=h*map.image.width/map.image.height;
-      const material=new T.MeshLambertMaterial({map,alphaTest:.38,side:T.DoubleSide});
-      const plane=new T.Mesh(new T.PlaneGeometry(w,h),material);
-      plane.position.y=h/2;
-      body.add(plane);
-      rig.root.visible=false;
-      a.plane=plane;
-      dirty=true;
-    },undefined,()=>{}); // Keep the rig when a portrait is unavailable or blocked by CORS.
+    portrait(a,spec.url||'',slot+1);
   }
-  function movePeople(dt,people){
+  function face(a,target,away){
+    if(!target||Math.abs(target.x-a.x)<1)return;
+    const side=(target.x<a.x)!==away?-1:1;
+    if(a.facing===side)return;
+    a.facing=side;
+    if(a.plane)a.plane.scale.x=side;
+    dirty=true;
+  }
+  function movePeople(dt,people,story){
     for(const a of actors.values()){
       const spec=people.find(p=>p.id===a.id);
-      if(!spec||spec.url!==a.url)release(a);
+      if(!spec)release(a);
     }
     let follower=0,resident=0;
-    for(const spec of people){
+    // Create everyone before resolving cross-actor references.
+    const cast=people.map(spec=>{
       const slot=spec.following?follower++:resident++;
       if(!actors.has(spec.id))addPerson(spec,slot);
-      const a=actors.get(spec.id);
+      return {spec,slot,a:actors.get(spec.id)};
+    });
+    for(const {a,spec,slot} of cast){
       if(!a)continue;
+      if(a.label.textContent!==(spec.name||''))a.label.textContent=spec.name||'';
+      portrait(a,spec.url||'',slot+1);
       const oldX=a.x,oldY=a.y;
-      if(dt>0&&!spec.resting){
-        a.plan-=dt;
-        if(spec.following&&a.plan<=0){
-          // Replan at cell boundaries so a turn cannot cut through furniture.
-          a.plan=.32;
-          const side=slot%2?-1:1;
-          const goal=navigation.nearest(x+side*68,y+19+Math.floor(slot/2)*38,p=>occupied(p,a));
-          if(goal!==a.goal){
-            a.goal=goal;
-            const next=a.path.at(-1);
-            a.path=navigation.route(next||a.cell,goal);
-            if(next)a.path.push(next);
+      const target=spec.look==='player'?player:actors.get(spec.look);
+      const controlled=navigation.direct(a,spec,story,target,p=>occupied(p,a));
+      const canMove=controlled ? a.goal!=null : !story;
+      if(dt>0&&!spec.resting&&canMove){
+        if(!controlled){
+          a.plan-=dt;
+          if(spec.following&&a.plan<=0){
+            // Replan at cell boundaries so a turn cannot cut through furniture.
+            a.plan=.32;
+            const side=slot%2?-1:1;
+            const goal=navigation.nearest(x+side*68,y+19+Math.floor(slot/2)*38,p=>occupied(p,a));
+            if(goal!==a.goal){
+              a.goal=goal;
+              const next=a.path.at(-1);
+              a.path=navigation.route(next||a.cell,goal);
+              if(next)a.path.push(next);
+            }
+          }else if(!spec.following&&!spec.hold&&!a.path.length&&(a.wait-=dt)<=0){
+            a.nextStop=(a.nextStop+1)%stops.length;
+            a.goal=navigation.nearest(...stops[a.nextStop],p=>occupied(p,a));
+            a.path=navigation.route(a.cell,a.goal);
+            a.wait=4+slot%3;
           }
-        }else if(!spec.following&&!a.path.length&&(a.wait-=dt)<=0){
-          a.nextStop=(a.nextStop+1)%stops.length;
-          a.goal=navigation.nearest(...stops[a.nextStop],p=>occupied(p,a));
-          a.path=navigation.route(a.cell,a.goal);
-          a.wait=4+slot%3;
         }
-        let budget=dt*(spec.following ? (a.path.length>9 ? 265 : 184) : 62);
+        let budget=dt*(story ? 152 : spec.following ? (a.path.length>9 ? 265 : 184) : 62);
         while(budget>0&&a.path.length){
           const next=a.path.at(-1),dx=next.x-a.x,dy=next.y-a.y;
           const distance=Math.hypot(dx,dy);
@@ -283,18 +331,18 @@ void main(){
       }
       const dx=a.x-oldX,dy=2*(a.y-oldY);
       animateWalker(a,dx,dy);
-      if(a.plane&&dx)a.plane.scale.x=dx<0?-1:1;
+      if(story&&dt>0&&!dx&&!dy)face(a,target,spec.action==='away'||spec.action==='withdraw');
     }
   }
-  const player={body,rig,shadow};
-  let x,y,dirty,lastKey;
+  const player={body,shadow};
+  let x,y,dirty,lastKey,cameraX;
   function reset(){
-    [x,y]=[504,403];
-    player.phase=0;dirty=true;player.wasMoving=false;rig.root.rotation.y=Math.PI;
+    [x,y]=spawn;cameraX=x;
+    player.phase=0;dirty=true;player.wasMoving=false;player.facing=1;
   }
-  function move(dt,drive){
+  function move(dt,drive,pace){
     const dx=drive?.[0]||0,dy=drive?.[1]||0;
-    const speed=dt*(drive?.[5] ? 220 : 155);
+    const speed=dt*pace*(drive?.[5] ? 220 : 155);
     const steps=Math.ceil(speed/1.5);
     const a=x,b=y;
     for(let i=0;i<steps;i++){
@@ -307,22 +355,17 @@ void main(){
     animateWalker(player,x-a,2*(y-b));
   }
   function animateWalker(actor,dx,dy){
-    const {rig,body,shadow,x,y}=actor;
+    const {body,shadow,x,y}=actor;
     const length=Math.hypot(dx,dy);
-    if(length>0)rig.root.rotation.y=Math.atan2(dx,dy);
+    if(Math.abs(dx)>.001){
+      actor.facing=dx<0?-1:1;
+      if(actor.plane)actor.plane.scale.x=actor.facing;
+    }
     actor.phase+=length*.054;
     const phase=actor.phase;
     const moving=length>0;
     body.position.set(x,moving?Math.abs(Math.sin(phase))*2:0,y*2);
     shadow.position.set(x,0,y*2);
-    for(let i=0;i<2;i++){
-      const swing=moving?Math.sin(phase+i*Math.PI):0,bend=Math.max(0,-swing)*.49;
-      rig.legs[i][0].rotation.x=.39*swing-bend*.4;
-      rig.legs[i][1].rotation.x=bend;
-      rig.legs[i][2].rotation.x=-.39*swing-bend*.6;
-      rig.arms[i][0].rotation.x=-.4*swing;
-      rig.arms[i][1].rotation.x=-.22;
-    }
     dirty ||= moving||actor.wasMoving;
     actor.wasMoving=moving;
   }
@@ -336,15 +379,22 @@ void main(){
   };
   function render(renderer,dt,drive,settings,environment,night,t,flash){
     if(settings.paused)dt=0;
-    move(dt,drive);
-    movePeople(dt,settings.people||[]);
+    portrait(player,settings.playerUrl||drive?.[6]||'',0);
+    move(dt,drive,settings.pace??.85);
+    movePeople(dt,settings.people||[],settings.story);
+    const speaker=actors.get(settings.speaker);
+    const focus=speaker?x+.7*(speaker.x-x):x;
+    if(Math.abs(cameraX-focus)>.25&&dt>0){
+      cameraX+=(focus-cameraX)*(1-Math.exp(-dt*6));
+      dirty=true;
+    }
     const {minute,lamp,torch}=settings;
     const {weather,period}=environment||{};
     const [cloud,r,g,b,precip]=skies[weather]||skies.none;
     // Limit idle weather animation to 20 fps. Dry rooms redraw only on change.
     const frame=precip?Math.floor(t/50):0;
     const key=[innerWidth,innerHeight,renderer.domElement.width,renderer.domElement.height,
-      minute,lamp,torch,night,weather,period,frame,flash].join();
+      minute,lamp,torch,night,weather,period,frame,flash,settings.speaker].join();
     if(!dirty && key===lastKey)return;
     const angle=(minute/60-6)*Math.PI/12;
     const day=1-(night??0),side=period==='evening'?1:-Math.cos(angle);
@@ -362,30 +412,41 @@ void main(){
     ambient.intensity=(1.05+1.05*day)*(1-.22*cloud)+(lit?1.2:0);
     if(lit)ambient.color.setHex(0xffe2bd);
     light.position.set(torch?x:x<540?345:800,145,(torch?y:360)*2+60);
-    // The rig is in pixel units. Compensate for inverse-square attenuation.
+    // Room coordinates are in pixels. Compensate for inverse-square attenuation.
     light.intensity=(lit?52000:0)+(torch?34000:0);
     // On narrow screens follow the walker horizontally. Never stretch the art.
     const aspect=innerWidth/innerHeight;
     const h=Math.max(558,Math.min(1024,1024/aspect)),w=h*aspect;
-    const center=w>=1024?512:Math.max(w/2,Math.min(1024-w/2,x));
+    const center=w>=1024?512:Math.max(w/2,Math.min(1024-w/2,cameraX));
     camera.left=-w/2;camera.right=w/2;camera.top=h/2;camera.bottom=-h/2;
     camera.position.set(center,800,512+1600*Math.sqrt(.75));camera.lookAt(center,0,512);
     camera.updateProjectionMatrix();
     uniforms.viewport.value.set(w/2048,h/1024,center/1024);
     renderer.setRenderTarget(null);renderer.render(scene,camera);
+    for(const a of actors.values()){
+      const left=innerWidth*(.5+(a.x-center)/w);
+      const top=innerHeight*(.5+(a.y-256-9.5*a.body.scale.y*Math.sqrt(.75))/h);
+      a.label.style.color=a===speaker?'#fff':'#f6f1e4';
+      a.label.style.transform=`translate(${left}px,${top-5}px) translate(-50%,-100%)`;
+    }
     dirty=false;lastKey=key;
   }
   return {
     reset,render,leave,invalidate(){dirty=true},
     // Foot position on the outer half of the tiled entrance, past the slippers.
-    get atExit(){return x>=432 && x<=564 && y>=438 && y<=483}
+    layout:collision,
+    get position(){return [x,y]},
+    get people(){
+      return Object.fromEntries(Array.from(actors).filter(([,a])=>a.plane).map(([id,a])=>[id,[Math.round(a.x)/1024,Math.round(a.y)/512]]));
+    },
+    get atExit(){return layout ? Math.hypot(x-layout.exit[0],(y-layout.exit[1])*1.5)<32 : x>=432 && x<=564 && y>=438 && y<=483}
   };
 };
 
-window.createRoom202Navigation = function(free){
+window.createRoom202Navigation = function(free,spawn=[504,402]){
   // Build the reachable component once, using the same foot clearance as the player.
   function walkGraph(){
-    const start={x:504,y:402,links:[]};
+    const start={x:spawn[0],y:spawn[1],links:[]};
     const cells=[start],known=new Map([[start.y*1024+start.x,start]]);
     for(const cell of cells){
       for(const [dx,dy] of [[8,0],[-8,0],[0,6],[0,-6]]){
@@ -428,5 +489,51 @@ window.createRoom202Navigation = function(free){
     }
     return [];
   }
-  return {nearest,route};
+  function stageGoal(actor,target,action,exclude){
+    if(!target||!['approach','withdraw'].includes(action))return;
+    const dx=actor.x-target.x,dy=actor.y-target.y;
+    const gap=Math.hypot(dx,dy*1.6);
+    if(gap<1||(action==='approach'&&gap<=78))return;
+    const distance=action==='approach'?72:gap+62;
+    // Prefer the current side of the addressee. Never cross the room to
+    // "retreat" or take an occupied slot when the ideal mark is blocked.
+    return nearest(target.x+dx*distance/gap,target.y+dy*distance/gap,p=>{
+      const u=p.x-target.x,v=p.y-target.y,d=Math.hypot(u,v*1.6);
+      return d<58||u*dx+v*dy*2.56<=0||
+        (action==='approach'?d>=gap||d>112:d<=gap||d>distance+32)||exclude?.(p);
+    });
+  }
+  // Route ownership changes only on a new beat or handoff. Discard the
+  // remaining waypoints without snapping the character to a previous slot.
+  function direct(actor,spec,story,target,exclude){
+    const controlled=!!(spec.controlled||(story&&spec.cue));
+    const cue=story&&controlled&&target&&!spec.resting ? spec.cue : null;
+    if(controlled!==!!actor.controlled || (controlled&&actor.cue!==cue)){
+      actor.controlled=controlled;
+      actor.cue=cue;
+      actor.path=[];
+      actor.goal=null;
+      actor.plan=0;
+      actor.wait=3;
+      if(cue){
+        actor.goal=stageGoal(actor,target,spec.action,exclude);
+        actor.path=route(actor.cell,actor.goal);
+        if(actor.path.length&&Math.hypot(actor.x-actor.cell.x,actor.y-actor.cell.y)>0.01){
+          actor.path.push(actor.cell);
+        }
+      }
+    }
+    return controlled;
+  }
+  function stageSlot(mark,anchor,exclude){
+    if(!anchor)return;
+    const valid=Array.isArray(mark)&&mark.length===2&&mark.every(v=>Number.isFinite(v)&&v>=0&&v<=1);
+    if(valid){
+      const x=mark[0]*1024,y=mark[1]*512;
+      const cell=nearest(x,y,exclude);
+      if(cell&&Math.hypot(cell.x-x,cell.y-y)<96)return cell;
+    }
+    return nearest(anchor[0]*1024,anchor[1]*512,exclude);
+  }
+  return {nearest,route,stageGoal,stageSlot,direct};
 };

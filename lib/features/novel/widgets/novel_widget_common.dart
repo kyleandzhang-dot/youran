@@ -454,15 +454,6 @@ class _AdaptiveBackdropBlur extends StatelessWidget {
   }
 }
 
-/// 按 Unicode code point 截取，而不是用 String.substring 的 UTF-16 code unit。
-/// 这样不会把 emoji / 扩展字符截成半个代理对，避免逐字动画产生临时乱码。
-String _novelPrefixByRunes(String value, int count) {
-  if (value.isEmpty || count <= 0) return '';
-  final runes = value.runes.toList(growable: false);
-  final safeCount = count.clamp(0, runes.length);
-  return String.fromCharCodes(runes.take(safeCount));
-}
-
 /// 逐字播放只服从本地阅读速度，不再跟随 SSE token 到达频率。
 /// 标点后的短暂停顿能保留剧情节奏，同时不会让整页等待过久。
 Duration _novelRevealDelay(int charactersPerSecond, String afterCharacter) {
@@ -594,17 +585,15 @@ class NovelArtwork extends StatelessWidget {
 
 class _StagePortraitArtwork extends StatelessWidget {
   const _StagePortraitArtwork({
-    super.key,
     required this.url,
     this.fit = BoxFit.cover,
     this.alignment = Alignment.topCenter,
-    this.filterQuality = FilterQuality.medium,
   });
 
   final String url;
   final BoxFit fit;
   final Alignment alignment;
-  final FilterQuality filterQuality;
+  static const filterQuality = FilterQuality.medium;
 
   @override
   Widget build(BuildContext context) {

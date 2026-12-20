@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:youran_ai/features/novel/novel_display_mode.dart';
 import 'package:youran_ai/features/novel/novel_game_controller.dart';
 import 'package:youran_ai/features/novel/novel_models.dart';
 import 'package:youran_ai/features/novel/novel_sheets.dart';
@@ -17,8 +18,6 @@ class _Roster extends ChangeNotifier implements NovelGameController {
   bool owned = false;
   @override
   bool hasLoadedNovelCharacterRoster = false;
-  @override
-  bool get desktopMode => false;
   @override
   int get novelCharacterFlowers => 0;
   @override
@@ -50,6 +49,45 @@ class _Roster extends ChangeNotifier implements NovelGameController {
 }
 
 void main() {
+  for (final size in [
+    const Size(320, 640),
+    const Size(844, 390),
+    const Size(1240, 740),
+  ]) {
+    testWidgets('Team keeps controls clear of the navigation at $size', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final previous = novelDisplayMode.mode;
+      novelDisplayMode.setDesktopMode(size.width > 1000);
+      addTearDown(() => novelDisplayMode.setMode(previous));
+      final c = _Roster()..response.complete(true);
+      addTearDown(c.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: NovelTeamTab(controller: c)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.getTopLeft(find.text('角色')).dx, greaterThanOrEqualTo(16));
+      final input = tester.getRect(find.byType(TextField));
+      expect(input.right, lessThan(size.width - 48));
+      expect(input.bottom, lessThan(size.height));
+      expect(find.text('协同出战').hitTestable(), findsOneWidget);
+      for (final tab in ['图鉴', '结缘', '角色']) {
+        await tester.tap(find.text(tab));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('寻访角色'), tab == '结缘' ? findsOneWidget : findsNothing);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   for (final owned in [false, true]) {
     testWidgets('Team opens after roster loads, companion owned = $owned', (
       tester,

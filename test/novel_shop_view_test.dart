@@ -144,6 +144,7 @@ void main() {
       await tester.tap(find.text('继续'));
       await tester.pumpAndSettle();
       expect(find.text('123 日元'), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
       await tester.tap(find.byTooltip('引用物品'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('水瓶'));
@@ -156,6 +157,7 @@ void main() {
       addTearDown(tester.view.resetViewInsets);
       await tester.pumpAndSettle();
       expect(find.text('水瓶 × 2'), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
       expect(backend.calls, 2);
       (await backend.response.future)['balance'] = 0;
       await tester.enterText(find.byType(TextField), '够吗');

@@ -386,6 +386,49 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('Stage targets another NPC, redirects listeners and keeps the last mark in exploration', (tester) async {
+    final controller = _SceneController();
+    final stage = NovelStagePlan.parse({
+      'scene_id': 'scene-a', 'camera': 'medium', 'cast': ['5','6','7'],
+      'actors': {'5': 'approach'}, 'targets': {'5': '7'},
+    }, '4', 'scene-a')!;
+    Widget page(NovelStagePlan? plan) => MaterialApp(home: NovelExplorationPage(
+      backend: _UnusedBackend(), controller: controller, asLayer: true,
+      canExitStory: plan == null, stage: plan, speechEnabled: false,
+      sceneCharacters: [for(final id in ['5','6','7']) {'id':id,'name':'访客$id',
+        'portrait_url': 'assets/images/portrait_female.png'}],
+    ));
+    await tester.pumpWidget(page(null));
+    final canvas = find.byWidgetPredicate((widget) => widget is CustomPaint &&
+        widget.painter.runtimeType.toString() == '_SceneAssetPainter');
+    for (var i = 0; i < 30 && canvas.evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final dynamic painter = tester.widget<CustomPaint>(canvas).painter;
+    final actor = painter.npcs[0], listener = painter.npcs[1], target = painter.npcs[2];
+    actor.position = const Offset(3, 8);
+    listener.position = const Offset(15, 13);
+    target.position = const Offset(25, 8);
+    await tester.pumpWidget(page(stage.focus('5')));
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(actor.position.dx, greaterThan(3));
+    expect(actor.stageMovement.target,'7');
+    expect(listener.facing,'W');
+    final move = actor.stageMovement;
+    await tester.pumpWidget(page(stage.focus('7')));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(listener.facing,'E');
+    expect(actor.stageMovement, same(move));
+    final position = actor.position;
+    await tester.pumpWidget(page(null));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(actor.position,position);
+    expect(actor.stageMovement,isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
   testWidgets('Stage movement owns the follower until skipped', (tester) async {
     final controller = _SceneController();
     final stage = NovelStagePlan.parse({

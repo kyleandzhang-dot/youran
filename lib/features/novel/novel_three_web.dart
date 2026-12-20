@@ -155,3 +155,14 @@ class _BrowserScene extends State<ThreeScene> {
     },
   );
 }
+
+Widget rehearsalView() => HtmlElementView.fromTagName(
+  tagName: 'iframe',
+  onElementCreated: (element) {
+    final iframe = element as web.HTMLIFrameElement;
+    iframe.style.border = '0';
+    iframe.title = '议事堂 · 舞台排演';
+    iframe.src = Uri.parse(web.document.baseURI)
+        .resolve('assets/assets/tile/rehearsal.html').toString();
+  },
+);

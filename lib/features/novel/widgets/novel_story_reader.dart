@@ -1707,7 +1707,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
         ? activeMixedPage?.kind == _NovelMixedPageKind.dialogue
         : mode != _NovelLineMode.narration;
     final currentPortraitUrl = controller.currentPortraitUrl.trim();
-    final stageActors = !panel.illustratedReading && dialoguePageActive && currentPortraitUrl.isNotEmpty
+    final stageActors = !controller.usesStoryMap && !panel.illustratedReading && dialoguePageActive && currentPortraitUrl.isNotEmpty
         ? <_NovelStageActorVisual>[
             _NovelStageActorVisual(
               id: character?.id.trim().isNotEmpty == true
@@ -3550,18 +3550,15 @@ class _SpeechBubblePainter extends CustomPainter {
     required this.isHost,
     this.showTail = true,
     this.paintedWidth,
-    this.bubbleColor = const Color(0xFFF8F9FA),
-    this.tailBaseWidth = 14.0,
-    this.tailLength = 10.0,
     this.cornerRadius = 18.0,
   });
 
   final bool isHost;
   final bool showTail;
   final double? paintedWidth;
-  final Color bubbleColor;
-  final double tailBaseWidth;
-  final double tailLength;
+  static const bubbleColor = Color(0xFFF8F9FA);
+  static const tailBaseWidth = 14.0;
+  static const tailLength = 10.0;
   final double cornerRadius;
 
   @override
@@ -3622,7 +3619,7 @@ class _SpeechBubblePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SpeechBubblePainter oldDelegate) {
-    return oldDelegate.isHost != isHost || oldDelegate.bubbleColor != bubbleColor || oldDelegate.showTail != showTail || oldDelegate.cornerRadius != cornerRadius || oldDelegate.paintedWidth != paintedWidth;
+    return oldDelegate.isHost != isHost || oldDelegate.showTail != showTail || oldDelegate.cornerRadius != cornerRadius || oldDelegate.paintedWidth != paintedWidth;
   }
 }
 
@@ -3656,13 +3653,11 @@ class _TtsCircleButton extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.onTap,
-    this.loading = false,
   });
 
   final String tooltip;
   final IconData icon;
   final VoidCallback onTap;
-  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -3680,16 +3675,7 @@ class _TtsCircleButton extends StatelessWidget {
             border: Border.all(color: Colors.white.withOpacity(.18)),
           ),
           child: Center(
-            child: loading
-                ? const SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.6,
-                      color: Colors.white70,
-                    ),
-                  )
-                : Icon(icon, size: 19, color: Colors.white.withOpacity(.92)),
+            child: Icon(icon, size: 19, color: Colors.white.withOpacity(.92)),
           ),
         ),
       ),

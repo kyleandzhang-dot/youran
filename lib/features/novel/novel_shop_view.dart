@@ -361,7 +361,7 @@ class _ShopState extends State<NovelShopView> {
     if (!pay) return result;
     if (result < 0) {
       setState(() => money = '${-result} $currency');
-      focus.requestFocus();
+      focus.unfocus();
       return null;
     }
     setState(() => money = '');

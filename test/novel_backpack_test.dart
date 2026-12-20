@@ -60,6 +60,9 @@ class _Bag extends ChangeNotifier implements NovelGameController {
       {'id': 'm', 'type': 'revert_card', 'name': '回溯卡'},
     ],
   });
+  @override
+  NovelScore get score => const NovelScore(total: 31);
+
   String? wearId;
   @override
   Future<void> refreshInventory({bool notify = true}) async {}
@@ -122,15 +125,16 @@ void main() {
       await tap(find.text('道具'));
       expect(find.text('×7'), findsOneWidget);
       await tap(find.text('恢复药水 Lv.2'));
-      expect(find.text('持有 ×7'), findsOneWidget);
+      expect(find.textContaining('持有 ×7'), findsOneWidget);
       await tap(find.byTooltip('关闭'));
       await tap(find.text('全部'));
       bag.inventory = const NovelInventoryData();
-      await tap(find.byTooltip('刷新背包'));
-      expect(find.text('背包还是空的'), findsOneWidget);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(find.text('暂无物品'), findsOneWidget);
       await tap(find.text('装备'));
       await tap(find.text('查看全部'));
-      expect(find.text('背包还是空的'), findsOneWidget);
+      expect(find.text('暂无物品'), findsOneWidget);
     });
   }
 }

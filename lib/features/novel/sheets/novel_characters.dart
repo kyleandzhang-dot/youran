@@ -4,7 +4,6 @@ part of '../novel_sheets.dart';
 // 角色 / 人物档案页（赛博绿极简暗黑主题）
 // ============================================================================
 
-const Color _charInk = Color(0xFF171B22); // 深空黑
 const Color _charInkSoft = Color(0xFF242A33); // 辅助暗灰
 const Color _charAccent = NovelPalette.accent;
 const Color _charText = Color(0xFFFFFFFF); // 纯白
@@ -1833,14 +1832,12 @@ class _CharacterThumbStrip extends StatelessWidget {
     required this.characters,
     required this.selectedKey,
     required this.onSelected,
-    this.vertical = false,
     this.dense = false,
   });
 
   final List<NovelCharacter> characters;
   final String selectedKey;
   final ValueChanged<NovelCharacter> onSelected;
-  final bool vertical;
   final bool dense;
 
   String _keyOf(NovelCharacter c) => c.id.trim().isNotEmpty ? c.id.trim() : c.name.trim();
@@ -1857,12 +1854,8 @@ class _CharacterThumbStrip extends StatelessWidget {
 
       final hasAvatar = avatarImage.isNotEmpty &&
           (portraitImage.isEmpty || avatarImage != portraitImage);
-      final cardWidth = vertical
-          ? (dense ? 48.0 : 56.0)
-          : (dense ? 44.0 : 66.0);
-      final imageHeight = vertical
-          ? (dense ? 55.0 : 66.0)
-          : (dense ? 42.0 : 82.0);
+      final cardWidth = dense ? 44.0 : 66.0;
+      final imageHeight = dense ? 42.0 : 82.0;
 
       return GestureDetector(
         onTap: () => onSelected(character),
@@ -1954,7 +1947,7 @@ class _CharacterThumbStrip extends StatelessWidget {
                   ],
                 ),
               ),
-              SizedBox(height: vertical ? 3 : (dense ? 3 : 6)),
+              SizedBox(height: dense ? 3 : 6),
               SizedBox(
                 width: cardWidth,
                 child: Text(
@@ -1964,7 +1957,7 @@ class _CharacterThumbStrip extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: selected ? _charText : _charTextSoft,
-                    fontSize: vertical ? 8.2 : (dense ? 8.0 : 9.2),
+                    fontSize: dense ? 8.0 : 9.2,
                     fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
                     letterSpacing: .1,
                     height: 1.05,
@@ -1973,20 +1966,6 @@ class _CharacterThumbStrip extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      );
-    }
-
-    if (vertical) {
-      return SizedBox(
-        width: dense ? 56 : 64,
-        child: ListView.separated(
-          scrollDirection: Axis.vertical,
-          physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(2, 2, 4, 4),
-          itemCount: characters.length,
-          separatorBuilder: (_, __) => SizedBox(height: dense ? 5 : 7),
-          itemBuilder: (context, index) => buildThumb(characters[index]),
         ),
       );
     }
@@ -2056,7 +2035,6 @@ class _InlineCharacterVisualEditorState
     extends State<_InlineCharacterVisualEditor> {
   late final TextEditingController _promptController;
 
-  late String _imageStyle;
   late String _portraitUrl;
   late String _avatarUrl;
 
@@ -2085,7 +2063,6 @@ class _InlineCharacterVisualEditorState
 
     _promptController = TextEditingController();
 
-    _imageStyle = 'anime';
 
     _portraitUrl = widget.character.portraitUrl;
     _avatarUrl = widget.character.avatarUrl;
@@ -2510,51 +2487,26 @@ class _InlineCharacterVisualEditorState
 }
 
 class _VisualStyleChoice extends StatelessWidget {
-  const _VisualStyleChoice({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
+  const _VisualStyleChoice({required this.label, required this.selected});
 
   final String label;
   final bool selected;
-  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final disabled = onTap == null && !selected;
-    return Material(
-      color: selected
-          ? Colors.white.withOpacity(.1)
-          : disabled
-              ? Colors.transparent
-              : Colors.white.withOpacity(.04),
-      borderRadius: BorderRadius.circular(6),
-      child: InkWell(
-        onTap: onTap,
+    return Container(
+      decoration: BoxDecoration(
+        color: selected ? Colors.white.withOpacity(.1) : Colors.transparent,
         borderRadius: BorderRadius.circular(6),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(6),
-            border: selected ? Border.all(color: _charAccent.withOpacity(.5)) : null,
-          ),
-          padding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 8,
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: selected
-                  ? _charAccent
-                  : disabled
-                      ? _charMuted.withOpacity(.4)
-                      : _charMuted,
-              fontSize: 11.5,
-              fontWeight:
-                  selected ? FontWeight.w700 : FontWeight.w600,
-            ),
-          ),
+        border: selected ? Border.all(color: _charAccent.withOpacity(.5)) : null,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: selected ? _charAccent : _charMuted.withOpacity(.4),
+          fontSize: 11.5,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
         ),
       ),
     );
@@ -2667,8 +2619,6 @@ Future<void> showNovelPortraitSheet(
   }
 
   final promptController = TextEditingController();
-
-  var imageStyle = 'anime';
 
   var portraitUrl = target.portraitUrl;
   var avatarUrl = target.avatarUrl;
@@ -3017,18 +2967,14 @@ Future<void> showNovelPortraitSheet(
 
                     Row(
                       children: <Widget>[
-                        _VisualStyleChoice(
+                        const _VisualStyleChoice(
                           label: '动漫',
                           selected: true,
-                          onTap: (generating || saving)
-                              ? null
-                              : () => setState(() => imageStyle = 'anime'),
                         ),
                         const SizedBox(width: 8),
                         const _VisualStyleChoice(
                           label: '3D（已锁定）',
                           selected: false,
-                          onTap: null,
                         ),
                       ],
                     ),
@@ -3148,149 +3094,4 @@ String _imageContentType(String filename) {
   if (lower.endsWith('.gif')) return 'image/gif';
   if (lower.endsWith('.heic') || lower.endsWith('.heif')) return 'image/heic';
   return 'image/jpeg';
-}
-
-class _CharacterCard extends StatelessWidget {
-  const _CharacterCard({required this.character, this.onTap});
-  final NovelCharacter character;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final relationship = character.affectionLabel.trim().isNotEmpty
-        ? character.affectionLabel.trim()
-        : (character.isMain ? '主角' : '故事角色');
-    final progress = (character.affection.clamp(0, 100) / 100).toDouble();
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(8, 9, 8, 9),
-          decoration: BoxDecoration(
-            color: Colors.white.withOpacity(.016),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: Colors.white.withOpacity(.065)),
-          ),
-          child: Row(
-            children: <Widget>[
-              Container(
-                width: 54,
-                height: 54,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: character.isMain
-                        ? _charAccent.withOpacity(.28)
-                        : Colors.white.withOpacity(.07),
-                  ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: NovelArtwork(
-                 url: CdnUtil.resize(
-                      character.avatarUrl.isNotEmpty
-                          ? character.avatarUrl
-                          : character.portraitUrl,
-                      width: 150),
-                  fit: BoxFit.cover,
-                  fallbackText: '',
-                  fallbackIcon: Icons.person_outline_rounded,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            character.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: _charText,
-                              fontSize: 13.8,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          relationship,
-                          style: TextStyle(
-                            color: character.isMain
-                                ? _charAccent
-                                : _charMuted,
-                            fontSize: 9.8,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(99),
-                            child: SizedBox(
-                              height: 3,
-                              child: LinearProgressIndicator(
-                                value: progress,
-                                backgroundColor: Colors.white.withOpacity(.06),
-                                valueColor: const AlwaysStoppedAnimation<Color>(
-                                  _charAccent,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 9),
-                        Text(
-                          character.isMain ? '—' : '${character.affection}',
-                          style: TextStyle(
-                            color: character.isMain
-                                ? _charMuted
-                                : _charAccent,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (character.status.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 7),
-                      Text(
-                        stringValue(
-                          character.status['latest_dynamic'] ??
-                              character.status['status_text'] ??
-                              character.status['mood'],
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: _charMuted,
-                          fontSize: 9.8,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (onTap != null) ...<Widget>[
-                const SizedBox(width: 7),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  color: _charMuted,
-                  size: 17,
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
