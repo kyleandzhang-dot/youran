@@ -133,6 +133,7 @@ window.YoranCrowd = (() => {
     // instances still depth-test normally, with no sorting of limbs or people.
     const fill={value:0};
     function fading(material){
+      // The shadow pass samples exactly the same mirrored pose as the colour pass.
       material.onBeforeCompile=shader=>{
         if(world.streetLight&&material.isMeshLambertMaterial){
           shader.uniforms.streetFill=fill;
@@ -141,14 +142,22 @@ window.YoranCrowd = (() => {
         }
         shader.vertexShader='attribute float crowdFade; varying float visibility;\n'+
           shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvisibility=crowdFade;');
+        if(material.map){
+          shader.vertexShader='attribute vec3 pose;\n'+shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
+            vMapUv=(vec2(pose.x,5.-pose.y)+vec2(pose.z<0.?1.-uv.x:uv.x,uv.y))/vec2(16.,6.);`);
+        }
         shader.fragmentShader='varying float visibility;\n'+shader.fragmentShader.replace('void main() {',`void main() {
           if(visibility<1. && visibility<=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))) discard;`);
       };
       return material;
     }
-    const depth=fading(new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking}));
+    // Six skins, one resting pose and fifteen walking poses per row.
+    const atlas=new T.TextureLoader().load('pedestrians.webp');
+    atlas.colorSpace=T.SRGBColorSpace;
+    const cutout={map:atlas,alphaTest:.42,side:T.DoubleSide};
+    const depth=fading(new T.MeshDepthMaterial({...cutout,depthPacking:T.RGBADepthPacking}));
     let opacity=1;
-    // Shared low-poly body parts. All pedestrians together use three draw calls.
+    // One instanced cutout batch plus contact shadows.
     const group=new T.Group(); group.name='Ambient pedestrians';scene.add(group);
     function batch(geo,mat,capacity){
       geo.setAttribute('crowdFade',new T.InstancedBufferAttribute(new Float32Array(capacity),1));
@@ -160,8 +169,10 @@ window.YoranCrowd = (() => {
       mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.count=0;group.add(mesh);return mesh;
     }
-    const body=batch(new T.SphereGeometry(1,9,7),new T.MeshLambertMaterial(),20*32);
-    const trim=batch(new T.CylinderGeometry(.78,1,1,10),new T.MeshLambertMaterial(),20*8);
+    const body=batch(new T.PlaneGeometry(112/208,1),new T.MeshLambertMaterial(cutout),20);
+    const poses=new T.InstancedBufferAttribute(new Float32Array(20*3),3);
+    body.geometry.setAttribute('pose',poses);
+    let nextSkin=Math.floor(Math.random()*6);
     const shade=batch(new T.CircleGeometry(1,12),new T.MeshBasicMaterial({transparent:true,opacity:.14,depthWrite:false}),20);
     const joint=new T.Object3D(),root=new T.Object3D(),color=new T.Color(),point=new T.Vector3();
     const bubble=document.createElement('div');
@@ -179,54 +190,21 @@ window.YoranCrowd = (() => {
       mesh.geometry.attributes.crowdFade.setX(mesh.count,opacity);
       mesh.setColorAt(mesh.count,color.set(c));mesh.setMatrixAt(mesh.count++,joint.matrix);
     }
-    function draw(p,simple){
-      const {x,z,angle,size,coat,hair,skin}=p;
-      const y=world.height(x,z), stride=Math.sin(p.step)*p.walk;
-      root.position.set(x,y+.06,z);opacity=p.fade;root.scale.setScalar(size);root.rotation.y=angle;root.updateMatrix();
+    function draw(p,camera){
+      const {x,z,size}=p,y=world.height(x,z)+.06;
+      opacity=p.fade;
+      root.position.set(x,y,z);root.scale.setScalar(size);root.rotation.y=p.angle;root.updateMatrix();
       part(shade,0x231f25,0,0,0,1.62,1.03,1,-Math.PI/2);
-      const b=.105*Math.abs(stride)+.025*Math.sin(time*2+p.step);
-      const look=p.type.look;
-      part(trim,coat,0,5.47+b,0,1.08,2.86,.72);
-      if(simple){
-        part(body,skin,0,7.65+b,.07,.78,.96,.77);
-        part(body,hair,0,8.15+b,-.11,.84,.66,.8);
-        for(const side of [-1,1]){
-          const swing=side*stride;
-          part(body,0x353544,side*.45,2.2,.72*swing,.42,2.25,.45,-.32*swing);
-          part(body,coat,side*1.11,5.49+b,-.56*swing,.34,1.32,.4,.43*swing,side*.09);
-        }
-        return;
-      }
-      part(body,coat,0,6.47+b,0,1.13,.63,.69);
-      part(trim,p.belt,0,4.82+b,0,1.08,.26,.74);
-      if(look==='robe')part(trim,coat,0,3.63+b,0,1.22,2.2,.88);
-      part(body,skin,0,7.65+b,.07,.78,.96,.77);
-      part(body,hair,0,8.15+b,-.11,.84,.66,.8);
-      part(body,hair,0,7.67+b,-.42,.78,.8,.51);
-      part(trim,p.scarf,0,6.96+b,0,.58,.3,.55);
-      if(look==='hat'){
-        part(trim,0xc39353,0,8.39+b,0,1.43,.18,1.39);
-        part(trim,0xbb8745,0,8.68+b,0,.81,.58,.8);
-      }
-      if(look==='pack'){
-        part(trim,p.belt,0,5.64+b,-.91,.87,2.23,.49);
-        part(body,p.scarf,0,6.55+b,-.99,1.02,.34,.4);
-      }
-      for(const side of [-1,1]){
-        const swing=side*stride;
-        part(body,0x322725,side*.29,7.69+b,.781,.071,.104,.062);
-        part(body,hair,side*.725,7.91+b,.09,.105,.35,.32);
-        const lift=Math.max(0,Math.cos(p.step)*side)*p.walk*.48;
-        part(body,0x353544,side*.45,3.25+b,.54*swing,.416,1.26,.44,-.43*swing);
-        part(body,0x333441,side*.45,1.54+lift,1.22*swing-.14,.34,1.24,.365,-.20*swing+.1);
-        part(body,0x31292a,side*.45,.38+lift,1.43*swing+.12,.39,.35,.68);
-        part(body,coat,side*1.11,5.49+b,-.56*swing,.34,1.32,.4,.43*swing,side*.09);
-        part(body,skin,side*1.2,4.12+b,-1.1*swing+.12,.27,.39,.29);
-      }
-      if(look==='bag'){
-        part(trim,0xd7ac72,1.53,3.1+b,-1.1*stride+.1,.62,1.24,.48);
-        part(body,0x89542e,1.48,3.88+b,-1.1*stride+.1,.125,.42,.11);
-      }
+      // Keep feet anchored in world space. Use the camera's right axis even
+      // when the map rotates, with a dead zone for near-vertical travel.
+      const m=camera.matrixWorld.elements;
+      const right=Math.sin(p.angle)*m[0]+Math.cos(p.angle)*m[2];
+      if(Math.abs(right)>.13)p.flip=right>0?-1:1;
+      const frame=p.walk<.12?0:1+Math.floor(p.step*15/(2*Math.PI))%15;
+      poses.setXYZ(body.count,frame,p.skin,p.flip);
+      const h=10.1;
+      root.rotation.y=Math.atan2(-m[2],m[0]);root.updateMatrix();
+      part(body,p.tint,0,(.5-6/208)*h,0,h,h,1);
     }
     let time=0,nextTalk=3,speaker=null,until=0,nextSpawn=0;
     let obstacles=[],initial=true;
@@ -261,12 +239,11 @@ window.YoranCrowd = (() => {
       addPerson(type,start,arriving,dir,lane);
     }
     function addPerson(type,start,arriving,dir,lane){
-      const coat=new T.Color(type.color).offsetHSL((Math.random()-.5)*.045,0,(Math.random()-.5)*.105);
-      people.push({type,coat,origin:arriving?start:null,node:start,x:start.x,z:start.z,path:[],pause:0,dir,lane,vx:0,vz:0,first:true,side:0,
+      const tint=new T.Color().setScalar(.93+Math.random()*.07);
+      people.push({type,tint,skin:nextSkin++%6,flip:1,origin:arriving?start:null,node:start,x:start.x,z:start.z,path:[],pause:0,dir,lane,vx:0,vz:0,first:true,side:0,
         angle:Math.random()*6.28,step:Math.random()*6.28,walk:0,fade:0,blocked:0,lastTalk:-100,
         speed:(type.motion==='pass'?5.7:3.8)+Math.random()*2,size:(.85+Math.random()*.17)*(world.actorScale??1),
-        skin:pick([0xf3c1a0,0xd79670,0xb87952]),hair:pick([0x292222,0x473630,0x252633,0x5a453b]),
-        scarf:pick([0xc8925e,0xb9593d,0xe3d6bc,0x324451]),belt:pick([0x5e4230,0x463937])});
+      });
     }
     // Greeters stay beside the doorway, leaving the threshold clear. They
     // occupy a normal crowd slot and participate in pedestrian avoidance.
@@ -511,7 +488,7 @@ window.YoranCrowd = (() => {
       while(inside.length&&inside[0].at+60<time)inside.shift();
       obstacles=player.avoid===false?npcs:[player,...npcs];
       time+=dt;
-      body.castShadow=trim.castShadow=budget?.cast??true;
+      body.castShadow=budget?.cast??true;
       const limit=Math.min(budget?.limit??20,Math.floor(nodes.length/4));
       const posts=[];
       if(world.syncStaff&&world.staffReady)for(const q of shops){
@@ -574,8 +551,9 @@ window.YoranCrowd = (() => {
           continue;
         }
         if(budget&&!inView(p,camera))continue;
-        draw(p,budget&&distance(p,player)>budget.detailRadius&&p!==speaker);
+        draw(p,camera);
       }
+      poses.needsUpdate=true;
       for(const mesh of group.children){
         mesh.geometry.attributes.crowdFade.needsUpdate=true;
         mesh.instanceMatrix.needsUpdate=true;
@@ -586,7 +564,7 @@ window.YoranCrowd = (() => {
     }
     function dispose(){
       world.syncStaff?.([]);
-      scene.remove(group);bubble.remove();depth.dispose();inside.length=0;
+      scene.remove(group);bubble.remove();depth.dispose();atlas.dispose();inside.length=0;
       for(const mesh of group.children){mesh.dispose();mesh.geometry.dispose();mesh.material.dispose()}
     }
     return {tick,dispose,get count(){return people.length}};

@@ -5,6 +5,10 @@ const ctx={window:{},console:{warn(){}},document:{createElement:()=>({style:{},a
 vm.runInNewContext('/*The MIT License'+three,ctx);
 vm.runInNewContext(read('crowd.js'),ctx);
 const C=ctx.window.YoranCrowd,T=ctx.THREE;
+T.TextureLoader.prototype.load=function(url){
+  assert.equal(url,'pedestrians.webp');
+  return new T.Texture();
+};
 const world={width:96,depth:52,doors:[],free:()=>true,height:()=>0};
 test('peak, night markets, bad weather and empty private scenes',()=>{
   assert.equal(C.population({count:20},690,'clear'),20);
@@ -24,16 +28,17 @@ test('real Three.js crowd batches, changes population and cleans up',()=>{
   const spec={count:20,minute:700,types:[{weight:1,color:'#876048',look:'pack',motion:'pass',lines:['走吧。']}]};
   const advance=()=>{for(let i=0;i<140;i++)c.tick(.05,spec,{x:0,z:0},camera)};
   advance();assert.ok(c.count>=17&&c.count<=20);
-  for(const mesh of scene.children[0].children.slice(0,2)){
+  for(const mesh of scene.children[0].children.slice(0,1)){
     assert.ok(mesh.castShadow&&mesh.receiveShadow&&mesh.customDepthMaterial);
     for(const key of ['lambert','depth']){
       const shader={...T.ShaderLib[key]};
       (key==='depth'?mesh.customDepthMaterial:mesh.material).onBeforeCompile(shader);
       assert.match(shader.vertexShader,/visibility=crowdFade/);
+      assert.match(shader.vertexShader,/vMapUv=.*pose/);
       assert.match(shader.fragmentShader,/visibility<=fract/);
     }
   }
-  assert.equal(scene.children[0].children.length,3);
+  assert.equal(scene.children[0].children.length,2);
   for(const mesh of scene.children[0].children){
     assert.ok(mesh.count>0&&mesh.count<=mesh.instanceMatrix.count);
     assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
@@ -54,14 +59,14 @@ test('20 walkers keep clearance and make sustained progress around player and NP
     c.tick(.05,spec,actors[0],camera,actors.slice(1));
     if(bubble.style.display==='block')talked=true;
     if(frame<85)continue;
-    const pos=[],m=scene.children[0].children[2].instanceMatrix.array;
-    const colors=scene.children[0].children[1].instanceColor.array;
+    const pos=[],m=scene.children[0].children[1].instanceMatrix.array;
+    const colors=scene.children[0].children[0].instanceColor.array;
     peak=Math.max(c.count,peak);
     assert.ok(c.count<=20&&c.count>=14);
     const current=new Map();
     for(let i=0;i<c.count;i++){
-      // Each plain coat has a persistent random tint and three trim instances.
-      const id=colors.slice(i*9,i*9+3).join();
+      // One stable tint per pedestrian.
+      const id=colors.slice(i*3,i*3+3).join();
       const x=m[i*16+12],z=m[i*16+14];
       assert.ok(Math.abs(x)>2||z<7);
       for(const q of actors)assert.ok(Math.hypot(q.x-x,q.z-z)>4.17);
@@ -85,7 +90,7 @@ test('customers fade at the threshold, return from the same shop and keep their 
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-60,60,40,-40,.1,500);
   const c=C.create(T,scene,{appendChild(){}},{...world,depth:44,doors:[{x:0,z:-19,name:'超市'}]});
   const spec={count:12,minute:700,types:[{weight:1,color:'#867555',role:'主妇',motion:'browse',lines:[]}]};
-  const [,trim,shade]=scene.children[0].children;
+  const [trim,shade]=scene.children[0].children;
   const entered=new Map();
   let returned=false;
   for(let frame=0;frame<1300&&!returned;frame++){
@@ -93,7 +98,7 @@ test('customers fade at the threshold, return from the same shop and keep their 
     for(let i=0;i<c.count;i++){
       const m=shade.instanceMatrix.array,x=m[16*i+12],z=m[16*i+14];
       if(Math.abs(x)>.1||z>-18.5)continue;
-      const id=trim.instanceColor.array.slice(i*9,i*9+3).join();
+      const id=trim.instanceColor.array.slice(i*3,i*3+3).join();
       assert.ok(shade.geometry.attributes.crowdFade.getX(i)<.2);
       assert.ok(Math.hypot(m[i*16],m[i*16+2])>1.3);
       if(!entered.has(id))entered.set(id,frame);
@@ -125,19 +130,19 @@ test('mobile budgets tolerate idle pacing, reduce sustained load and recover slo
   const eco=C.performanceBudget(true,false);
   for(let i=0;i<500;i++)assert.equal(eco(16,true).limit,8);
 });
-test('budget keeps nearby pedestrians, cuts distant geometry and restores shadows',()=>{
+test('budget keeps nearby pedestrians, fades excess pedestrians and restores shadows',()=>{
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-70,70,55,-55,.1,500);
   camera.position.set(0,65,72);camera.lookAt(0,0,0);camera.updateMatrixWorld();
   const c=C.create(T,scene,{appendChild(){}},world);
   const spec={count:15,minute:700,types:[{weight:1,color:'#876048',motion:'pass',lines:[]}]};
   const high=C.performanceBudget(true,true)(16,true),low=C.performanceBudget(true,false)(16,true);
-  const [body,trim,shade]=scene.children[0].children;
+  const [body,shade]=scene.children[0].children;
   const frame=(budget,dt=.05)=>c.tick(dt,spec,{x:0,z:0},camera,[],budget);
   for(let i=0;i<62;i++)frame(high);
   const full=body.count;
   frame(low,.01);
-  assert.ok(body.count<full);
-  assert.ok(!body.castShadow&&!trim.castShadow);
+  assert.ok(body.count<=full && body.count===shade.count);
+  assert.ok(!body.castShadow);
   const m=shade.instanceMatrix.array;
   const alpha=shade.geometry.attributes.crowdFade;
   const ranked=Array.from({length:shade.count},(_,i)=>({dist:Math.hypot(m[i*16+12],m[i*16+14]),opacity:alpha.getX(i)})).sort((a,b)=>a.dist-b.dist);
@@ -146,7 +151,7 @@ test('budget keeps nearby pedestrians, cuts distant geometry and restores shadow
   for(let i=0;i<12;i++)frame(low);
   assert.ok(c.count<=8);
   frame(high);
-  assert.ok(body.castShadow&&trim.castShadow);
+  assert.ok(body.castShadow);
   camera.position.x=300;camera.updateMatrixWorld();
   frame(high);
   assert.equal(body.count,0);
@@ -186,7 +191,7 @@ test('greeter uses a crowd slot, speaks near the player, and leaves at closing',
   spec.count=10;spec.types=[{weight:1,motion:'pass',color:'#654321',lines:[]}];
   run(120);
   assert.equal(portraits.length,1);
-  assert.equal(scene.children[0].children[2].count,c.count-1);
+  assert.equal(scene.children[0].children[1].count,c.count-1);
   c.dispose();
   assert.equal(portraits.length,0);
 });
@@ -194,7 +199,7 @@ test('shoppers never walk into a closed shop',()=>{
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-60,60,40,-40,.1,500);
   const c=C.create(T,scene,{appendChild(){}},{...world,depth:44,doors:[{x:0,z:-19,name:'超市',closed:true}]});
   const spec={count:12,minute:700,quiet:true,types:[{weight:1,color:'#867555',role:'主妇',motion:'browse',lines:[]}]};
-  const shade=scene.children[0].children[2];
+  const shade=scene.children[0].children[1];
   for(let frame=0;frame<450;frame++){
     c.tick(.05,spec,{x:0,z:0,avoid:false},camera);
     const m=shade.instanceMatrix.array;
@@ -219,4 +224,31 @@ test('pausing preserves pedestrians and discards elapsed time before resume',()=
   spec.paused=false;
   scene.pedestrians(.04,40,false);
   assert.deepEqual(frames,[.04]);
+});
+
+test('walkers share a cutout atlas and keep the same skin when the camera reverses',()=>{
+  const scene=new T.Scene(),cam=new T.OrthographicCamera(-80,80,60,-60,.1,500);
+  const view=z=>{cam.position.set(0,60,z);cam.lookAt(0,0,0);cam.updateMatrixWorld()};
+  view(72);
+  const crowd=C.create(T,scene,{appendChild(){}},{...world,streetLight:()=>.4});
+  const spec={count:12,minute:700,types:[{weight:1,motion:'pass',lines:[]}]};
+  const step=dt=>crowd.tick(dt,spec,{x:0,z:0},cam);
+  for(let i=0;i<70;i++)step(.05);
+  const [mesh]=scene.children[0].children;
+  const pose=mesh.geometry.attributes.pose;
+  assert.equal(mesh.material.map,mesh.customDepthMaterial.map);
+  assert.ok(mesh.material.alphaTest>0);
+  assert.ok(mesh.count>0);
+  const rows=Array.from({length:mesh.count},(_,i)=>pose.getY(i));
+  const flips=Array.from({length:mesh.count},(_,i)=>pose.getZ(i));
+  assert.ok(rows.every(r=>r>=0&&r<6));
+  assert.ok(rows.some((_,i)=>pose.getX(i)>0));
+  const shader={...T.ShaderLib.lambert,uniforms:{}};
+  mesh.material.onBeforeCompile(shader);
+  assert.equal(shader.uniforms.streetFill.value,.4);
+  view(-72);
+  step(.00001);
+  assert.ok(rows.every((r,i)=>r===pose.getY(i)));
+  assert.ok(flips.some((f,i)=>f===-pose.getZ(i)));
+  crowd.dispose();
 });
