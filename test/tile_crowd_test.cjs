@@ -29,8 +29,9 @@ test('real Three.js crowd batches, changes population and cleans up',()=>{
   const advance=()=>{for(let i=0;i<140;i++)c.tick(.05,spec,{x:0,z:0},camera)};
   advance();assert.ok(c.count>=17&&c.count<=20);
   for(const mesh of scene.children[0].children.slice(0,1)){
-    assert.ok(mesh.castShadow&&mesh.receiveShadow&&mesh.customDepthMaterial);
-    for(const key of ['lambert','depth']){
+    assert.ok(mesh.castShadow&&mesh.customDepthMaterial);
+    assert.equal(mesh.receiveShadow,false);
+    for(const key of ['basic','depth']){
       const shader={...T.ShaderLib[key]};
       (key==='depth'?mesh.customDepthMaterial:mesh.material).onBeforeCompile(shader);
       assert.match(shader.vertexShader,/visibility=crowdFade/);
@@ -46,6 +47,57 @@ test('real Three.js crowd batches, changes population and cleans up',()=>{
   spec.minute=125;advance();if(!c.count)c.tick(.05,spec,{x:0,z:0},camera);assert.equal(c.count,1);
   c.dispose();assert.equal(scene.children.length,0);
 });
+test('walkers share portrait exposure, contrast and shop warmth without world shading',()=>{
+  const bridge=read('bridge.js');
+  const source=bridge.slice(bridge.indexOf('  function portraitTone('),bridge.indexOf('  function updateNpcShadow('));
+  const env={visualNight:0,skyMode:0,plate:{visible:true},shopLamps:[],sources:[],yaw:0,portraitHeight:40,
+    clamp:x=>Math.max(0,Math.min(1,x)),smooth:x=>x*x*(3-2*x)};
+  vm.runInNewContext(source,env);
+  const scene=new T.Scene(),camera=new T.OrthographicCamera(-60,60,40,-40,.1,500);
+  const crowd=C.create(T,scene,{appendChild(){}},{...world,portraitTone:env.portraitTone});
+  const body=scene.children[0].children[0];
+  assert.ok(body.material.isMeshBasicMaterial&&!body.material.toneMapped&&!body.material.fog);
+  const shader={...T.ShaderLib.basic,uniforms:{}};
+  body.material.onBeforeCompile(shader);
+  assert.match(shader.fragmentShader,/sRGBTransferOETF/);
+  for(const target of [null,{depthTexture:{}}]){
+    body.onBeforeRender({getRenderTarget:()=>target});
+    assert.equal(shader.uniforms.portraitPass.value,!!target);
+  }
+  const spec={count:1,minute:720,types:[{weight:1,motion:'pass',lines:[]}]};
+  function sample(){
+    crowd.tick(.05,spec,{x:0,z:0,avoid:false},camera);
+    const m=body.instanceMatrix.array;
+    const expected=env.portraitTone(m[12],m[14]);
+    const actual=body.geometry.attributes.portraitTone.array;
+    const flip=body.geometry.attributes.pose.getZ(0);
+    for(const [i,v] of [expected.r,expected.g,expected.b,expected.rim*flip].entries())
+      assert.ok(Math.abs(actual[i]-v)<.0001);
+    return expected;
+  }
+  const day=sample();
+  assert.ok(day.r>day.b&&day.g===1);
+  env.visualNight=.5;
+  const sunset=sample();
+  assert.ok(sunset.r>day.r&&sunset.b<day.b);
+  env.visualNight=1;
+  const night=sample();
+  assert.ok(night.r>=.85&&night.r<night.g&&night.g<night.b);
+  const m=body.instanceMatrix.array;
+  env.shopLamps.push({visible:true,position:{x:m[12]+12,z:m[14]-17}});
+  const lit=sample();
+  assert.ok(lit.r>lit.b&&lit.rim>0);
+  env.yaw=Math.PI;
+  assert.ok(sample().rim<0);
+  env.shopLamps.length=0;
+  env.visualNight=0;env.plate.visible=false;
+  env.sources.push({x:m[12],z:m[14],w:1});
+  const shade=sample();
+  assert.ok(shade.r<day.r&&shade.g<day.g&&shade.b>shade.r);
+  env.plate.visible=true;
+  assert.equal(sample().r,day.r);
+  crowd.dispose();
+});
 test('20 walkers keep clearance and make sustained progress around player and NPCs',()=>{
   vm.runInNewContext('let seed=19;Math.random=()=> (seed=seed*16807%2147483647)/2147483647',ctx);
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-60,60,40,-40,.1,500);
@@ -60,13 +112,13 @@ test('20 walkers keep clearance and make sustained progress around player and NP
     if(bubble.style.display==='block')talked=true;
     if(frame<85)continue;
     const pos=[],m=scene.children[0].children[1].instanceMatrix.array;
-    const colors=scene.children[0].children[0].instanceColor.array;
+    const sizes=scene.children[0].children[0].instanceMatrix.array;
     peak=Math.max(c.count,peak);
     assert.ok(c.count<=20&&c.count>=14);
     const current=new Map();
     for(let i=0;i<c.count;i++){
-      // One stable tint per pedestrian.
-      const id=colors.slice(i*3,i*3+3).join();
+      // Each walker keeps its height through turns and store visits.
+      const id=sizes[i*16+5];
       const x=m[i*16+12],z=m[i*16+14];
       assert.ok(Math.abs(x)>2||z<7);
       for(const q of actors)assert.ok(Math.hypot(q.x-x,q.z-z)>4.17);
@@ -98,7 +150,7 @@ test('customers fade at the threshold, return from the same shop and keep their 
     for(let i=0;i<c.count;i++){
       const m=shade.instanceMatrix.array,x=m[16*i+12],z=m[16*i+14];
       if(Math.abs(x)>.1||z>-18.5)continue;
-      const id=trim.instanceColor.array.slice(i*3,i*3+3).join();
+      const id=trim.instanceMatrix.array[16*i+5];
       assert.ok(shade.geometry.attributes.crowdFade.getX(i)<.2);
       assert.ok(Math.hypot(m[i*16],m[i*16+2])>1.3);
       if(!entered.has(id))entered.set(id,frame);
@@ -230,7 +282,7 @@ test('walkers share a cutout atlas and keep the same skin when the camera revers
   const scene=new T.Scene(),cam=new T.OrthographicCamera(-80,80,60,-60,.1,500);
   const view=z=>{cam.position.set(0,60,z);cam.lookAt(0,0,0);cam.updateMatrixWorld()};
   view(72);
-  const crowd=C.create(T,scene,{appendChild(){}},{...world,streetLight:()=>.4});
+  const crowd=C.create(T,scene,{appendChild(){}},world);
   const spec={count:12,minute:700,types:[{weight:1,motion:'pass',lines:[]}]};
   const step=dt=>crowd.tick(dt,spec,{x:0,z:0},cam);
   for(let i=0;i<70;i++)step(.05);
@@ -243,12 +295,44 @@ test('walkers share a cutout atlas and keep the same skin when the camera revers
   const flips=Array.from({length:mesh.count},(_,i)=>pose.getZ(i));
   assert.ok(rows.every(r=>r>=0&&r<6));
   assert.ok(rows.some((_,i)=>pose.getX(i)>0));
-  const shader={...T.ShaderLib.lambert,uniforms:{}};
-  mesh.material.onBeforeCompile(shader);
-  assert.equal(shader.uniforms.streetFill.value,.4);
   view(-72);
   step(.00001);
   assert.ok(rows.every((r,i)=>r===pose.getY(i)));
   assert.ok(flips.some((f,i)=>f===-pose.getZ(i)));
   crowd.dispose();
+});
+
+test('walk cycles keep pace with travel at both street scales and match portrait proportions',t=>{
+  const math=vm.runInContext('Math',ctx),random=math.random;
+  t.after(()=>{math.random=random});
+  math.random=()=>.45;
+  for(const actorScale of [1,3.1]){
+    const scene=new T.Scene(),cam=new T.OrthographicCamera(-120,120,80,-80,.1,500);
+    cam.position.set(0,50,86.6);cam.lookAt(0,0,0);cam.updateMatrixWorld();
+    const portraitHeight=12.9*actorScale;
+    const crowd=C.create(T,scene,{appendChild(){}},{...world,width:240,actorScale,portraitHeight});
+    const spec={count:1,minute:700,types:[{weight:1,motion:'pass',lines:[]}]};
+    const [body]=scene.children[0].children;
+    const pose=body.geometry.attributes.pose;
+    let previous,frames=0,travel=0;
+    for(let i=0;i<=90;i++){
+      crowd.tick(1/60,spec,{x:0,z:0,avoid:false},cam);
+      if(i<30)continue;
+      const m=body.instanceMatrix.array;
+      const height=m[5]*188/208;
+      assert.ok(height>portraitHeight*.91&&height<portraitHeight*1.03);
+      assert.ok(Math.abs(m[0]/m[5]-cam.matrixWorld.elements[5])<.001);
+      assert.ok(Math.abs(m[13]-m[5]*(.5-6/208)-.06)<.001);
+      const frame=pose.getX(0);
+      assert.ok(frame>=1&&frame<=15);
+      if(previous){
+        frames+=(frame-previous.frame+15)%15;
+        travel+=Math.hypot(m[12]-previous.x,m[14]-previous.z);
+      }
+      previous={x:m[12],z:m[14],frame};
+    }
+    assert.ok(frames>=15&&frames<=23);
+    assert.ok(Math.abs(frames*6/208*body.instanceMatrix.array[0]-travel)<.5*actorScale);
+    crowd.dispose();
+  }
 });

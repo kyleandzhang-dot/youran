@@ -131,14 +131,28 @@ window.YoranCrowd = (() => {
     const people=[], recent=[],inside=[];
     // Use the same screen-door fade in the colour and shadow passes. Opaque
     // instances still depth-test normally, with no sorting of limbs or people.
-    const fill={value:0};
+    const neutral={r:1,g:1,b:1,rim:0};
+    const portraitPass={value:false};
     function fading(material){
       // The shadow pass samples exactly the same mirrored pose as the colour pass.
       material.onBeforeCompile=shader=>{
-        if(world.streetLight&&material.isMeshLambertMaterial){
-          shader.uniforms.streetFill=fill;
-          shader.fragmentShader='uniform float streetFill;\n'+shader.fragmentShader.replace(
-            '#include <opaque_fragment>', 'outgoingLight+=diffuseColor.rgb*streetFill;\n#include <opaque_fragment>');
+        if(material.isMeshBasicMaterial&&material.map){
+          shader.uniforms.portraitPass=portraitPass;
+          shader.vertexShader='attribute vec4 portraitTone; varying vec4 tone;\n'+
+            shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ntone=portraitTone;');
+          // Match the screen portraits in sRGB. The rim samples three texels
+          // toward the lamp, flipping with the walking frame.
+          shader.fragmentShader='varying vec4 tone; uniform bool portraitPass;\n'+shader.fragmentShader.replace(
+            '#include <opaque_fragment>',`
+            vec3 pixel=sRGBTransferOETF(vec4(outgoingLight,1.)).rgb;
+            pixel=clamp(pixel*tone.rgb+.012,0.,1.);
+            if(abs(tone.a)>.01){
+              float inset=texture2D(map,vMapUv+vec2(sign(tone.a)*3./1792.,0.)).a;
+              pixel=mix(pixel,vec3(1.,.839,.604),abs(tone.a)*.26*(1.-inset));
+            }
+            outgoingLight=mix(pow((pixel+.055)/1.055,vec3(2.4)),pixel/12.92,lessThanEqual(pixel,vec3(.04045)));
+            #include <opaque_fragment>
+            if(portraitPass)gl_FragColor.a=0.;`);
         }
         shader.vertexShader='attribute float crowdFade; varying float visibility;\n'+
           shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvisibility=crowdFade;');
@@ -151,7 +165,15 @@ window.YoranCrowd = (() => {
       };
       return material;
     }
-    // Six skins, one resting pose and fifteen walking poses per row.
+    // Each 208px cell contains about 188px of character. During stance the
+    // planted shoe travels 6px per frame. One full stride spans 15 frames.
+    const actorScale=world.actorScale??1;
+    const portraitHeight=world.portraitHeight??(8.9*1.05*1.38*actorScale);
+    const frames=15, cellHeight=portraitHeight*208/188;
+    const stride=portraitHeight*frames*6/188*Math.cos(Math.PI/6);
+    function advanceStride(p,travel){
+      p.step=(p.step+travel/(stride*p.size))%1;
+    }
     const atlas=new T.TextureLoader().load('pedestrians.webp');
     atlas.colorSpace=T.SRGBColorSpace;
     const cutout={map:atlas,alphaTest:.42,side:T.DoubleSide};
@@ -163,18 +185,22 @@ window.YoranCrowd = (() => {
       geo.setAttribute('crowdFade',new T.InstancedBufferAttribute(new Float32Array(capacity),1));
       const mesh=new T.InstancedMesh(geo,fading(mat),capacity);
       if(!mat.transparent){
-        mesh.castShadow=mesh.receiveShadow=true;
+        mesh.castShadow=true;
         mesh.customDepthMaterial=depth;
       }
       mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.count=0;group.add(mesh);return mesh;
     }
-    const body=batch(new T.PlaneGeometry(112/208,1),new T.MeshLambertMaterial(cutout),20);
+    const body=batch(new T.PlaneGeometry(112/208,1),new T.MeshBasicMaterial({...cutout,fog:false,toneMapped:false}),20);
+    // Only the map's offscreen depth pass uses alpha as a grading mask.
+    body.onBeforeRender=renderer=>{portraitPass.value=!!renderer.getRenderTarget()?.depthTexture};
+    const tones=new T.InstancedBufferAttribute(new Float32Array(20*4),4);
+    body.geometry.setAttribute('portraitTone',tones);
     const poses=new T.InstancedBufferAttribute(new Float32Array(20*3),3);
     body.geometry.setAttribute('pose',poses);
     let nextSkin=Math.floor(Math.random()*6);
-    const shade=batch(new T.CircleGeometry(1,12),new T.MeshBasicMaterial({transparent:true,opacity:.14,depthWrite:false}),20);
-    const joint=new T.Object3D(),root=new T.Object3D(),color=new T.Color(),point=new T.Vector3();
+    const shade=batch(new T.CircleGeometry(1,12),new T.MeshBasicMaterial({color:0x231f25,transparent:true,opacity:.14,depthWrite:false}),20);
+    const joint=new T.Object3D(),root=new T.Object3D(),point=new T.Vector3();
     const bubble=document.createElement('div');
     // Mirror _drawNpcBubbles in the Three.js overlay, keeping the full line
     // in layout while revealing characters so the tail stays above the head.
@@ -184,27 +210,33 @@ window.YoranCrowd = (() => {
     rest.style.visibility='hidden';
     bubble.append(line,rest,tail);
     layer.appendChild(bubble);
-    function part(mesh,c,x,y,z,w,h,d,angle=0,tilt=0){
+    function part(mesh,x,y,z,w,h,d,angle=0,tilt=0){
       joint.position.set(x,y,z);joint.scale.set(w,h,d);joint.rotation.set(angle,0,tilt);
       joint.updateMatrix();joint.matrix.premultiply(root.matrix);
       mesh.geometry.attributes.crowdFade.setX(mesh.count,opacity);
-      mesh.setColorAt(mesh.count,color.set(c));mesh.setMatrixAt(mesh.count++,joint.matrix);
+      mesh.setMatrixAt(mesh.count++,joint.matrix);
     }
     function draw(p,camera){
       const {x,z,size}=p,y=world.height(x,z)+.06;
       opacity=p.fade;
-      root.position.set(x,y,z);root.scale.setScalar(size);root.rotation.y=p.angle;root.updateMatrix();
-      part(shade,0x231f25,0,0,0,1.62,1.03,1,-Math.PI/2);
+      root.position.set(x,y,z);root.scale.setScalar(size*actorScale);root.rotation.y=p.angle;root.updateMatrix();
+      part(shade,0,0,0,1.62,1.03,1,-Math.PI/2);
       // Keep feet anchored in world space. Use the camera's right axis even
       // when the map rotates, with a dead zone for near-vertical travel.
       const m=camera.matrixWorld.elements;
       const right=Math.sin(p.angle)*m[0]+Math.cos(p.angle)*m[2];
       if(Math.abs(right)>.13)p.flip=right>0?-1:1;
-      const frame=p.walk<.12?0:1+Math.floor(p.step*15/(2*Math.PI))%15;
+      const frame=p.walk<.12?0:1+Math.floor(p.step*frames);
       poses.setXYZ(body.count,frame,p.skin,p.flip);
-      const h=10.1;
+      const tone=world.portraitTone?.(x,z)??neutral;
+      tones.setXYZW(body.count,tone.r,tone.g,tone.b,tone.rim*p.flip);
+      // Compensate for camera pitch like the player portrait, keeping the
+      // plane upright for world depth and shadow casting.
+      const h=cellHeight*size;
+      const width=h*Math.abs(m[5]);
+      root.scale.setScalar(1);
       root.rotation.y=Math.atan2(-m[2],m[0]);root.updateMatrix();
-      part(body,p.tint,0,(.5-6/208)*h,0,h,h,1);
+      part(body,0,(.5-6/208)*h,0,width,h,1);
     }
     let time=0,nextTalk=3,speaker=null,until=0,nextSpawn=0;
     let obstacles=[],initial=true;
@@ -239,10 +271,9 @@ window.YoranCrowd = (() => {
       addPerson(type,start,arriving,dir,lane);
     }
     function addPerson(type,start,arriving,dir,lane){
-      const tint=new T.Color().setScalar(.93+Math.random()*.07);
-      people.push({type,tint,skin:nextSkin++%6,flip:1,origin:arriving?start:null,node:start,x:start.x,z:start.z,path:[],pause:0,dir,lane,vx:0,vz:0,first:true,side:0,
-        angle:Math.random()*6.28,step:Math.random()*6.28,walk:0,fade:0,blocked:0,lastTalk:-100,
-        speed:(type.motion==='pass'?5.7:3.8)+Math.random()*2,size:(.85+Math.random()*.17)*(world.actorScale??1),
+      people.push({type,skin:nextSkin++%6,flip:1,origin:arriving?start:null,node:start,x:start.x,z:start.z,path:[],pause:0,dir,lane,vx:0,vz:0,first:true,side:0,
+        angle:Math.random()*6.28,step:Math.random(),walk:0,fade:0,blocked:0,lastTalk:-100,
+        speed:((type.motion==='pass'?6.0:4.9)+Math.random()*1.4)*actorScale,size:.92+Math.random()*.10,
       });
     }
     // Greeters stay beside the doorway, leaving the threshold clear. They
@@ -333,7 +364,8 @@ window.YoranCrowd = (() => {
           }
           return;
         }
-        p.blocked=0;p.phase=phase;p.x=next.x;p.z=next.z;p.walk=.9;p.step+=step*3;
+        advanceStride(p,distance(p,next));
+        p.blocked=0;p.phase=phase;p.x=next.x;p.z=next.z;p.walk=.9;
         if(phase>=1){
           if(entering){
             p.done=true;
@@ -387,7 +419,7 @@ window.YoranCrowd = (() => {
         for(const factor of [1,.55,0]){
           if(!factor&&angle)continue;
           const x=ux*pace*factor,z=uz*pace*factor;
-          let cost=angle*angle+(2.6+3*p.blocked)*(1-factor)**2+.025*((x-p.vx)**2+(z-p.vz)**2);
+          let cost=angle*angle+(2.6+3*p.blocked)*(1-factor)**2+.025*((x-p.vx)**2+(z-p.vz)**2)/(actorScale*actorScale);
           if(angle*p.side<0)cost+=.55;
           if(cost>=best)continue;
           for(const q of nearby){
@@ -418,7 +450,7 @@ window.YoranCrowd = (() => {
       const v=Math.hypot(p.vx,p.vz);
       if(v>.45)face(p,p.vx,p.vz,dt);
       else face(p,dx,dz,dt);
-      p.step+=v*dt*1.05/p.size;
+      advanceStride(p,v*dt);
       p.walk+=(1-Math.exp(-dt*9))*Math.min(1,v/3);
       if(v>.45)p.blocked=0;
       else if((p.blocked+=dt)>1.6){
@@ -439,7 +471,7 @@ window.YoranCrowd = (() => {
       }
     }
     function project(p,camera){
-      point.set(p.x,world.height(p.x,p.z)-(world.projectedDrop?.(p.x,p.z)??0)+(p.post?world.portraitHeight:9.6*p.size),p.z).project(camera);
+      point.set(p.x,world.height(p.x,p.z)-(world.projectedDrop?.(p.x,p.z)??0)+portraitHeight*(p.post?1:p.size),p.z).project(camera);
       return Math.abs(point.x)<.73&&Math.abs(point.y)<.77&&Math.abs(point.z)<1;
     }
     let speakerChars=[],nextGreeting=1.2;
@@ -498,7 +530,6 @@ window.YoranCrowd = (() => {
            posts.some(other=>other.door.staff.id===d.staff.id))continue;
         posts.push(q);
       }
-      if(world.streetLight)fill.value=world.streetLight();
       const walkers=spec.types?.length?population(spec,spec.minute,spec.weather,spec.period):0;
       const count=Math.min(limit,walkers+posts.length);
       if(people.length>=count||time>3.5)initial=false;
@@ -553,11 +584,10 @@ window.YoranCrowd = (() => {
         if(budget&&!inView(p,camera))continue;
         draw(p,camera);
       }
-      poses.needsUpdate=true;
+      poses.needsUpdate=tones.needsUpdate=true;
       for(const mesh of group.children){
         mesh.geometry.attributes.crowdFade.needsUpdate=true;
         mesh.instanceMatrix.needsUpdate=true;
-        if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
       }
       world.syncStaff?.(portraits);
       talk(spec,player,camera);

@@ -1651,8 +1651,10 @@ function setupEffects(){
  float distAt(vec2 uv){float z=texture2D(depthTex,uv).r;return planes.z==0.?planes.x*(planes.y+planes.x)/(planes.x+(1.-z)*planes.y):z*planes.y+planes.x;}
  vec3 curve(vec3 c){return clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);}
  void main(){
- vec3 color=texture2D(frameTex,v).rgb;
- if(gradingOn<.5){
+ // Opaque pedestrian cutouts mark their already-graded pixels with zero alpha.
+ vec4 frame=texture2D(frameTex,v);
+ vec3 color=frame.rgb;
+ if(gradingOn<.5 || (frame.a==0. && texture2D(depthTex,v).r<1.)){
  gl_FragColor=vec4(revealBehind(color),1.);
  #include <colorspace_fragment>
  return;

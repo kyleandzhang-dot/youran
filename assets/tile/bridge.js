@@ -177,16 +177,65 @@
   }
   const npcSprites=new Map(),staffSprites=new Map(),playerSprites=new Map();
   function readyNpcs(){send({npcReady:[...npcSprites].filter(([,n])=>n.ready).map(([id])=>id)})}
+  let portraitSerial=0;
+  function removePortrait(n){
+    removeNpcShadow(n);
+    n.img.remove();
+    n.contact.remove();
+    n.filter.remove();
+  }
+
+  // Keep the source image intact, even when its CDN disallows pixel reads.
+  // The offset alpha mask lights only the silhouette facing the shop.
+  function portraitEffects(img){
+    const id='yoran-portrait-'+(++portraitSerial);
+    const filter=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    filter.setAttribute('width',0);
+    filter.setAttribute('height',0);
+    filter.style.position='absolute';
+    filter.innerHTML=`<defs><filter id="${id}" color-interpolation-filters="sRGB">
+      <feColorMatrix in="SourceGraphic" type="matrix" result="base"/>
+      <feOffset in="SourceAlpha" result="inset"/>
+      <feFlood flood-color="#ffd69a" result="warm"/>
+      <feComposite in="warm" in2="inset" operator="out" result="edge"/>
+      <feComposite in="edge" in2="base" operator="atop"/>
+    </filter></defs>`;
+    const contact=document.createElement('div');
+    contact.style.cssText='position:absolute;pointer-events:none;transform:translate(-50%,-50%);background:radial-gradient(ellipse closest-side,rgba(25,20,32,.28),rgba(25,20,32,.11) 52%,transparent)';
+    npcLayer.append(filter,contact);
+    img.style.filter='url(#'+id+')';
+    return {filter,contact,matrix:filter.querySelector('feColorMatrix'),
+      offset:filter.querySelector('feOffset'),flood:filter.querySelector('feFlood')};
+  }
+  function lightPortrait(n,tone,x,y,height,flip){
+    const {r,g,b,rim}=tone;
+    const values=[r,g,b].map(v=>v.toFixed(3));
+    const key=values.join(',');
+    if(n.grade!==key){
+      n.grade=key;
+      const [red,green,blue]=values;
+      n.matrix.setAttribute('values',`${red} 0 0 0 .012  0 ${green} 0 0 .012  0 0 ${blue} 0 .012  0 0 0 1 0`);
+    }
+    const opacity=(Math.abs(rim)*.26).toFixed(2);
+    const shift=(-Math.sign(rim)*flip*height*.014).toFixed(1);
+    if(n.shift!==shift){n.offset.setAttribute('dx',shift);n.shift=shift}
+    if(n.rim!==opacity){n.flood.setAttribute('flood-opacity',opacity);n.rim=opacity}
+    const style=n.contact.style;
+    style.left=x+'px';style.top=y+'px';
+    style.width=height*.32+'px';style.height=height*.07+'px';
+    style.opacity=n.spec.opacity??1;
+    style.zIndex=String(Math.round(y)-1);
+  }
   function syncNpcs(list=[],sprites=npcSprites){
     const notifyReady=()=>{if(sprites===npcSprites)readyNpcs()};
     const ids=new Set(list.map(n=>n.id));
-    for(const [id,n] of sprites)if(!ids.has(id)){removeNpcShadow(n);n.img.remove();sprites.delete(id)}
+    for(const [id,n] of sprites)if(!ids.has(id)){removePortrait(n);sprites.delete(id)}
     for(const spec of list){
       let n=sprites.get(spec.id);
-      if(n&&n.url!==spec.url){removeNpcShadow(n);n.img.remove();sprites.delete(spec.id);n=null}
+      if(n&&n.url!==spec.url){removePortrait(n);sprites.delete(spec.id);n=null}
       if(!n){
         const img=document.createElement('img');
-        n={img,url:spec.url,x:(spec.u-.5)*X*1.8,z:(spec.v-.5)*Z*1.6,ready:false};
+        n={img,...portraitEffects(img),url:spec.url,x:(spec.u-.5)*X*1.8,z:(spec.v-.5)*Z*1.6,ready:false};
         sprites.set(spec.id,n);
         img.style.cssText='position:absolute;left:0;top:0;max-width:none;transform-origin:50% 100%;will-change:transform;visibility:hidden';
         img.onload=()=>{if(sprites.get(spec.id)!==n)return;n.ready=true;n.settled=true;drawNpcs(0);notifyReady()};
@@ -222,14 +271,11 @@
       const width=height*n.img.naturalWidth/n.img.naturalHeight;
       n.img.style.width=width+'px';n.img.style.height=height+'px';
       n.img.style.visibility='visible';n.img.style.opacity=s.opacity??1;
-      const warmth=npcLamp(n);
-      // Lift shadow detail without washing out portraits under shop lights.
-      const night=visualNight??current?.[12]?.night??0;
-      const brightness=Math.min(1.08,1.04-night*.22+warmth*.26);
-      const tint=plate?.visible && warmth>.01?' sepia('+(warmth*.29).toFixed(2)+')':'';
-      n.img.style.filter='brightness('+brightness.toFixed(3)+') contrast(.95)'+tint;
+      updateNpcShadow(n);
+      const flip=s.facing==='W'?-1:1;
+      lightPortrait(n,portraitTone(n.x,n.z),x,y,height,flip);
       n.img.style.zIndex=String(Math.round(y));
-      n.img.style.transform='translate('+(x-width/2)+'px,'+(y-height*(1-n.bottom))+'px) scaleX('+(s.facing==='W'?-1:1)+')';
+      n.img.style.transform='translate('+(x-width/2)+'px,'+(y-height*(1-n.bottom))+'px) scaleX('+flip+')';
     }
   }
   let actorReady=false, actorTime=0, lastWarp=-1;
@@ -376,15 +422,20 @@
             float rim=exp(-pow(abs(local-.90)*15.,2.));
             float ripple=exp(-pow(abs(local-phase)*13.,2.));
             float glow=max(rim,ripple);
-            float a=taper*(.055+.05*front+glow*(.115+.15*front));
-            vec3 light=mix(vec3(.65,.92,.88),vec3(.94,1.,.98),front);
+            float a=taper*(.10+.06*front+glow*(.36+.23*front));
+            vec3 light=vec3(1.);
             // Let quieter echoes trace the actual clipped listening area.
-            float w=max(.016,1.15*fwidth(r));
-            float edge=exp(-pow(abs(r-.975)/w,2.));
+            float w=max(.008,1.35*fwidth(r));
+            float edge=exp(-pow(abs(r-.985)/w,2.));
             float echo=abs(fract(rings*r-phase+.5)-.5)/rings;
             float outer=exp(-pow(echo/(1.45*w),2.))*smoothstep(.28,.50,r)*(1.-smoothstep(.72,.97,r));
-            float distant=(.05+.045*front)*max(edge,outer*.72)*min(1.,rings-0.45);
-            gl_FragColor=vec4(light,max(a,distant));
+            // A neutral shadow keeps the white rim visible on pale paving.
+            float backing=.42*exp(-pow(abs(r-.985)/(2.4*w),2.));
+            float distant=max((.52+.26*front)*edge,(.21+.15*front)*outer);
+            float bright=max(a,distant);
+            float shade=smoothstep(.01,.12,backing)*(1.-smoothstep(.1,.75,edge));
+            vec3 color=mix(light,vec3(.08),shade);
+            gl_FragColor=vec4(color,max(bright,backing));
           }`
       });
       mat.forceSinglePass=true;
@@ -459,7 +510,7 @@
           }
         },
         staffReady:id=>staffSprites.get(id)?.ready,
-        streetLight:(rolling()||plate?.visible)?()=>.40-(plate?.visible ? .09 : .28)*(visualNight??0):null,
+        portraitTone,
         projectedDrop:drop,
         height:(x,z)=>Math.max(sea,terrainY(x,z)),
         free:(x,z)=>!blocked(x,z)&&(city||!water.visible||terrainY(x,z)>=sea-.06),
@@ -845,21 +896,51 @@
     S.add(mesh);n.caster=mesh;
     R.shadowMap.needsUpdate=true;
   }
-  function npcLamp(n){
-    let illumination=0;
+  // Screen portraits and instanced walkers share one display-space grade.
+  function portraitTone(px,pz){
+    const night=visualNight??current?.[12]?.night??0;
+    const sunlit=(skyMode===0?1:.35)*(1-night);
+    // Project a soft canopy footprint only for trees present on this map.
+    let shade=0;
+    if(!plate?.visible && sunlit>0){
+      for(const tree of sources){
+        const dx=px-tree.x,dz=pz-tree.z,radius=tree.w*12;
+        if(Math.abs(dx)>=radius||Math.abs(dz)>=radius)continue;
+        const d=(dx*dx+dz*dz)/(radius*radius);
+        shade=Math.max(shade,smooth(clamp((1-d)/.85)));
+      }
+    }
+    let illumination=0,side=0;
+    const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
     for(const lamp of shopLamps){
       if(!lamp.visible)continue;
-      const x=n.x-lamp.position.x,z=n.z-lamp.position.z;
+      const x=px-lamp.position.x,z=pz-lamp.position.z;
+      let light;
       if(plate?.visible){
-        const falloff=1-clamp(Math.hypot(x/64,(z-17)/68));
-        illumination+=smooth(falloff)*(visualNight||0);
-        continue;
+        light=smooth(clamp(1-Math.hypot(x/64,(z-17)/68)))*night;
+      }else{
+        const forward=(x*(lamp.target.position.x-lamp.position.x)+z*(lamp.target.position.z-lamp.position.z))/7.75;
+        const distance=Math.hypot(x,z,7);
+        const cosine=(forward*7.75+7*11.5)/(distance*Math.hypot(7.75,11.5));
+        light=smooth(clamp((cosine-Math.cos(lamp.angle))/.4))*lamp.intensity/(distance*distance*4);
       }
-      const forward=(x*(lamp.target.position.x-lamp.position.x)+z*(lamp.target.position.z-lamp.position.z))/7.75;
-      const distance=Math.hypot(x,z,7);
-      const cosine=(forward*7.75+7*11.5)/(distance*Math.hypot(7.75,11.5));
-      illumination+=smooth(clamp((cosine-Math.cos(lamp.angle))/.4))*lamp.intensity/(distance*distance*4);
+      illumination+=light;
+      side-=light*(x*rightX+z*rightZ)/Math.hypot(x,z,portraitHeight*.22);
     }
+    const warm=clamp(illumination);
+    const dusk=4*night*(1-night)*(skyMode===0?1:.45);
+    // Retain at least 85% of each original channel. Ease through gold at
+    // twilight, cool open shadows at night, and recover warmth by shop lamps.
+    const daylight=sunlit*(1-shade);
+    const canopy=shade*sunlit;
+    return {
+      r:.85+.16*daylight+.045*canopy+.108*dusk+warm*(.16*night+.03),
+      g:.88+.12*daylight+.04*canopy+.015*dusk+warm*.105,
+      b:.94+.045*daylight+.012*canopy-.066*dusk-warm*.025,
+      rim:side/Math.max(1,illumination),
+    };
+  }
+  function updateNpcShadow(n){
     const enabled=(n.spec.opacity??1)>.1&&!window.tileEditor;
     if(enabled&&!n.caster)makeNpcShadow(n);
     const mesh=n.caster;
@@ -876,7 +957,6 @@
         }
       }
     }
-    return Math.min(1,illumination);
   }
   function spillLight(o,angle){
     if(!o.sceneBuilding)return;

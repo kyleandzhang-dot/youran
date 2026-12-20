@@ -6408,7 +6408,7 @@ class _SceneAssetPainter extends CustomPainter {
     canvas.clipPath(path);
     final rings=hearingScale<.55 ? 3 : hearingScale<.8 ? 2 : 1;
     final phase=voicePhase;
-    const light=Color(0xFFDBFFF6);
+    const light=Color(0xFFFFFFFF);
     Path ring(double radius)=>Path()..addPolygon([for(final p in points) center+(p-center)*radius],true);
     void band(double radius,double alpha,double width) {
       canvas.drawPath(ring(radius),Paint()..style=PaintingStyle.stroke..strokeJoin=StrokeJoin.round
@@ -6417,16 +6417,18 @@ class _SceneAssetPainter extends CustomPainter {
         ..maskFilter=MaskFilter.blur(BlurStyle.normal,width*.42*scale));
     }
     const pulse=1/3.675;
-    canvas.drawPath(ring(.93*pulse),Paint()..color=light.withValues(alpha:.07));
-    band(.90*pulse,.29,7);
+    canvas.drawPath(ring(.93*pulse),Paint()..color=light.withValues(alpha:.13));
+    band(.90*pulse,.66,7);
     final fade=(phase/.28).clamp(0.0,1.0)*((1-phase)/.18).clamp(0.0,1.0);
-    band(phase*pulse,.28*fade,8);
-    final opacity=rings==1 ? .045 : .085;
-    band(.975,opacity,4);
+    band(phase*pulse,.62*fade,8);
+    final rim=ring(.985);
+    final stroke=Paint()..style=PaintingStyle.stroke..strokeJoin=StrokeJoin.round;
+    canvas.drawPath(rim,stroke..color=const Color(0x69141414)..strokeWidth=4.5*scale);
+    canvas.drawPath(rim,stroke..color=light.withAlpha(220)..strokeWidth=2.5*scale);
     for (var i=0; i<rings; i++) {
       final r=(phase+i)/rings;
       final echo=((r-.28)/.22).clamp(0.0,1.0)*((.97-r)/.25).clamp(0.0,1.0);
-      if (echo>0) band(r,opacity*.72*echo,5);
+      if (echo>0) band(r,.36*echo,5);
     }
     canvas.restore();
   }

@@ -13,6 +13,20 @@ void main() {
     expect(novelSceneConversationActive(d,45000,sceneId:'other'),isFalse);
   });
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Four nearby speakers take turns after the player finishes', () {
+    final dialogue = <String, dynamic>{
+      'at': 0, 'player_text': '大家觉得电影好看吗？', 'received_at': 3000,
+      'replies': [for (var i = 1; i <= 4; i++) {'id': '$i', 'text': '回答$i'}],
+    };
+    for (var i = 1; i <= 4; i++) {
+      final now = 3000 + (i - 1) * novelSceneBubblePageMilliseconds;
+      for (var id = 1; id <= 4; id++) {
+        final bubble = novelSceneBubblePlayback(dialogue, '$id', now);
+        expect(bubble?.text, id == i ? '回答$i' : null);
+      }
+    }
+    expect(novelSceneConversationActive(dialogue, 27000), isFalse);
+  });
   test('Long Chinese replies preserve every character and fit three lines', () {
     final text = List.filled(20, '我记得那天你在海边救了我，我们一起走向灯塔。').join();
     for (final private in [false, true]) {
