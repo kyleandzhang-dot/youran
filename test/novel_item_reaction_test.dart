@@ -49,19 +49,36 @@ class _InputController extends NovelGameController {
   @override
   Future<void> sendPlayerMessage(String value) async {storyInputs.add(value);}
   @override
-  Future<JsonMap> sendSceneTalk(String text,{String channel='nearby',String targetId='',String event='speech'}) async {
+  Future<JsonMap> sendSceneTalk(String text,{String channel='nearby',String targetId='',String event='speech',String waitId='',String shownItemId='',int shownCount=1}) async {
     final result=<String,dynamic>{'message':text,'channel':channel,'target_id':targetId};
     conversations.add(result);return result;
   }
 }
 
 void main() {
+  test('Story target addresses a character without a private exploration request', () async {
+    final controller = _InputController();
+    await controller.sendPlayerInput('好的老板', exploring: false, targetId: '38', storyTargetName: '石奎');
+    expect(controller.storyInputs, ['我对石奎说：“好的老板”']);
+    expect(controller.conversations, isEmpty);
+    controller.dispose();
+  });
+  test('Saved script noise is omitted from replay and text', () {
+    final message = NovelMessage.fromJson({
+      'role': 'assistant', 'content': '沿街往东走。\n<script>so</script>',
+      'sentence_items': [{'currentSentence': '沿街往东走。'}, {'currentSentence': '<script>so</script>'}],
+    });
+    expect(message.content, '沿街往东走。');
+    expect(message.sentenceItems.single.text, message.content);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('temporary shortcut switch ignores historic and live suggested choices', () {
+  test('Only current Writer actions are accepted, never old scripted replies', () {
     final controller=_InputController();
     controller.choices=[NovelChoice.fromDynamic({'text':'跟随陆秉进入侧房'})];
     expect(controller.choices,isEmpty);
-    expect(NovelGameController.quickChoicesEnabled,isFalse);
+    controller.choices=[NovelChoice.fromDynamic({'text':'查看柜台','type':'action','source':'writer'})];
+    expect(controller.choices.single.text,'查看柜台');
     controller.dispose();
   });
 
@@ -80,13 +97,34 @@ void main() {
   test('Exploration uses nearby speech and an explicit target uses private speech', () async {
     final controller=_InputController();
     await controller.sendPlayerInput('大家好',exploring:true);
-    await controller.sendPlayerInput('我有话对你说',exploring:false,targetId:'6');
+    await controller.sendPlayerInput('我有话对你说',exploring:true,targetId:'6');
     expect(controller.conversations.map((r)=>r['channel']),['nearby','private']);
     expect(controller.conversations.last['target_id'],'6');
     expect(controller.storyInputs,isEmpty);
     controller.dispose();
   });
 
+  test('Backpack food needs no camera and updates satiety after use', () async {
+    final backend = _Backend();
+    final controller = NovelGameController(scenarioId: '1', sessionId: '1',
+        backend: backend, socket: _Socket(), bgm: _Bgm(), settings: _Settings());
+    addTearDown(controller.dispose);
+    controller.sceneMap = const NovelSceneMapData(currentSceneId: 'beach');
+    final cookie = NovelInventoryItem.fromJson({
+      'id': 'cookie', 'type': 'quest', 'consume_kind': 'eat',
+      'name': '饼干', 'quantity': 1,
+    });
+    expect(controller.sceneSpatialSnapshot, isNull);
+    expect(cookie.selfUseLabel, '食用');
+    backend.response.complete({
+      'usage_mode': 'eat', 'used_item_name': '饼干', 'survival': {'satiety': 100},
+    });
+    await controller.useOwnSupply(cookie);
+    expect(backend.last['snapshot'], {'scene_id': 'beach'});
+    expect(backend.last['item_id'], 'cookie');
+    expect(backend.last['target_id'], 'self');
+    expect(controller.survivalState['satiety'], 100);
+  });
   test('Self drink and NPC eat use real item names in activity labels', () async {
     final backend = _Backend();
     final controller = NovelGameController(scenarioId:'1',sessionId:'1',backend:backend,
@@ -110,7 +148,14 @@ void main() {
       controller.referenceInteractionItem(const NovelInventoryItem(
           id:'water-id', name:'矿泉水', quantity:1, itemType:'quest'));
       await controller.sendPlayerInput('来给你', exploring:true, targetId:target);
-      expect(backend.last['action'], 'offer');
+      if (target.isEmpty) {
+        expect(backend.last['event'], 'speech');
+        expect(backend.last['channel'], 'nearby');
+        expect(backend.last['count'], 1);
+        expect(backend.last.containsKey('action'), isFalse);
+      } else {
+        expect(backend.last['action'], 'offer');
+      }
       expect(backend.last['item_id'], 'water-id');
       expect(backend.last['target_id'], target);
       expect(controller.interactionItem, isNull);
@@ -139,6 +184,22 @@ void main() {
     await controller.sendSceneTalk('', event: 'idle');
     expect(backend.calls, 1);
     controller.dispose();
+  });
+  test('Player speech takes the next turn while local inference finishes', () async {
+    novelSceneConversation.value = {};
+    final backend = _Backend();
+    final controller = NovelGameController(scenarioId:'1',sessionId:'1',backend:backend,
+      socket:_Socket(),bgm:_Bgm(),settings:_Settings());
+    final idle = controller.sendSceneTalk('',event:'idle');
+    final speech = controller.sendPlayerInput('还疼吗？',exploring:true,targetId:'43');
+    expect(backend.calls,1);
+    backend.response.complete({'replies':[]});
+    await Future.wait([idle,speech]);
+    expect(backend.calls,2);
+    expect(backend.last['target_id'],'43');
+    expect(backend.last['message'],'还疼吗？');
+    controller.dispose();
+    novelSceneConversation.value = {};
   });
   test('Idle reply arriving after player activity never replaces the conversation', () async {
     novelSceneConversation.value={};

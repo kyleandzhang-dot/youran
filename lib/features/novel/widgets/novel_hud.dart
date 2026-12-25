@@ -141,6 +141,7 @@ class NovelTopHud extends StatelessWidget {
               children: <Widget>[
                 if (showStoryTime) ...[
                   NovelWorldClockControl(
+                    environment: asJsonMap(controller.survivalState['environment']),
                     clock: controller.storyClock,
                     paused: paused,
                     onToggle: onTogglePause,
@@ -240,6 +241,7 @@ class NovelWorldClockControl extends StatelessWidget {
   const NovelWorldClockControl({
     super.key,
     required this.clock,
+    this.environment = const {},
     required this.paused,
     required this.onToggle,
     this.stacked = false,
@@ -247,6 +249,7 @@ class NovelWorldClockControl extends StatelessWidget {
   });
 
   final NovelStoryClock clock;
+  final JsonMap environment;
   final bool paused;
   final VoidCallback? onToggle;
   final bool stacked;
@@ -268,6 +271,14 @@ class NovelWorldClockControl extends StatelessWidget {
             'midnight' => '深夜',
             _ => '',
           };
+    final degrees = environment['ambient_c'];
+    final sky = const {
+      'clear':'晴', 'cloudy':'多云', 'rain':'雨', 'heavy_rain':'大雨',
+      'thunderstorm':'雷雨', 'snow':'雪', 'blizzard':'暴雪', 'wind':'风',
+      'hot':'高温', 'fog':'雾',
+    }[environment['weather']] ?? '';
+    final place = environment['indoor'] == true ? '室内' : sky;
+    final climate = degrees is num ? '  $place ${degrees.round()}°C' : '';
     final interactive = onToggle != null;
     final action = paused ? '继续探索' : '暂停探索';
     final color = paused ? const Color(0xFFFFDB94) : const Color(0xF5FFFFFF);
@@ -275,7 +286,7 @@ class NovelWorldClockControl extends StatelessWidget {
     const duration = Duration(milliseconds: 180);
     return Semantics(
       button: interactive,
-      label: '故事时间 $day $time${interactive ? "，$action" : ""}',
+      label: '故事时间 $day $time$climate${interactive ? "，$action" : ""}',
       onTap: onToggle,
       excludeSemantics: true,
       child: MouseRegion(
@@ -296,7 +307,7 @@ class NovelWorldClockControl extends StatelessWidget {
                   fontFeatures: const [FontFeature.tabularFigures()], shadows: shadow,
                 ),
                 child: Text(
-                  time.isEmpty ? day : stacked ? '$day\n$time' : '$day  ·  $time',
+                  time.isEmpty ? '$day$climate' : stacked ? '$day$climate\n$time' : '$day  ·  $time$climate',
                   textAlign: TextAlign.right,
                 ),
               ),
@@ -319,13 +330,25 @@ class NovelWorldClockControl extends StatelessWidget {
   }
 }
 
-/// Small optional steps belong below the existing main objective.
+typedef NovelQuickItemActions = ({
+  bool enabled,
+  ValueChanged<NovelInventoryItem> onSelected,
+  ValueChanged<bool> onDragging,
+});
+
 class NovelQuickItemBar extends StatelessWidget {
-  static bool accepts(NovelInventoryItem item) => item.canReference && item.id.isNotEmpty;
+  static const double tileHeight = 56;
+  static const double spacing = 5;
+  static double pocketHeight(int rows) => rows * tileHeight + (rows - 1) * spacing;
+
+  static bool accepts(NovelInventoryItem item) => item.canPlaceInScene && item.id.isNotEmpty;
 
   const NovelQuickItemBar({super.key, required this.items, required this.selectedId,
     required this.onSelected, required this.onDragging, this.enabled = true,
-    this.axis = Axis.horizontal});
+    this.axis = Axis.horizontal, this.pocket = false, this.columns = 3, this.selectedIds = const {}});
+  final Set<String> selectedIds;
+  final bool pocket;
+  final int columns;
   final List<NovelInventoryItem> items;
   final String selectedId;
   final bool enabled;
@@ -339,25 +362,20 @@ class NovelQuickItemBar extends StatelessWidget {
     if (physical.isEmpty) return const SizedBox.shrink();
     const itemShadows = [Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(0, 1))];
     return SizedBox(
-      height: axis == Axis.vertical ? 386 : 78,
+      height: pocket ? pocketHeight(3) : axis == Axis.vertical ? 386 : 78,
       child: LayoutBuilder(builder: (context, constraints) {
         final width = constraints.hasBoundedWidth ? constraints.maxWidth : 408.0;
         final gap = axis == Axis.vertical ? 6.0 : width < 300 ? 10.0 : 12.0;
         final slotWidth = axis == Axis.vertical
             ? math.min(56.0, width)
             : math.max(20.0, (width - gap * 5) / 6);
-        return ListView.separated(
-          padding: EdgeInsets.zero,
-          scrollDirection: axis,
-          itemCount: physical.length,
-          separatorBuilder: (_, __) => SizedBox(
-            width: axis == Axis.horizontal ? gap : 0,
-            height: axis == Axis.vertical ? gap : 0),
-          itemBuilder: (context, index) {
+        Widget buildSlot(BuildContext context, int index) {
             final item = physical[index];
-            final selected = item.id == selectedId;
+            final selected = item.id == selectedId || selectedIds.contains(item.id);
             final name = inventoryTextOnly(item.inventoryDisplayName, fallback: '未命名物品');
-            final tile = SizedBox(
+            final tile = pocket ? _PocketItem(
+              item: item, name: name, selected: selected,
+            ) : SizedBox(
               width: slotWidth,
               child: Column(children: [
                 AnimatedContainer(
@@ -387,7 +405,8 @@ class NovelQuickItemBar extends StatelessWidget {
             final selectable = GestureDetector(onTap: enabled ? () => onSelected(item) : null, child: tile);
             return Builder(builder:(slotContext) => Tooltip(message: '$name：点击引用，拖给角色、地面或输入框',
               child: Draggable<NovelInventoryItem>(data: item,
-                affinity: axis == Axis.vertical ? Axis.horizontal : Axis.vertical,
+                affinity: pocket && constraints.maxHeight >= pocketHeight((physical.length + columns - 1) ~/ columns)
+                    ? null : axis == Axis.vertical ? Axis.horizontal : Axis.vertical,
                 maxSimultaneousDrags: enabled ? 1 : 0, rootOverlay: true,
                 dragAnchorStrategy: pointerDragAnchorStrategy,
                 onDragStarted: () {
@@ -407,9 +426,73 @@ class NovelQuickItemBar extends StatelessWidget {
                   child: Material(color: Colors.transparent, child: SizedBox(width: 48, height: 48,
                     child: Center(child: NovelQuickItemIcon(item: item))))),
                 childWhenDragging: Opacity(opacity: .3, child: selectable), child: selectable)));
-          },
+        }
+        if (pocket) {
+          return GridView.builder(
+            padding: EdgeInsets.zero,
+            primary: false,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns, mainAxisExtent: tileHeight,
+              mainAxisSpacing: spacing, crossAxisSpacing: spacing,
+            ),
+            itemCount: physical.length,
+            itemBuilder: buildSlot,
+          );
+        }
+        return ListView.separated(
+          padding: EdgeInsets.zero,
+          scrollDirection: axis,
+          itemCount: physical.length,
+          separatorBuilder: (_, __) => SizedBox(
+            width: axis == Axis.horizontal ? gap : 0,
+            height: axis == Axis.vertical ? gap : 0),
+          itemBuilder: buildSlot,
         );
       }),
+    );
+  }
+}
+
+class _PocketItem extends StatelessWidget {
+  const _PocketItem({required this.item, required this.name, required this.selected});
+  final NovelInventoryItem item;
+  final String name;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    const ink = Color(0xFF26332D);
+    return Semantics(
+      selected: selected,
+      child: AnimatedContainer(
+        key: ValueKey('pocket-item-${item.id}'),
+        duration: const Duration(milliseconds: 130),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF3F5F4),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        foregroundDecoration: BoxDecoration(
+          border: Border.all(width: 2, color: selected ? NovelPalette.accent : Colors.transparent),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Stack(children: [
+          Positioned.fill(
+            top: 4, bottom: 19,
+            child: Center(child: SizedBox.square(dimension: 28,
+                child: FittedBox(child: NovelQuickItemIcon(item: item)))),
+          ),
+          Positioned(left: 2, right: 2, bottom: 4,
+            child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 10, height: 1.15, fontWeight: FontWeight.w500, color: ink))),
+          if (item.quantity > 1)
+            Positioned(right: 4, top: 3, child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 44),
+              child: FittedBox(fit: BoxFit.scaleDown, child: Text('${item.quantity}',
+                style: const TextStyle(fontSize: 10, height: 1.1,
+                    color: Color(0xFF526258), fontWeight: FontWeight.w600))))),
+        ]),
+      ),
     );
   }
 }
@@ -436,22 +519,23 @@ class NovelQuickItemIcon extends StatelessWidget {
 
 class NovelItemPlacementTarget extends StatelessWidget {
   const NovelItemPlacementTarget({super.key,required this.child,required this.canPlace,
-    required this.onPlaced,this.enabled=true});
+    required this.onPlaced,this.onInvalid,this.enabled=true});
+  final VoidCallback? onInvalid;
   final Widget child;
   final bool enabled;
   final bool Function(Offset) canPlace;
   final void Function(NovelInventoryItem,Offset) onPlaced;
-  bool _valid(DragTargetDetails<NovelInventoryItem> d) => enabled && d.data.canReference && canPlace(d.offset);
+  bool _valid(DragTargetDetails<NovelInventoryItem> d) => enabled && d.data.canPlaceInScene && canPlace(d.offset);
   @override
   Widget build(BuildContext context) => DragTarget<NovelInventoryItem>(
     // Keep tracking the pointer inside the scene, even across invalid terrain.
     onWillAcceptWithDetails:(d) {
       novelSetItemDropValidity(_valid(d));
-      return enabled && d.data.canReference;
+      return enabled && d.data.canPlaceInScene;
     },
     onMove:(d) => novelSetItemDropValidity(_valid(d)),
     onLeave:(_) => novelSetItemDropValidity(false),
-    onAcceptWithDetails:(d) { if (_valid(d)) onPlaced(d.data,d.offset); },
+    onAcceptWithDetails:(d) { if (_valid(d)) { onPlaced(d.data,d.offset); } else { onInvalid?.call(); } },
     builder:(_,__,___) => child,
   );
 }
@@ -464,7 +548,7 @@ class NovelItemReferenceTarget extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DragTarget<NovelInventoryItem>(
     onWillAcceptWithDetails:(d) {
-      final valid=enabled && d.data.canReference;
+      final valid=enabled && d.data.canPlaceInScene;
       novelSetItemDropValidity(valid);
       return valid;
     },
@@ -522,12 +606,18 @@ class NovelItemCancelTarget extends StatelessWidget {
     onWillAcceptWithDetails:(_) { novelSetItemDropValidity(false); return true; },
     onMove:(_) => novelSetItemDropValidity(false),
     onAcceptWithDetails:(_) {},
-    builder:(context,candidates,rejected) => AnimatedContainer(duration:const Duration(milliseconds:120),
-      width:80,height:80,decoration:BoxDecoration(shape:BoxShape.circle,
-        color:candidates.isEmpty ? const Color(0xB3373B42) : const Color(0xE6B83C43),
-        border:Border.all(color:Colors.white54)),
-      child:const Column(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.close,color:Colors.white),
-        Text('取消',style:TextStyle(color:Colors.white,fontSize:12))])),
+    builder: (context, candidates, rejected) => AnimatedContainer(
+      duration: const Duration(milliseconds: 100),
+      alignment: Alignment.center,
+      constraints: const BoxConstraints(minWidth: 120, minHeight: 56),
+      decoration: BoxDecoration(
+        color: candidates.isEmpty ? const Color(0xEDF7FAF8) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 10)],
+      ),
+      child: Text(candidates.isEmpty ? '拖回取消' : '松开取消',
+          style: const TextStyle(color: Color(0xFF486557), fontSize: 13, fontWeight: FontWeight.w600)),
+    ),
   );
 }
 
@@ -555,21 +645,24 @@ class NovelSubtaskHud extends StatelessWidget {
   final List<JsonMap> tasks;
 
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: math.min(340, MediaQuery.sizeOf(context).width * .5)),
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: NovelViewportMetrics.of(context).compactChrome ? 28 : 35,
-          top: 3,
-        ),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
-          children: [for (final task in tasks)
-            _NovelSubtaskRow(key: ValueKey(task['id']), task: task)],
+  Widget build(BuildContext context) {
+    final active = tasks.where((row) => row['status'] != 'completed').take(2).toSet();
+    return IgnorePointer(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: math.min(340, MediaQuery.sizeOf(context).width * .5)),
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: NovelViewportMetrics.of(context).compactChrome ? 28 : 35,
+            top: 3,
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+            children: [for (final task in tasks.where((t) => t['status'] == 'completed' || active.contains(t)))
+              _NovelSubtaskRow(key: ValueKey(task['id']), task: task)],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _NovelSubtaskRow extends StatefulWidget {
@@ -629,7 +722,7 @@ class _NovelSubtaskRowState extends State<_NovelSubtaskRow> {
       child: Padding(
         padding: const EdgeInsets.only(bottom: 5),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Flexible(child: Text(stringValue(widget.task['title']), maxLines: 2,
+          Flexible(child: Text(stringValue(widget.task['title']), maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
               color: _completed ? const Color(0xFFA9EAB9) : Colors.white.withValues(alpha: .92),
@@ -695,11 +788,11 @@ class _NovelGoalHudState extends State<NovelGoalHud> {
 
     final next = widget.text.trim();
     if (_status == 'normal' && next != _displayText) {
-      unawaited(_swapGoal(next));
+      unawaited(_swapGoal());
     }
   }
 
-  Future<void> _swapGoal(String next) async {
+  Future<void> _swapGoal() async {
     final token = ++_animationToken;
 
     if (_displayText.isNotEmpty) {
@@ -711,6 +804,7 @@ class _NovelGoalHudState extends State<NovelGoalHud> {
       if (!mounted || token != _animationToken) return;
     }
 
+    final next = widget.text.trim();
     setState(() {
       _status = 'normal';
       _displayText = next;
@@ -855,7 +949,7 @@ class _NovelGoalHudState extends State<NovelGoalHud> {
                       Flexible(
                         child: Text(
                           _displayText + (widget.onTap != null && !completed && !failed ? '  ⓘ' : ''),
-                          maxLines: compact ? 3 : 2,
+                          maxLines: 1,
                           softWrap: true,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.left,
@@ -1110,19 +1204,21 @@ class _ConditionAvatar extends StatelessWidget {
     Widget artwork = NovelArtwork(
       url: artworkUrl,
       assetCandidates: <String>[fallbackAsset],
-      fit: BoxFit.cover,
-      // Portrait fallback is anchored to the very top. The extra zoom below
-      // intentionally prioritizes the face and upper torso inside the tiny HUD slot.
+      fit: showingPortrait ? BoxFit.fitHeight : BoxFit.contain,
       alignment: showingPortrait ? Alignment.topCenter : Alignment.center,
       fallbackText: '',
       filterQuality: showingPortrait ? FilterQuality.high : FilterQuality.medium,
     );
 
     if (showingPortrait) {
-      artwork = Transform.scale(
-        scale: 2.5,
-        alignment: Alignment.topCenter,
-        child: artwork,
+      // Frame the top quarter by body height, independent of sleeve width.
+      artwork = Padding(
+        padding: EdgeInsets.only(top: size * .075),
+        child: FractionallySizedBox(
+          heightFactor: 4.45,
+          alignment: Alignment.topCenter,
+          child: artwork,
+        ),
       );
     }
 
@@ -1956,25 +2052,36 @@ class NovelSurvivalIndicators extends StatelessWidget {
     final hunger = double.tryParse('${state['hunger']}') ?? 0;
     final satiety = (double.tryParse('${state['satiety']}') ?? 100-hunger).clamp(0,100);
     final water = (double.tryParse('${state['hydration']}') ?? 100).clamp(0,100);
-    final body = double.tryParse('${state['body_temperature_c']}') ?? 37;
+    final energy = (double.tryParse('${state['energy']}') ?? 100).clamp(0,100);
+    final thermal = state['thermal_state'];
+    final effect = const {
+      '寒冷':'饱食消耗 +25%', '严寒':'饱食消耗 +50% · 掉血',
+      '炎热':'水分消耗 +30%', '酷热':'水分消耗 +60% · 掉血',
+    }[thermal];
+    final cap = (double.tryParse('${state['stamina_cap']}') ?? 100).clamp(0,100);
     final stamina = (double.tryParse('${state['stamina']}') ?? 100).clamp(0,100);
     final style = TextStyle(color:Colors.white.withOpacity(.95),fontSize:compact ? 9.5 : 10.5,
       height:1.1,fontWeight:FontWeight.w800,shadows:const [Shadow(color:Colors.black87,blurRadius:4)]);
     Widget line(String name,String value,{bool warning=false}) => Text('$name ${ready ? value : '—'}',
       style:style.copyWith(color:warning ? const Color(0xFFFFBD72) : null));
-    // Two columns keep four readable labels within the existing top bar height.
+
     return FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Row(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
       Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Tooltip(message:'饱食低于20每游戏小时扣2点体力，归零后每小时扣5点',child:line('饱食','${satiety.round()}%',warning:ready&&satiety<20)),
+        Tooltip(message:'基础每天消耗70% 饱食低于20%每小时扣2点健康 归零扣5点',child:line('饱食','${satiety.round()}%',warning:ready&&satiety<20)),
         const SizedBox(height:3),
-        Tooltip(message:'水分低于20每游戏小时扣3点体力，归零后每小时扣10点',child:line('水分','${water.round()}%',warning:ready&&water<20)),
+        Tooltip(message:'基础每小时消耗10% 水分低于20%每小时扣3点健康 归零扣10点',child:line('水分','${water.round()}%',warning:ready&&water<20)),
       ]),
       const SizedBox(width:8),
       Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        line('体温','${body.toStringAsFixed(1)}°C',warning:ready&&(body<35.5||body>38)),
-        const SizedBox(height:3),
-        Tooltip(message:'体力不足会降低速度。每游戏小时行走消耗6点，休息恢复10点，睡眠恢复15点。饥渴时恢复降至四分之一，断粮或断水时停止恢复',child:line('体力','${stamina.ceil()}%',warning:ready&&stamina<20)),
+        if (effect != null) ...[
+          Tooltip(message:'$thermal · $effect',child:line('$thermal',effect,warning:true)),
+          const SizedBox(height:3),
+        ],
+        Tooltip(message:'场景行动会降低今日体力上限，休息只能恢复到上限，睡醒后恢复至100。体力不足会减速',child:line('体力',cap<100?'${stamina.ceil()}/${cap.ceil()}':'${stamina.ceil()}%',warning:ready&&stamina<20)),
       ]),
+      const SizedBox(width:8),
+      Tooltip(message:'清醒24小时耗尽精力 归零每小时扣2点健康 睡眠7小时恢复全部精力',
+          child:line('精力','${energy.ceil()}%',warning:ready&&energy<20)),
     ]));
   }
 }

@@ -3,6 +3,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_scene_character_motion.dart';
 
 void main() {
+  testWidgets('细像素立绘保留脚底锚点、比例和透明轮廓', (tester) async {
+    await tester.runAsync(() async {
+      final r = ui.PictureRecorder();
+      ui.Canvas(r).drawRect(const ui.Rect.fromLTWH(0, 0, 108, 220),
+          ui.Paint()..color = const ui.Color(0xffca8747));
+      final picture = r.endRecording();
+      final source = await trimNovelSceneCharacterPadding(await picture.toImage(110, 222));
+      picture.dispose();
+      final anchor = novelSceneCharacterFootAnchor(source);
+      final sprite = await finePixelCharacter(source);
+      expect(sprite.height, 168);
+      expect(sprite.width, 83);
+      expect(novelSceneCharacterFootAnchor(sprite), anchor);
+      final bytes = (await sprite.toByteData())!;
+      expect(bytes.getUint8(3), 255);
+      expect(bytes.getUint8(bytes.lengthInBytes - 1), 0);
+      sprite.dispose();
+    });
+  });
+
   testWidgets('Matte cleanup preserves opaque skin and the alpha silhouette', (tester) async {
     await tester.runAsync(() async {
       final r = ui.PictureRecorder();

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui';
+import 'dart:math' as math;
 import 'novel_scene_motion.dart';
+import 'novel_models.dart';
 
 const stageAnchors = <String, Offset>{
   'host': Offset(.5, .36),
@@ -35,6 +37,37 @@ String readyArrivalEvent(
 
 enum StageAction { face, approach, away, withdraw }
 
+/// Keep the original text and its pauses. Only split at natural clause breaks.
+List<String> stagePhrases(String text, {int limit = 28}) {
+  final pages = <String>[];
+  var pending = '';
+  for (final clause in text.split(RegExp(r'(?<=[，,。！？!?；;\n])'))) {
+    if (clause.trim().isEmpty) continue;
+    if (pending.isNotEmpty &&
+        (pending + clause).runes.length > limit &&
+        clause.runes.length > 5) {
+      pages.add(pending.trim());
+      pending = '';
+    }
+    pending += clause;
+    if (pending.runes.length >= 10 && RegExp(r'[。！？!?\n]$').hasMatch(clause)) {
+      pages.add(pending.trim());
+      pending = '';
+    }
+  }
+  if (pending.trim().isNotEmpty) pages.add(pending.trim());
+  return pages;
+}
+
+int stageTypingSpeed(int cps) => cps <= 0 ? 0 : (cps * .4).round().clamp(9, 22);
+
+/// Keep the source for speech and memory. Preserve numeric punctuation.
+String stageSubtitle(String raw) => raw
+    .replaceAll(RegExp(r'[“”‘’「」『』《》【】"（）()]'), '')
+    .replaceAll(RegExp(r'[，、；：…—。！？!?;]+|(?<!\d)[.,:]|[.,:](?!\d)'), ' ')
+    .replaceAll(RegExp(r'[ \t]+'), ' ')
+    .trim();
+
 /// A live turn only. Never reconstruct movement from saved prose on reload.
 class NovelStagePlan {
   NovelStagePlan._(
@@ -44,7 +77,6 @@ class NovelStagePlan {
     this.actors,
     this.step,
     this.beats,
-    this.replies,
     this.targets,
     this.cast, {
     this.speaker = '',
@@ -64,7 +96,6 @@ class NovelStagePlan {
       actors,
       step,
       beats,
-      replies,
       targets,
       cast,
       speaker: id,
@@ -76,7 +107,6 @@ class NovelStagePlan {
     return id == speaker ? targets[id] ?? 'player' : speaker;
   }
 
-  final List<String> replies;
   final int step;
   final List<(String, NovelStagePlan)> beats;
   bool controls(String id) => cast.contains(id) || actors.containsKey(id);
@@ -108,6 +138,70 @@ class NovelStagePlan {
   final String scene;
   final double scale;
   final Map<String, StageAction> actors;
+
+  static NovelStagePlan? opening({
+    required String scene,
+    required String turn,
+    required List<NovelSentence> lines,
+    required Iterable<NovelCharacter> people,
+    required int index,
+    required int furthest,
+    List<dynamic> beats = const [],
+  }) {
+    if (scene.isEmpty || turn.isEmpty || index < 0 || index >= lines.length)
+      return null;
+    final speakers = <String>[];
+    final cast = <String>{};
+    for (final line in lines) {
+      final person = line.isNarration || line.isProtagonist
+          ? null
+          : people
+                .where(
+                  (c) =>
+                      !c.isMain &&
+                      c.id.isNotEmpty &&
+                      (line.characterId.isNotEmpty
+                          ? c.id == line.characterId
+                          : line.speakerName.isNotEmpty &&
+                                c.matchesName(line.speakerName)),
+                )
+                .firstOrNull;
+      speakers.add(person?.id ?? '');
+      if (person != null) cast.add(person.id);
+    }
+    if (cast.isEmpty) return null;
+    final speaker = speakers[index];
+    final firstEntry = speaker.isNotEmpty && speakers.indexOf(speaker) == index;
+    final beat = index < beats.length ? beats[index] : null;
+    final cue = beat is Map && beat['speaker'] == lines[index].speakerName
+        ? beat
+        : const {};
+    final address = cue['address'];
+    final target = people
+        .where(
+          (p) => p.name == address && p.id != speaker && cast.contains(p.id),
+        )
+        .firstOrNull
+        ?.id;
+    final movement = StageAction.values
+        .where((a) => a.name == cue['movement'])
+        .firstOrNull;
+    final approach = firstEntry && speaker != cast.first;
+    final action = index < furthest
+        ? StageAction.face
+        : movement ?? (approach ? StageAction.approach : StageAction.face);
+    return NovelStagePlan._(
+      turn,
+      scene,
+      speaker.isEmpty ? 1 : 1.08,
+      {if (speaker.isNotEmpty) speaker: action},
+      index + 1,
+      const [],
+      {if (speaker.isNotEmpty && target != null) speaker: target},
+      Set.unmodifiable(cast),
+      speaker: speaker,
+    );
+  }
 
   static NovelStagePlan? parse(Object? raw, String turn, String scene) =>
       _frame(raw, turn, scene, 0);
@@ -184,7 +278,6 @@ class NovelStagePlan {
         if (frame != null) beats.add((anchor, frame));
       }
     }
-    final replies = raw['replies'];
     return NovelStagePlan._(
       turn,
       scene,
@@ -192,12 +285,6 @@ class NovelStagePlan {
       Map.unmodifiable(actors),
       step,
       List.unmodifiable(beats),
-      step == 0 &&
-              replies is List &&
-              replies.length == 2 &&
-              replies.every((r) => r is String && r.trim().isNotEmpty)
-          ? List<String>.unmodifiable(replies)
-          : const <String>[],
       Map.unmodifiable(targets),
       cast,
     );
@@ -240,12 +327,36 @@ class NovelStageSession {
   int _epoch = 0;
 
   int get epoch => _epoch;
-  bool get active => _timeout != null;
+  Duration _remaining = Duration.zero;
+  final Stopwatch _elapsed = Stopwatch();
+  void Function()? _onTimeout;
+  bool _paused = false;
+  bool get active => _onTimeout != null;
+
+  void setPaused(bool paused) {
+    if (_paused == paused) return;
+    _paused = paused;
+    if (!active) return;
+    if (paused) {
+      _timeout?.cancel();
+      _elapsed.stop();
+      _remaining -= _elapsed.elapsed;
+    } else {
+      _runTimer();
+    }
+  }
+
+  void _runTimer() {
+    _elapsed..reset()..start();
+    _timeout = Timer(_remaining, () {
+      final callback = _onTimeout;
+      _onTimeout = null;
+      _elapsed.stop();
+      callback?.call();
+    });
+  }
 
   int _step = 0;
-
-  List<String> repliesFor(String turn, String scene) =>
-      _plan?.turn == turn && _plan?.scene == scene ? _plan!.replies : const [];
 
   NovelStagePlan? forTurn(String turn, String scene, {String? readText}) {
     final plan = _plan;
@@ -262,16 +373,17 @@ class NovelStageSession {
   void start(NovelStagePlan plan, void Function() onTimeout) {
     clear();
     _plan = plan;
-    _timeout = Timer(const Duration(seconds: 45), () {
-      _timeout = null;
-      onTimeout();
-    });
+    _remaining = const Duration(seconds: 45);
+    _onTimeout = onTimeout;
+    if (!_paused) _runTimer();
   }
 
   void clear() {
     _epoch++;
     _timeout?.cancel();
     _timeout = null;
+    _onTimeout = null;
+    _elapsed.stop();
     _step = 0;
     _plan = null;
   }
@@ -294,6 +406,68 @@ class StageControl {
   }
 }
 
+/// Painted streets use upright portraits. Depth separates feet, but it does
+/// little to separate faces, so reserve horizontal space in projected units.
+class StreetStage {
+  StreetStage({required double streetPixels, required int columns})
+    : gap = math.max(
+        1.35,
+        portraitHeight *
+            math.cos(math.pi / 6) *
+            .65 *
+            columns /
+            math.max(1, streetPixels / 4 - 12),
+      );
+
+  // Same scale and playable width as displayStreet and playWidth in bridge.js.
+  static const portraitHeight = 8.9 * 1.05 * 1.38 * 3.1;
+  final double gap;
+
+  Offset? slot(
+    int index,
+    Offset player,
+    Iterable<Offset> occupied,
+    bool Function(Offset) canStand,
+  ) {
+    final taken = occupied.toList();
+    for (final step in [1.24, 1.01]) {
+      for (var i = 0; i < taken.length + 3; i++) {
+        final side = (index + i).isEven ? 1 : -1;
+        final rank = i ~/ 2 + 1;
+        final x = player.dx + side * rank * step * gap;
+        if (taken.any((p) => (p.dx - x).abs() < gap)) continue;
+        for (final dy in [rank.isOdd ? -1.0 : 1.5, 0.0, -2.0, 2.0]) {
+          final point = Offset(x, player.dy + dy);
+          if (canStand(point)) return point;
+        }
+      }
+    }
+    return null;
+  }
+
+  Offset? destination(
+    StageAction action,
+    Offset start,
+    Offset target,
+    Iterable<Offset> occupied,
+  ) {
+    if (action != StageAction.approach && action != StageAction.withdraw)
+      return null;
+    final toward = (target.dx - start.dx).sign;
+    if (toward == 0) return null;
+    final direction = action == StageAction.approach ? toward : -toward;
+    var travel = action == StageAction.approach
+        ? (target.dx - start.dx).abs() - gap
+        : gap * .45;
+    for (final other in occupied) {
+      final ahead = (other.dx - start.dx) * direction;
+      if (ahead >= 0) travel = math.min(travel, ahead - gap);
+    }
+    if (travel < .1) return null;
+    return start.translate(direction * travel, 0);
+  }
+}
+
 /// Local blocking shares map collision checks but never emits an arrival event.
 class StageMovement {
   final String turn;
@@ -313,9 +487,27 @@ class StageMovement {
     this.target = 'player',
     Iterable<Offset> occupied = const [],
     double spacing = 1.35,
+    StreetStage? street,
   }) {
     final delta = start - player;
     if (busy || delta.distance < .01) return;
+    if (street != null) {
+      final goal = street.destination(action, start, player, occupied);
+      if (goal == null) return;
+      path.addAll(
+        novelSceneFindPath(
+          start,
+          goal,
+          width: width,
+          height: height,
+          canStand: (p) =>
+              canStand(p) &&
+              (p.dx - start.dx) * (p.dx - goal.dx) <= .03 &&
+              (p.dy - start.dy).abs() <= 1.5,
+        ),
+      );
+      return;
+    }
     final direction = delta / delta.distance;
     final destination = switch (action) {
       StageAction.approach when delta.distance > spacing + .15 =>

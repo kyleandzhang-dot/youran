@@ -28,6 +28,17 @@ class MessageApi {
     return ApiClient.instance.get('/novel/goal/$sessionId');
   }
 
+  static Future<void> chooseNovelEvent(
+    String sessionId,
+    String action,
+    String value,
+  ) async {
+    await ApiClient.instance.post(
+      '/novel/goal/$sessionId',
+      body: {'action': action, 'value': value},
+    );
+  }
+
   /// Vue: deleteMessage(messageId)
   static Future<void> deleteMessage(String messageId) async {
     await ApiClient.instance.delete('/messages/$messageId');

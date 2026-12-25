@@ -362,7 +362,12 @@ class NovelTextParser {
   }) {
     if (message == null) return const <NovelSentence>[];
     if (message.sentenceItems.isNotEmpty) {
-      if (message.customAttributes['is_prologue'] == true) return message.sentenceItems;
+      if (message.customAttributes['is_prologue'] == true) {
+        return [
+          for (final (index, line) in message.sentenceItems.indexed)
+            line.copyWith(sourceItemIndices: [index]),
+        ];
+      }
       final pages = _paginateStructuredSentences(message.sentenceItems);
       return isGenerating ? pages : _pairReaderParagraphs(pages, storyboardShots);
     }

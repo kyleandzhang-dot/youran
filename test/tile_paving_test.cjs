@@ -58,3 +58,59 @@ test('arcade paving follows pitch across edit, camera changes and replacement', 
   tile.edit(true);ctx.loadGround('replacement');
   tile.edit(false);assert.equal(repeat(),1);
 });
+
+test('painted beach uses source pixels for actor limits and collision', () => {
+  const source = fs.readFileSync('assets/tile/bridge.js','utf8');
+  const page = fs.readFileSync('assets/tile/index.html','utf8');
+  const ctx = {window:{paintedStreet:true},clamp:(v,l,h)=>Math.max(l,Math.min(h,v))};
+  vm.runInNewContext(source.slice(source.indexOf('const streetPixelsPerUnit='),source.indexOf('let terrainHalfWidth;')),ctx);
+  vm.runInNewContext(page.slice(page.indexOf('function blocked(x,z)'),page.indexOf(' if(wild?.landscape&&Wilderness.impassable',page.indexOf('function blocked(x,z)')))+'}',ctx);
+  ctx.window.plateWalkRange = ctx.plateWalkBounds({walk_band_px:[532,600]},724);
+  assert.equal(ctx.limitPlateZ(-99,-20,43),-17);
+  assert.equal(ctx.limitPlateZ(99,-20,43),17);
+  for(const z of [-17,0,17])assert.equal(ctx.blocked(0,z),false);
+  for(const z of [-18,18])assert.equal(ctx.blocked(0,z),true);
+  ctx.window.plateWalkRange=ctx.plateWalkBounds({},724);
+  assert.equal(ctx.blocked(0,43),false);
+  assert.equal(ctx.blocked(0,45),true);
+});
+
+test('depth mask uses the same beach pixels for walking, spawning and NPCs', () => {
+  const src=fs.readFileSync('assets/tile/bridge.js','utf8');
+  const page=fs.readFileSync('assets/tile/index.html','utf8');
+  const ctx={window:{paintedStreet:true}};
+  vm.runInNewContext(src.slice(src.indexOf('const streetPixelsPerUnit='),src.indexOf('let terrainHalfWidth;')),ctx);
+  vm.runInNewContext(page.slice(page.indexOf('function blocked(x,z)'),page.indexOf(' if(wild?.landscape&&Wilderness.impassable',page.indexOf('function blocked(x,z)')))+'}',ctx);
+  const rows=Array.from({length:112},(_,j)=>j>=40 && j<60?'1'.repeat(248):'0'.repeat(248));
+  rows[45]='0'.repeat(124)+'1'.repeat(124);
+  const street={width:1536,painted_ground:true,walk_mask:{version:1,rows}};
+  ctx.window.beachMask=ctx.beachMask(street,724);
+  assert.equal(ctx.blocked(0,0),false);
+  assert.equal(ctx.blocked(-5,-32),true);
+  assert.equal(ctx.blocked(5,-32),false);
+  assert.equal(ctx.blocked(5,20),true);
+  assert.equal(ctx.blocked(5,ctx.limitPlateZ(55,-20,43,5)),false);
+  assert.equal(ctx.beachMask({...street,segments:[{}]},724),null);
+  assert.equal(ctx.beachMask(street,544),null);
+});
+
+test('full depth plate retains the last 44px, water, and both edges', () => {
+  const src=fs.readFileSync('assets/tile/bridge.js','utf8');
+  const ctx={window:{}};
+  vm.runInNewContext(src.slice(src.indexOf('const streetPixelsPerUnit='),src.indexOf('let terrainHalfWidth;')),ctx);
+  const spans=Array.from({length:768},(_,y)=>y===400?[0,720,820,1536]:[0,1536]);
+  const street={width:1536,painted_ground:true,walk_mask:{version:2,width:1536,height:768,spans}};
+  const square=ctx.beachMask({...street,width:1280,square:true},1280);
+  assert.equal(square.allows(-96,-192),true);
+  assert.equal(square.allows(96,0),false);
+  assert.equal(square.allows(0,8),false);
+  assert.equal(square.allows(7,8),true);
+  const mask=ctx.beachMask(street,768);
+  assert.ok(mask.full);
+  assert.equal(mask.allows(0,8),false);
+  assert.equal(mask.allows(0,mask.snap(0,8)),true);
+  assert.equal(mask.allows(-192,-192),true);
+  assert.equal(mask.allows(191.99,191.99),true);
+  assert.equal(mask.allows(192,0),false);
+  assert.equal(mask.allows(0,192),false);
+});

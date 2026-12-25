@@ -3,6 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_models.dart';
 import 'package:youran_ai/features/novel/novel_widgets.dart';
 void main() {
+  testWidgets('Weather and air temperature stay beside story time', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: NovelWorldClockControl(
+      clock: NovelStoryClock(timeDescription:'12:00'), paused:false, onToggle:null,
+      environment:{'weather':'clear','ambient_c':33}, stacked:true,
+    ))));
+    expect(find.textContaining('晴 33°C'),findsOneWidget);
+    expect(find.textContaining('12:00'),findsOneWidget);
+  });
+
   test('Inventory restores server survival values', () {
     final data=NovelInventoryData.fromJson({'survival':{'hunger':24,'body_temperature_c':36.2}});
     expect(data.survivalState['hunger'],24);
@@ -12,11 +21,11 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Align(
       alignment: Alignment.topLeft,
       child: SizedBox(width:150,child: NovelSurvivalIndicators(
-        state:{'hunger':24,'body_temperature_c':36.2})),
+        state:{'hunger':24,'thermal_state':'炎热'})),
     ))));
     await tester.pumpAndSettle();
     expect(find.text('饱食 76%'),findsOneWidget);
-    expect(find.text('体温 36.2°C'),findsOneWidget);
+    expect(find.text('炎热 水分消耗 +30%'),findsOneWidget);
     expect(find.text('体力 100%'),findsOneWidget);
     expect(tester.takeException(),isNull);
   });
@@ -24,7 +33,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: NovelSurvivalIndicators(state:{})));
     await tester.pumpAndSettle();
     expect(find.text('饱食 —'),findsOneWidget);
-    expect(find.text('体温 —'),findsOneWidget);
+    expect(find.textContaining('体温'),findsNothing);
     expect(find.text('体力 —'),findsOneWidget);
     expect(find.text('水分 —'),findsOneWidget);
     expect(find.text('37.0°C'),findsNothing);

@@ -35,3 +35,29 @@ test('browser loads relative texture URLs without the native channel', async () 
   assert.equal(await textureUrl('pedestrians.webp'), 'pedestrians.webp');
   assert.deepEqual(requests, []);
 });
+
+test('sleep swap keeps both NPCs visible and ignores late loads after waking',()=>{
+  const images=[];
+  const npcSprites=new Map(['42','44'].map(id=>[id,{
+    ready:true,url:'stand',img:{style:{},replaceWith(){}},spec:{id,url:'stand'}
+  }]));
+  const context={npcSprites,document:{createElement(){
+    const img={style:{},replaceWith(){}};
+    images.push(img);
+    return img;
+  }},drawNpcs(){},removeNpcShadow(){},readyNpcs(){}};
+  vm.runInNewContext(bridge.slice(bridge.indexOf('  function syncNpcs('),
+    bridge.indexOf("  // Match Flutter's tile_portrait_height")),context);
+  const list=pose=>['42','44'].map(id=>({id,url:pose,pose}));
+  context.syncNpcs(list('sleep'));
+  context.syncNpcs(list('sleep'));
+  assert.equal(images.length,2);
+  assert.equal(npcSprites.get('42').url,'stand');
+  images[0].onload();
+  assert.equal(npcSprites.get('42').url,'sleep');
+  context.syncNpcs(list('stand'));
+  images[1].onload();
+  assert.equal(npcSprites.get('44').url,'stand');
+  images[2].onload();
+  assert.equal(npcSprites.get('42').url,'stand');
+});

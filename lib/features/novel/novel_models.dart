@@ -565,6 +565,9 @@ class NovelSentence {
   }
 }
 
+final _savedScript = RegExp(r'<script\b[^>]*>.*?(?:</script\s*>|$)|</script\s*>',
+    caseSensitive: false, dotAll: true);
+
 class NovelMessage {
   const NovelMessage({
     required this.id,
@@ -599,15 +602,21 @@ class NovelMessage {
     final sentenceRaw = json['sentence_items'] ??
         json['sentenceItems'] ??
         custom['sentence_items'];
+    final content = stringValue(json['content']);
+    final clean = role == NovelMessageRole.assistant && _savedScript.hasMatch(content);
+    final sentences = asJsonList(sentenceRaw).map(NovelSentence.fromJson);
     return NovelMessage(
       id: stringValue(json['id'] ?? json['message_id'], 'message-${DateTime.now().microsecondsSinceEpoch}'),
       role: role,
-      content: stringValue(json['content']),
+      content: clean ? content.replaceAll(_savedScript, '').trim() : content,
       characterName: stringValue(json['characterName'] ?? json['character_name']),
       timestamp: intValue(json['timestamp'], DateTime.now().millisecondsSinceEpoch),
       status: stringValue(json['status'], 'success'),
       customAttributes: custom,
-      sentenceItems: asJsonList(sentenceRaw).map(NovelSentence.fromJson).toList(),
+      sentenceItems: clean
+          ? sentences.map((s) => s.copyWith(text: s.text.replaceAll(_savedScript, '').trim()))
+              .where((s) => s.readerText.isNotEmpty).toList()
+          : sentences.toList(),
     );
   }
 
@@ -940,6 +949,8 @@ class NovelInventoryItem {
     'skill_book', 'image_card', 'cat_eye_stone', 'enhance_stone',
   }.contains(itemType.trim().toLowerCase());
 
+  bool get canPlaceInScene => canReference || (itemType == 'currency' && !isEquipped && quantity > 0);
+
   bool get canReference => isQuestItem && !isEquipped && quantity > 0;
 
   static const supplyLabels = <String, String>{
@@ -986,6 +997,8 @@ class NovelInventoryItem {
   }
 
   int get potionLevel => intValue(raw['quality'], 1).clamp(1, 10).toInt();
+
+  String get groundLabel => quantity > 1 ? '$inventoryDisplayName ×$quantity' : inventoryDisplayName;
 
   String get inventoryDisplayName => supplyKind == 'medical' || potionEffect.isEmpty
       ? name
@@ -1252,6 +1265,7 @@ class NovelSendRequest {
     this.voiceTempKey = '',
     this.source = 'web',
     this.sceneSpatialSnapshot,
+    this.storyIllustrations = false,
   });
 
   final String prompt;
@@ -1275,12 +1289,14 @@ class NovelSendRequest {
   final String voiceTempKey;
   final String source;
   final JsonMap? sceneSpatialSnapshot;
+  final bool storyIllustrations;
 
   JsonMap toJson() {
     return <String, dynamic>{
       // 严格按照 Vue src/api/chat.js 的 payload 字段。
       'message': prompt.trim(),
       if (sceneSpatialSnapshot != null) 'scene_spatial_snapshot': sceneSpatialSnapshot,
+      'story_illustrations': storyIllustrations,
       'session_id': sessionId,
       'scenario_id': scenarioId,
       'msg_type': msgType,

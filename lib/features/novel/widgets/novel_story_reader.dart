@@ -18,7 +18,9 @@ class NovelDialogPanel extends StatelessWidget {
     required this.onOpenCharacters,
     required this.onOpenJourney,
     required this.onRevert,
+    this.onStageFinished,
     this.onOpenPortrait,
+    this.stageScreen,
     this.illustratedReading = true,
     this.targetActorName = '',
     this.targetActorAvatarUrl = '',
@@ -28,6 +30,7 @@ class NovelDialogPanel extends StatelessWidget {
     this.active = true,
     this.bottomReservedHeight = 0,
     this.isExploring = false,
+    this.quickItems,
   });
 
   final NovelGameController controller;
@@ -41,8 +44,10 @@ class NovelDialogPanel extends StatelessWidget {
   final VoidCallback onOpenCharacters;
   final VoidCallback onOpenJourney;
   final VoidCallback onRevert;
+  final VoidCallback? onStageFinished;
   final VoidCallback? onOpenPortrait;
   /// Comic artwork owns the actors; the reader only overlays names and prose.
+  final StageScreen? stageScreen;
   final bool illustratedReading;
   final String targetActorName;
   final String targetActorAvatarUrl;
@@ -62,6 +67,7 @@ class NovelDialogPanel extends StatelessWidget {
   /// 玩家已拨动摇杆进入探索模式：正文、立绘、空白推进手势全部隐藏/让开，
   /// 只保留底部输入框 (_NovelDialogFooter) 常驻可用。
   final bool isExploring;
+  final NovelQuickItemActions? quickItems;
 
   @override
   Widget build(BuildContext context) {
@@ -302,6 +308,49 @@ double _novelNarrationInset(
 double _novelNarrationMaxWidth(NovelViewportMetrics viewport) =>
     viewport.shortWide ? 520 : 560;
 
+TextStyle _novelDialogueStyle(
+  NovelViewportMetrics viewport, {
+  required String? fontFamily,
+  required double fontSize,
+}) => TextStyle(
+  color: const Color(0xFF2C3135),
+  fontFamily: fontFamily,
+  fontSize: fontSize + (viewport.shortWide ? -.2 : (viewport.compactContent ? 0 : .4)),
+  height: viewport.shortWide ? 1.55 : 1.72,
+  fontWeight: FontWeight.w600,
+  letterSpacing: .35,
+  shadows: const <Shadow>[],
+);
+
+TextStyle _illustratedNarrationStyle(
+  NovelViewportMetrics viewport, {
+  required String? fontFamily,
+  required double fontSize,
+  double glow = 1,
+}) => _novelNarrationStyle(
+  viewport,
+  fontFamily: fontFamily,
+  fontSize: fontSize,
+  mixed: false,
+).copyWith(
+  shadows: <Shadow>[
+    Shadow(
+      color: Color.lerp(
+        const Color(0x8A000000),
+        const Color(0xB0000000),
+        glow,
+      )!,
+      blurRadius: 2,
+      offset: const Offset(0, 1),
+    ),
+    const Shadow(
+      color: Color(0x4D000000),
+      blurRadius: 5,
+      offset: Offset(0, 1),
+    ),
+  ],
+);
+
 TextStyle _novelNarrationStyle(
   NovelViewportMetrics viewport, {
   required String? fontFamily,
@@ -323,6 +372,7 @@ TextStyle _novelNarrationStyle(
 
 class _NovelNarrationPager {
   _NovelNarrationPager({
+    required this.stage,
     required this.width,
     required this.mixedWidth,
     required this.style,
@@ -333,6 +383,7 @@ class _NovelNarrationPager {
     required this.locale,
   });
 
+  final bool stage;
   final double width;
   final double mixedWidth;
   final TextStyle style;
@@ -344,6 +395,7 @@ class _NovelNarrationPager {
   final _cache = <(bool, String), List<String>>{};
 
   bool hasSameLayout(_NovelNarrationPager other) =>
+      stage == other.stage &&
       width == other.width &&
       mixedWidth == other.mixedWidth &&
       style == other.style &&
@@ -358,6 +410,7 @@ class _NovelNarrationPager {
     final cached = _cache[key];
     if (cached != null) return cached;
     if (_cache.length >= 256) _cache.remove(_cache.keys.first);
+    if (stage) return _cache[key] = stagePhrases(text);
     return _cache[key] = _paginate(
       text,
       mixed ? mixedWidth : width,
@@ -621,7 +674,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
   @override
   void initState() {
     super.initState();
-    _displayTextNotifier = ValueNotifier<String>('');
+    _displayTextNotifier = ValueNotifier<String>('')..addListener(_syncStageText);
     panel.textController.addListener(_handleInputTextChanged);
     _lastTextSpeedCps = panel.controller.settings.textSpeedCps;
     panel.controller.settings.addListener(_handleRevealSettingsChanged);
@@ -716,6 +769,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
     );
 
     final next = _NovelNarrationPager(
+      stage: panel.stageScreen != null,
       width: width(false),
       mixedWidth: width(true),
       style: style(false),
@@ -797,8 +851,50 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
     if (mounted) setState(() {});
   }
 
+  StageLine? _stageLine;
+  bool _pendingStageText = false;
+  void _syncStageText() {
+    if (panel.stageScreen == null || _pendingStageText) return;
+    _pendingStageText = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingStageText = false;
+      if (!mounted) return;
+      final screen = panel.stageScreen;
+      if (screen == null) return;
+      final line = _stageLine;
+      screen.readerShowsDialogue = !controller.tts.enabled;
+      screen.line.value = line == null ? null : (
+        actor: line.actor, listener: line.listener, name: line.name,
+        avatar: line.avatar, portrait: line.portrait,
+        full: line.full, visible: controller.tts.enabled ? line.full : stageSubtitle(_displayTextNotifier.value),
+        fontSize: line.fontSize, font: line.font, bottom: line.bottom,
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  String? _replayMessageKey;
+  bool get _replayingTurn => _replayMessageKey == _currentAssistantMessageKey;
+
+  void _replayTurn() {
+    if (controller.sentences.isEmpty || _swipeTransitioning) return;
+    panel.focusNode.unfocus();
+    if (controller.tts.enabled) controller.toggleTts();
+    _replayMessageKey = _currentAssistantMessageKey;
+    _restoreEntryTail = false;
+    _enterPreviousSentenceAtLastReaderPage = false;
+    _mixedPageIndex = _narrationPageIndex = 0;
+    _advancingReaderPage = true;
+    _skippedRevealIdentity = '';
+    _typingSoundVisited.clear();
+    controller.rewindReader();
+    setState(() => _syncReveal(force: true));
+  }
+
   bool get _revealInstantly =>
-      _animationsDisabled || controller.isEntryHistoryMessage || controller.settings.textSpeedCps <= 0;
+      _animationsDisabled || (!_replayingTurn &&
+      ((controller.isEntryHistoryMessage && !controller.stagingOpening) ||
+          controller.settings.textSpeedCps <= 0));
 
   bool get _mountedFromCommittedHistory {
     if (controller.isGenerating) return false;
@@ -814,7 +910,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
   }
 
   void _settleCommittedHistoryOnMount() {
-    if (!_mountedFromCommittedHistory) return;
+    if (!_mountedFromCommittedHistory || controller.stagingOpening) return;
     _revealTimer?.cancel();
     _revealTimer = null;
     _visibleLength = _fullRuneLength;
@@ -894,6 +990,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
     final next = safeLength >= _fullRuneLength
         ? _fullText
         : String.fromCharCodes(_lastFullRunes.take(safeLength));
+    // Streaming updates compare raw prefixes. Format only the rendered subtitles.
     if (_displayTextNotifier.value != next) {
       _displayTextNotifier.value = next;
     }
@@ -1158,6 +1255,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
         : null;
 
     if (force || identity != _lastIdentity) {
+      if (_replayingTurn && identity != _lastIdentity) _skippedRevealIdentity = '';
       final keepTypingSound = _typingSoundForReveal;
       _lastIdentity = identity;
       _lastFullText = full;
@@ -1273,7 +1371,12 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
       return;
     }
 
-    var delay = _storyTypingDelay(controller.settings.textSpeedCps, afterCharacter);
+    final configured = controller.settings.textSpeedCps;
+    final speed = _replayingTurn && configured <= 0 ? 36 : configured;
+    var delay = _storyTypingDelay(panel.stageScreen == null ? speed : stageTypingSpeed(speed), afterCharacter);
+    if (panel.stageScreen != null && _visibleLength == 0) {
+      delay = const Duration(milliseconds: 360);
+    }
 
     if (controller.isGenerating &&
         _visibleLength == 0 &&
@@ -1374,6 +1477,11 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
 
     if (controller.hasNext || controller.pendingFateRevert) {
       unawaited(_goNextAfterTypingStops());
+    } else if (controller.stagingOpening) {
+      controller.finishPrologue();
+    } else if (!panel.isExploring && controller.usesStoryMap &&
+        controller.choices.isEmpty && !controller.forcedBattlePending) {
+      panel.onStageFinished?.call();
     }
   }
 
@@ -1669,8 +1777,11 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
         ? controller.protagonistName
         : ((ttsSentence?.speakerName.trim().isNotEmpty ?? false) ? ttsSentence!.speakerName.trim() : '???');
     final ttsSubtitle = ttsSentence == null
-        ? '' : (ttsDialogue ? _sanitizeNovelSpokenText(ttsSentence.text)
-                            : _sanitizeNovelStreamingText(ttsSentence.readerText)).trim();
+        ? ''
+        : ttsDialogue
+            ? _novelDialogueBody(_sanitizeNovelSpokenText(ttsSentence.text),
+                ttsSpeaker, ttsSentence.isProtagonist, originalSpeakerName: ttsSentence.speakerName)
+            : _sanitizeNovelStreamingText(ttsSentence.readerText).trim();
     final sentence = controller.currentSentence;
     final controllerSpeaker = controller.currentSpeakerName.trim();
     final sentenceSpeaker = sentence?.speakerName.trim() ?? '';
@@ -1707,7 +1818,8 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
         ? activeMixedPage?.kind == _NovelMixedPageKind.dialogue
         : mode != _NovelLineMode.narration;
     final currentPortraitUrl = controller.currentPortraitUrl.trim();
-    final stageActors = !controller.usesStoryMap && !panel.illustratedReading && dialoguePageActive && currentPortraitUrl.isNotEmpty
+    final staged = panel.stageScreen != null && !panel.isExploring;
+    final stageActors = !staged && !panel.illustratedReading && !movieReading && dialoguePageActive && currentPortraitUrl.isNotEmpty
         ? <_NovelStageActorVisual>[
             _NovelStageActorVisual(
               id: character?.id.trim().isNotEmpty == true
@@ -1832,7 +1944,8 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
         final reservedBottom = keyboardActive
             ? 0.0
             : math.max(0.0, panel.bottomReservedHeight);
-        final composerBottom = keyboardActive ? keyboardInset : reservedBottom;
+        final explorationLift = panel.isExploring ? (shortViewport ? 16.0 : 24.0) : 0.0;
+        final composerBottom = keyboardActive ? keyboardInset : reservedBottom + explorationLift;
         final footerBottom = reservedBottom;
 
         final choiceDockHeight = canShowChoices
@@ -1846,13 +1959,17 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
         final dialogGap = shortViewport ? 10.0 : (compact ? 18.0 : 24.0);
         // Keep the text above the input area even while the composer is hidden.
         final readingInset = panel.isExploring ? 0.0 : viewport.readingInset;
-        final panelBottom = footerBottom + math.max(
+        // Lift the reading layer and speaker together, keeping controls fixed.
+        final textLift = panel.isExploring || keyboardActive
+            ? 0.0
+            : math.min(56.0, availableHeight * (shortViewport ? .035 : .055));
+        final panelBottom = footerBottom + textLift + math.max(
           readingInset,
           footerHeight + dialogGap,
         );
         final dialogueBottom = panelBottom + (panel.illustratedReading ? (shortWide ? 8.0 : (compact ? 12.0 : 18.0)) : 0.0);
 
-        final choiceContentBottom = footerBottom + math.max(
+        final choiceContentBottom = footerBottom + textLift + math.max(
           readingInset,
           footerHeight + choiceBottomGap + choiceDockHeight + contentChoiceGap,
         );
@@ -1863,6 +1980,38 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                 .clamp(0.0, availableHeight)
                 .toDouble();
 
+        if (staged) {
+          final spoken = movieReading ? ttsDialogue : dialoguePageActive;
+          final player = movieReading ? ttsSentence?.isProtagonist == true : isHost;
+          final id = movieReading ? ttsSentence?.characterId : sentence?.characterId;
+          final actor = !spoken ? '' : player ? 'player' :
+              (id?.isNotEmpty == true ? id! : character?.id ?? '');
+          final name = !spoken ? '' : player ? '你' :
+              movieReading ? ttsSpeaker : character?.name ?? speaker;
+          final source = movieReading ? ttsSentence : sentence;
+          final person = !spoken ? null : player ? controller.protagonist :
+              movieReading ? controller.scenario?.characters[actor] : character;
+          final line = (
+            avatar: person?.avatarUrl ?? source?.avatarUrl ?? '',
+            portrait: person?.portraitUrl ?? source?.portraitUrl ?? '',
+            actor: actor,
+            listener: actor.isEmpty ? '' : controller.currentStage?.attentionFor(actor) ?? 'player',
+            name: name,
+            full: stageSubtitle(movieReading ? ttsSubtitle : _fullText), visible: '',
+            fontSize: controller.settings.fontSize,
+            font: controller.settings.fontFamily,
+            bottom: textLift + math.max(58.0, footerHeight + (canShowChoices ? choiceDockHeight + 35 : 20)),
+          );
+          if (_stageLine != line || panel.stageScreen!.line.value == null) {
+            _stageLine = line;
+            _syncStageText();
+          }
+        } else {
+          _stageLine = null;
+        }
+        final addressed = controller.currentStage?.targets[_stageLine?.actor];
+        final listenerName = addressed == 'player' ? '你'
+            : controller.scenario?.characters[addressed]?.name;
         final sentenceReaderPageIndex = mixedPages.isNotEmpty
             ? mixedPageIndex
             : (narrationPagingActive ? narrationPageIndex : 0);
@@ -1937,8 +2086,8 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
             clipBehavior: Clip.none,
             children: <Widget>[
               Positioned(
-                left: readerTapSideInset,
-                right: readerTapSideInset,
+                left: staged ? 0 : readerTapSideInset,
+                right: staged ? 0 : readerTapSideInset,
                 top: readerTapTop,
                 bottom: readerTapBottom,
                 child: IgnorePointer(
@@ -1971,7 +2120,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                   ),
                 ),
 
-              if (mixedNarrationPageActive && !movieReading)
+              if (!staged && mixedNarrationPageActive && !movieReading)
                 Positioned(
                   left: 0,
                   right: narrationRightSafeWidth,
@@ -2013,7 +2162,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                   ),
                 ),
 
-              if (!movieReading &&
+              if (!staged && !movieReading &&
                   !isMixedSentence &&
                   mode == _NovelLineMode.narration)
                 if (canShowChoices)
@@ -2069,7 +2218,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                     left: 0,
                     right: narrationRightSafeWidth,
                     top: 0,
-                    bottom: footerBottom + math.max(
+                    bottom: footerBottom + textLift + math.max(
                       readingInset, footerHeight + (compact ? 18.0 : 24.0),
                     ),
                     child: AnimatedOpacity(
@@ -2158,6 +2307,13 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                                   '${mode.name}-${controller.currentSentenceIndex}-$speaker',
                                 ),
                                 mode: mode,
+                                storySubtitle: true,
+                                speakerPortrait: panel.illustratedReading ? currentPortraitUrl : '',
+                                stageSpeaker: staged ? _stageLine : null,
+                                listenerName: staged ? listenerName : null,
+                                advanceLabel: staged && !canShowChoices && !controller.isGenerating
+                                    ? (_revealing ? '点击显示全文' : _canMoveNextReaderPage ? '点击下一句' : '点击继续')
+                                    : null,
                                 illustratedReading: panel.illustratedReading,
                                 desktopMode: wideDialogueLayout,
                                 sentence: sentence,
@@ -2286,6 +2442,7 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                   right: 0,
                   bottom: composerBottom,
                   child: _NovelDialogFooter(
+                  quickItems: panel.quickItems,
                   controller: controller,
                   choicesAvailable: canShowChoices,
                   inputEnabled: inputEnabled,
@@ -2366,15 +2523,28 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                   duration: const Duration(milliseconds: 180),
                   child: IgnorePointer(
                     ignoring: panel.isExploring,
-                    child: _NovelTtsControls(controller: controller),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _NovelTtsControls(controller: controller),
+                        if (controller.sentences.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          _ReaderCircleButton(
+                            tooltip: '从第一页回放',
+                            icon: Icons.replay_rounded,
+                            onTap: _replayTurn,
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-              if (movieReading)
+              if (movieReading && !staged)
                 Positioned(
                   left: compact ? 16 : 30,
                   right: compact ? 16 : 30,
-                  bottom: math.max(
+                  bottom: textLift + math.max(
                     math.max(readingInset, compact ? 20.0 : 30.0),
                     MediaQuery.paddingOf(context).bottom +
                         (compact ? 16.0 : 24.0),
@@ -2403,57 +2573,62 @@ class _NovelDialogPanelState extends State<_NovelDialogPanelBody>
                               child: child,
                             ),
                           ),
-                          child: Container(
+                          child: _IllustratedSpeaker(
+                            url: ttsDialogue && panel.illustratedReading
+                                ? controller.portraitForSentence(ttsSentence) : '',
+                            isHost: ttsSentence?.isProtagonist == true,
                             key: ValueKey<String>(
                               'tts-subtitle-${ttsItemIndex ?? -1}-$ttsSubtitle',
                             ),
-                            decoration: ttsDialogue ? BoxDecoration(
-                              color: const Color(0xFFF8F9FA),
-                              borderRadius: BorderRadius.circular(24),
-                              boxShadow: const [BoxShadow(color:Color(0x33000000),blurRadius:14)],
-                            ) : null,
-                            width: double.infinity,
-                            padding: EdgeInsets.symmetric(
-                              horizontal: compact ? 18 : 34,
-                              vertical: compact ? 12 : 18,
-                            ),
-                            child: Column(mainAxisSize: MainAxisSize.min, children: [
-                              if (ttsDialogue) Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: Text(ttsSpeaker, key: const ValueKey('novel-tts-speaker'),
-                                  style: const TextStyle(color:Color(0xFF343A40),fontWeight:FontWeight.w800)),
+                            child: Container(
+                              decoration: ttsDialogue ? BoxDecoration(
+                                color: const Color(0xFFF8F9FA),
+                                borderRadius: BorderRadius.circular(24),
+                                boxShadow: const [BoxShadow(color:Color(0x33000000),blurRadius:14)],
+                              ) : null,
+                              width: double.infinity,
+                              padding: EdgeInsets.symmetric(
+                                horizontal: compact ? 18 : 34,
+                                vertical: compact ? 12 : 18,
                               ),
-                              Text(
+                              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                                if (ttsDialogue) Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Text(ttsSpeaker, key: const ValueKey('novel-tts-speaker'),
+                                    style: const TextStyle(color:Color(0xFF343A40),fontWeight:FontWeight.w800)),
+                                ),
+                                Text(
 
-                              ttsSubtitle.isEmpty
-                                  ? (controller.tts.loading
-                                      ? '正在准备朗读…'
-                                      : '正在等待下一句…')
-                                  : ttsSubtitle,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                // 与普通阅读旁白一致：字号和字体完全跟随设置，不使用独立 clamp。
-                                color: ttsDialogue ? const Color(0xFF20252B) : const Color(0xFFF3F4F6),
-                                fontFamily: controller.settings.fontFamily,
-                                fontSize: controller.settings.fontSize + .4,
-                                fontWeight: FontWeight.w600,
-                                height: shortWide ? 1.56 : (compact ? 1.62 : 1.68),
-                                letterSpacing: .22,
-                                shadows: ttsDialogue ? const <Shadow>[] : const <Shadow>[
-                                  Shadow(
-                                    color: Color(0x8A000000),
-                                    blurRadius: 2,
-                                    offset: Offset(0, 1),
-                                  ),
-                                  Shadow(
-                                    color: Color(0x4D000000),
-                                    blurRadius: 5,
-                                    offset: Offset(0, 1),
-                                  ),
-                                ],
+                                ttsSubtitle.isEmpty
+                                    ? (controller.tts.loading
+                                        ? '正在准备朗读…'
+                                        : '正在等待下一句…')
+                                    : stageSubtitle(ttsSubtitle),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  // 与普通阅读旁白一致：字号和字体完全跟随设置，不使用独立 clamp。
+                                  color: ttsDialogue ? const Color(0xFF20252B) : const Color(0xFFF3F4F6),
+                                  fontFamily: controller.settings.fontFamily,
+                                  fontSize: controller.settings.fontSize + .4,
+                                  fontWeight: FontWeight.w600,
+                                  height: shortWide ? 1.56 : (compact ? 1.62 : 1.68),
+                                  letterSpacing: .22,
+                                  shadows: ttsDialogue ? const <Shadow>[] : const <Shadow>[
+                                    Shadow(
+                                      color: Color(0x8A000000),
+                                      blurRadius: 2,
+                                      offset: Offset(0, 1),
+                                    ),
+                                    Shadow(
+                                      color: Color(0x4D000000),
+                                      blurRadius: 5,
+                                      offset: Offset(0, 1),
+                                    ),
+                                  ],
+                                ),
                               ),
+                              ]),
                             ),
-                            ]),
                           ),
                         ),
                       ),
@@ -2535,31 +2710,14 @@ class _NovelNarrationSurface extends StatelessWidget {
                 duration: const Duration(milliseconds: 600),
                 curve: Curves.easeOutCubic,
                 builder: (context, glow, child) {
-                  final style = _novelNarrationStyle(
+                  final style = _illustratedNarrationStyle(
                     viewport,
                     fontFamily: fontFamily,
                     fontSize: fontSize,
-                    mixed: false,
-                  ).copyWith(
-                    shadows: <Shadow>[
-                      Shadow(
-                        color: Color.lerp(
-                          const Color(0x8A000000),
-                          const Color(0xB0000000),
-                          glow,
-                        )!,
-                        blurRadius: 2,
-                        offset: const Offset(0, 1),
-                      ),
-                      const Shadow(
-                        color: Color(0x4D000000),
-                        blurRadius: 5,
-                        offset: Offset(0, 1),
-                      ),
-                    ],
+                    glow: glow,
                   );
                   return _NovelNarrationParagraphText(
-                    value: value.isEmpty ? emptyTextFallback : value,
+                    value: value.isEmpty ? emptyTextFallback : stageSubtitle(value),
                     style: style,
                     textAlign: TextAlign.center,
                     paragraphSpacing: compact ? 7 : 9,
@@ -2663,7 +2821,7 @@ class _NovelMixedNarrationSurface extends StatelessWidget {
                   child: Transform.translate(
                     offset: Offset(0, (1 - entrance) * 5),
                     child: _NovelNarrationParagraphText(
-                      value: value,
+                      value: stageSubtitle(value),
                       style: style,
                       textAlign: TextAlign.center,
                     ),
@@ -2691,8 +2849,60 @@ String _novelDialogueBody(String value, String speakerName, bool isPlayer, {Stri
   return text.replaceFirst(RegExp(r'^\s*[:：]+\s*'), '');
 }
 
+/// A cropped speaking portrait sits beside the caption, leaving the panel visible.
+class _IllustratedSpeaker extends StatelessWidget {
+  const _IllustratedSpeaker({super.key, required this.url, required this.isHost, required this.child});
+
+  final String url;
+  final bool isHost;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (url.isEmpty) return child;
+    final screen = MediaQuery.sizeOf(context);
+    final height = math.min(132.0, math.min(screen.height * .18, screen.width * .22));
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      textDirection: isHost ? TextDirection.rtl : TextDirection.ltr,
+      children: [
+        IgnorePointer(
+          child: SizedBox(
+            key: const ValueKey('novel-speaker-bust'),
+            height: height,
+            width: height * 1.1,
+            child: ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (bounds) => const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.white, Colors.transparent],
+                stops: [.78, 1],
+              ).createShader(bounds),
+              child: _NovelPortraitMotion(
+                key: ValueKey(url),
+                speaking: true,
+                alignRight: isHost,
+                child: _StagePortraitArtwork(url: url),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Flexible(child: child),
+      ],
+    );
+  }
+}
+
 class _NovelCharacterDialogueSurface extends StatelessWidget {
   const _NovelCharacterDialogueSurface({
+    this.storySubtitle = false,
+    this.speakerPortrait = '',
+    this.stageSpeaker,
+    this.listenerName,
+    this.advanceLabel,
     super.key,
     required this.mode,
     required this.desktopMode,
@@ -2720,6 +2930,18 @@ class _NovelCharacterDialogueSurface extends StatelessWidget {
     this.onOpenPortrait,
     this.illustratedReading = true,
   });
+
+  final bool storySubtitle;
+  final String speakerPortrait;
+  final StageLine? stageSpeaker;
+  final String? listenerName;
+  final String? advanceLabel;
+
+  String _displayBody(String raw, bool isHost) {
+    final body = _novelDialogueBody(raw, speakerName, isHost,
+        originalSpeakerName: sentence?.speakerName ?? '');
+    return storySubtitle ? stageSubtitle(body) : body;
+  }
 
   final _NovelLineMode mode;
   final bool desktopMode;
@@ -2787,9 +3009,7 @@ class _NovelCharacterDialogueSurface extends StatelessWidget {
     var dialogueWidth = maxDialogueWidth;
     if (illustratedReading) {
       // Follow the visible typewriter text. Width stays capped so long lines wrap.
-      final fullText = _novelDialogueBody(_sanitizeNovelSpokenText(
-          displayTextListenable.value), speakerName, isHost,
-          originalSpeakerName: sentence?.speakerName ?? '');
+      final fullText = _displayBody(_sanitizeNovelSpokenText(displayTextListenable.value), isHost);
       final measure = TextPainter(
         text: TextSpan(text: fullText, style: TextStyle(
           fontFamily: fontFamily, fontSize: fontSize + (shortWide ? -.2 : (compact ? 0 : .4)),
@@ -2804,6 +3024,46 @@ class _NovelCharacterDialogueSurface extends StatelessWidget {
       final labelWidth = nameMeasure.width + 8 + (affection == null ? 0 : 64);
       dialogueWidth = math.min(maxDialogueWidth, math.max(math.max(72.0, labelWidth), measure.width + bodyPadding * 2));
       measure.dispose(); nameMeasure.dispose();
+    }
+
+    final stage = stageSpeaker;
+    if (stage != null) {
+      return Align(
+        alignment: Alignment.bottomCenter, heightFactor: 1,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque, onTap: onTap,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.all(12),
+            constraints: BoxConstraints(maxWidth: 720, maxHeight: maxPanelHeight),
+            decoration: BoxDecoration(
+              color: const Color(0xFDFDFBF5), borderRadius: BorderRadius.circular(18),
+              boxShadow: const [BoxShadow(color: Color(0x36000000), blurRadius: 14, offset: Offset(0, 4))],
+            ),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _TargetActorMiniAvatar(name: displayName, avatarUrl: stage.avatar,
+                  portraitUrl: stage.portrait, size: 48),
+              const SizedBox(width: 12),
+              Expanded(child: Column(mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(child: Text(listenerName?.isNotEmpty == true && listenerName != displayName
+                      ? '$displayName  →  $listenerName' : displayName,
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Color(0xff755125), fontSize: 15, fontWeight: FontWeight.bold))),
+                  if (advanceLabel != null) Text(advanceLabel!, style: const TextStyle(color: Color(0xff70695e), fontSize: 12)),
+                ]),
+                const SizedBox(height: 5),
+                Flexible(child: SingleChildScrollView(reverse: true,
+                  child: ValueListenableBuilder<String>(valueListenable: displayTextListenable,
+                    builder: (_, text, __) => Text(stageSubtitle(text),
+                      style: TextStyle(fontFamily: fontFamily, fontSize: fontSize, height: 1.45,
+                        color: const Color(0xff242723)))))),
+              ])),
+            ]),
+          ),
+        ),
+      );
     }
 
     // Text gets its target width immediately. Animate only the painted shell,
@@ -2855,17 +3115,11 @@ class _NovelCharacterDialogueSurface extends StatelessWidget {
                   duration: illustratedReading ? const Duration(milliseconds: 100) : Duration.zero,
                   curve: Curves.easeOutCubic,
                   builder: (context, paintedWidth, child) {
-                    // 【正宗白底黑字排版】：深灰蓝底色 + 中等偏粗 + 无阴影 + 微调字距
-                    final style = TextStyle(
-                      color: const Color(0xFF2C3135), // 避免纯黑，使用深灰蓝，护眼且有高级感
+                    final style = _novelDialogueStyle(
+                      viewport,
                       fontFamily: fontFamily,
-                      fontSize: fontSize + (shortWide ? -.2 : (compact ? 0 : .4)),
-                      height: shortWide ? 1.55 : 1.72,
-                      fontWeight: FontWeight.w600, // 稍微加粗，防止白底吞噬笔画
-                      letterSpacing: 0.35,
-                      shadows: const <Shadow>[], // 绝对不要阴影
+                      fontSize: fontSize,
                     );
-                    
                     return Container(
                       margin: EdgeInsets.only(
                         bottom: illustratedReading ? 6.0 : 16.0,
@@ -2885,8 +3139,7 @@ class _NovelCharacterDialogueSurface extends StatelessWidget {
                             valueListenable: displayTextListenable,
                             builder: (context, value, _) {
                               final raw = value.isEmpty && !(sentence?.readerText.isNotEmpty == true) ? emptyTextFallback : value;
-                              final display = _novelDialogueBody(raw, speakerName, isHost,
-                                  originalSpeakerName: sentence?.speakerName ?? '');
+                              final display = _displayBody(raw, isHost);
                               return Text.rich(
                                 TextSpan(children: _buildNovelDialogueDisplaySpans(display, style)),
                                 textAlign: illustratedReading ? TextAlign.center : TextAlign.left,
@@ -2912,8 +3165,6 @@ class _NovelCharacterDialogueSurface extends StatelessWidget {
     final sceneHudLeftInset = compactChrome ? 6.0 : 14.0;
     final horizontalReadingAlignment = illustratedReading
         ? Alignment.bottomCenter
-        : wideDialogueLayout
-        ? Alignment.centerRight
         : (isHost ? Alignment.centerLeft : Alignment.centerRight);
 
     return Align(
@@ -2942,7 +3193,11 @@ class _NovelCharacterDialogueSurface extends StatelessWidget {
                     right: illustratedReading || wideDialogueLayout ? 0 : (isHost ? portraitFacingGap : 0),
                     left: illustratedReading ? 0 : wideDialogueLayout ? portraitFacingGap : (isHost ? 0 : portraitFacingGap),
                   ),
-                  child: dialogueContent, 
+                  child: _IllustratedSpeaker(
+                    url: speakerPortrait,
+                    isHost: isHost,
+                    child: dialogueContent,
+                  ),
                 ),
               ),
             ),
@@ -3549,12 +3804,14 @@ class _SpeechBubblePainter extends CustomPainter {
   _SpeechBubblePainter({
     required this.isHost,
     this.showTail = true,
+    this.bottomTip,
     this.paintedWidth,
     this.cornerRadius = 18.0,
   });
 
   final bool isHost;
   final bool showTail;
+  final double? bottomTip;
   final double? paintedWidth;
   static const bubbleColor = Color(0xFFF8F9FA);
   static const tailBaseWidth = 14.0;
@@ -3574,7 +3831,14 @@ class _SpeechBubblePainter extends CustomPainter {
     // 主体圆角矩形
     path.addRRect(RRect.fromRectAndRadius(rect, Radius.circular(cornerRadius)));
 
-    if (showTail) {
+    if (bottomTip case final x?) {
+      final y = rect.bottom;
+      path
+        ..moveTo(x + 12, y)
+        ..cubicTo(x + 5, y, x + 3, y + tailLength, x, y + tailLength)
+        ..cubicTo(x - 3, y + tailLength, x - 5, y, x - 12, y)
+        ..close();
+    } else if (showTail) {
     // --- 自适应小尾巴位置逻辑 ---
     final tailPath = Path();
     
@@ -3619,7 +3883,11 @@ class _SpeechBubblePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SpeechBubblePainter oldDelegate) {
-    return oldDelegate.isHost != isHost || oldDelegate.showTail != showTail || oldDelegate.cornerRadius != cornerRadius || oldDelegate.paintedWidth != paintedWidth;
+    return oldDelegate.isHost != isHost ||
+        oldDelegate.bottomTip != bottomTip ||
+        oldDelegate.showTail != showTail ||
+        oldDelegate.cornerRadius != cornerRadius ||
+        oldDelegate.paintedWidth != paintedWidth;
   }
 }
 
@@ -3637,7 +3905,7 @@ class _NovelTtsControls extends StatelessWidget {
       animation: tts,
       builder: (context, _) {
         final enabled = tts.enabled;
-        return _TtsCircleButton(
+        return _ReaderCircleButton(
           tooltip: enabled ? '关闭阅读' : '开启阅读',
           icon: enabled ? Icons.close_rounded : Icons.headphones_rounded,
           // 保留关闭图标，即使正在等待语音生成，也可以再次点击立即退出阅读模式。
@@ -3648,8 +3916,8 @@ class _NovelTtsControls extends StatelessWidget {
   }
 }
 
-class _TtsCircleButton extends StatelessWidget {
-  const _TtsCircleButton({
+class _ReaderCircleButton extends StatelessWidget {
+  const _ReaderCircleButton({
     required this.tooltip,
     required this.icon,
     required this.onTap,
@@ -3671,11 +3939,12 @@ class _TtsCircleButton extends StatelessWidget {
           height: 36,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: Colors.black.withOpacity(.36),
-            border: Border.all(color: Colors.white.withOpacity(.18)),
+            color: Colors.black.withOpacity(.16),
+            border: Border.all(color: Colors.white.withOpacity(.12)),
           ),
           child: Center(
-            child: Icon(icon, size: 19, color: Colors.white.withOpacity(.92)),
+            child: Icon(icon, size: 19, color: Colors.white.withOpacity(.94),
+                shadows: const [Shadow(color: Color(0x55000000), blurRadius: 3)]),
           ),
         ),
       ),

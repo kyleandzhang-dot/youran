@@ -57,9 +57,9 @@
   // and a cooldown avoid reallocating all render targets during a brief stall.
   function adaptQuality(t,elapsed){
     if(!touch||!highDefinition||elapsed<=0||elapsed>200||t-lastResize<1800)return;
-    slowFrames=elapsed>39?slowFrames+1:Math.max(0,slowFrames-1);
+    slowFrames=elapsed>27?slowFrames+1:Math.max(0,slowFrames-1);
     fastFrames=elapsed<24?fastFrames+1:0;
-    const next=slowFrames>=12?Math.min(2,level+1):fastFrames>=90?Math.max(0,level-1):level;
+    const next=slowFrames>=12?Math.min(2,level+1):fastFrames>=180?Math.max(0,level-1):level;
     if(next===level)return;
     level=next;lastResize=t;slowFrames=fastFrames=0;
     quality();cam.clearViewOffset();cam.updateProjectionMatrix();
@@ -99,21 +99,18 @@
   npcLayer.setAttribute('data-yoran-npcs','');
   npcLayer.style.cssText='position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:1';
   document.body.appendChild(npcLayer);
-  const shopLabel=document.createElement('div');
-  shopLabel.style.cssText='position:absolute;z-index:100000;left:0;top:0;display:none;padding:5px 10px;border:1px solid #fffa;border-radius:7px;background:rgba(12,22,27,.94);color:#fff;font:600 clamp(11px,2.1vh,13px) system-ui,sans-serif;letter-spacing:.5px;white-space:nowrap;box-shadow:0 3px 14px #0008;text-shadow:0 1px 2px #000;pointer-events:none;transform:translate(-50%,-100%)';
-  npcLayer.appendChild(shopLabel);
   const shopOutlines=new Map();
-  let lastDoor="",lastDoorX=0,lastDoorY=0;
+  let lastDoor="",lastPlace="",lastDoorX=0,lastDoorY=0;
   const doorPoint=new T.Vector3();
-  function publishEntrance(door,index){
-    if(!door && !lastDoor)return;
+  function publishEntrance(door,index,name=""){
+    if(!door && !lastDoor && !name && !lastPlace)return;
     let x=0,y=0;
     const o=placed[index],group=o&&models.children[index],art=o&&assets[o.id];
-    if(door && globalThis.paintedStreet && o){
+    if((door||name) && globalThis.paintedStreet && o){
       doorPoint.set(o.x,2.1,o.z).project(cam);
       x=Math.round((1+doorPoint.x)*innerWidth/2);
       y=Math.round((1-doorPoint.y)*innerHeight/2);
-    }else if(door && group && art){
+    }else if((door||name) && group && art){
       // Project the visible facade in both camera modes, including rotated shops.
       group.updateWorldMatrix(true,false);
       const z=o.rot===2?-(o.depth??54)*.01:0;
@@ -127,15 +124,16 @@
       x=Math.round((1+x)*innerWidth/2);
       y=Math.round((1-y)*innerHeight/2);
     }
-    if(door===lastDoor && x===lastDoorX && y===lastDoorY)return;
-    lastDoor=door;lastDoorX=x;lastDoorY=y;
-    send({layout:{doorContact:door,doorAnchor:door&&((group&&art)||(continuousStreet&&o))?[x/innerWidth,y/innerHeight]:null}});
+    if(door===lastDoor && name===lastPlace && x===lastDoorX && y===lastDoorY)return;
+    lastDoor=door;lastPlace=name;lastDoorX=x;lastDoorY=y;
+    send({layout:{doorContact:door,nearbyPlace:name,doorAnchor:(door||name)&&((group&&art)||(continuousStreet&&o))?[x/innerWidth,y/innerHeight]:null}});
   }
   function shopHighlight(){
     let selected=-1,best=Infinity,door="",doorIndex=-1,doorDistance=Infinity;
+    let labelIndex=-1,labelDistance=Infinity;
     for(let i=0;i<placed.length;i++){
       const o=placed[i];
-      if(!o.sceneBuilding||o.closed)continue;
+      if(!o.sceneBuilding)continue;
       const angle=(o.rot||0)*Math.PI/2;
       const u=(px-o.x)*Math.cos(angle)-(pz-o.z)*Math.sin(angle);
       const v=(pz-o.z)*Math.cos(angle)+(px-o.x)*Math.sin(angle);
@@ -144,7 +142,14 @@
       const dz=Math.max(0,v-box.front,box.back-v);
       // Use the same contact tolerance as the outline, on the front facade only.
       const approach=v-box.front;
-      const nearDoor=continuousStreet ? approach>=-.1 && approach<=17 && Math.abs(u)<=22
+      // Preview a name near the facade without widening its entrance trigger.
+      const nearFacade=continuousStreet ? Math.abs(u)<=26 && approach>=-1 && approach<=20
+        : dx<=2 && approach>=-.1 && approach<=5;
+      const distance=Math.hypot(u,approach);
+      if(nearFacade && o.name && distance<labelDistance){labelIndex=i;labelDistance=distance}
+      if(o.closed)continue;
+      const nearDoor=o.plateOnly && window.beachMask?.full ? Math.hypot(u,approach-1)<=17
+        : continuousStreet ? approach>=-.1 && approach<=17 && Math.abs(u)<=22
         : approach>=-.05 && approach<=.035 && Math.abs(u)<=box.half;
       if(o.buildingSceneId && nearDoor){
         const d=Math.hypot(u,approach);
@@ -164,19 +169,13 @@
     const o=placed[selected],body=o?models.children[selected]:null;
     // Facade pixels, from the apartment entrance to the foot of the stairs.
     if(!continuousStreet && plate?.visible && !window.tileEditor && pz<=0){
-      const u=(px+X)*streetPixelsPerUnit;
+      const u=(px+X)*plate.userData.pixelsPerUnit;
       if(u>=1430 && u<=1925)door='local-room-202';
     }
     if(window.tileEditor)door="";
-    publishEntrance(door,doorIndex);
-    if(continuousStreet && door && !window.tileEditor){
-      shopLabel.textContent=placed[doorIndex].name;
-      shopLabel.style.display='block';
-      shopLabel.style.left=Math.max(65,Math.min(innerWidth-65,lastDoorX))+'px';
-      shopLabel.style.top=Math.max(60,lastDoorY-10)+'px';
-      return;
-    }
-    if(!o||!body||window.tileEditor){shopLabel.style.display='none';return}
+    const index=window.tileEditor?-1:doorIndex>=0?doorIndex:labelIndex;
+    publishEntrance(door,index,placed[index]?.name||"");
+    if(!o||!body||window.tileEditor)return;
     if(!plate?.visible&&!shopOutlines.has(body)){
       const a=assets[o.id],material=new T.ShaderMaterial({
         uniforms:{picture:{value:a.texture},texel:{value:new T.Vector2(1/a.W,1/a.H)}},
@@ -205,15 +204,21 @@
       mesh.renderOrder=5000;mesh.userData.trim=true;
       body.add(mesh);shopOutlines.set(body,mesh);
     }
-    const point=new T.Vector3(o.x,terrainY(o.x,o.z)+1.4-drop(o.x,o.z),o.z+.5).project(cam);
-    const x=(point.x+1)*innerWidth/2,y=(1-point.y)*innerHeight/2;
-    shopLabel.textContent=o.name||'店铺';
-    shopLabel.style.display='block';
-    shopLabel.style.left=Math.max(85,Math.min(innerWidth-85,x))+'px';
-    shopLabel.style.top=Math.max(65,Math.min(innerHeight-12,y-10))+'px';
+  }
+  function drawWithPortraits(){
+    drawScene(cam);
   }
   const npcSprites=new Map(),staffSprites=new Map(),playerSprites=new Map();
-  function readyNpcs(){send({npcReady:[...npcSprites].filter(([,n])=>n.ready).map(([id])=>id)})}
+  let lastReady;
+  function readyNpcs(){
+    const ids=[...npcSprites].filter(([,n])=>n.ready).map(([id])=>id);
+    const player=playerSprites.get('player');
+    if(player?.ready && player.spec.pose)ids.push('@player');
+    const key=JSON.stringify(ids);
+    if(key===lastReady)return;
+    lastReady=key;
+    send({npcReady:ids});
+  }
   let portraitSerial=0;
   function removePortrait(n){
     removeNpcShadow(n);
@@ -259,21 +264,48 @@
   function positionContact(n,x,y,height){
     const style=n.contact.style;
     style.left=x+'px';style.top=y+'px';
-    style.width=height*.32+'px';style.height=height*.07+'px';
+    const width=n.spec.pose==='sleep' ? .85*n.img.naturalWidth/n.img.naturalHeight : .45;
+    style.width=height*width+'px';style.height=height*.105+'px';
     style.opacity=n.spec.opacity??1;
     style.zIndex=String(Math.round(y)-1);
   }
   function syncNpcs(list=[],sprites=npcSprites){
-    const notifyReady=()=>{if(sprites===npcSprites)readyNpcs()};
+    const notifyReady=()=>{if(sprites===npcSprites||sprites===playerSprites)readyNpcs()};
     const ids=new Set(list.map(n=>n.id));
     for(const [id,n] of sprites)if(!ids.has(id)){removePortrait(n);sprites.delete(id)}
     for(const spec of list){
       let n=sprites.get(spec.id);
+      // Keep the last visible sprite until its replacement is decoded.
+      if(n?.ready && n.url!==spec.url){
+        if(n.pending?.spec.url===spec.url){n.pending.spec=spec;continue}
+        const pending=n.pending={spec};
+        const img=document.createElement('img');
+        img.crossOrigin='anonymous';
+        img.onload=()=>{
+          if(sprites.get(spec.id)!==n||n.pending!==pending)return;
+          removeNpcShadow(n);
+          n.filter?.remove();n.filter=null;
+          img.style.cssText=n.img.style.cssText;
+          img.style.visibility='hidden';img.style.filter='';
+          n.img.replaceWith(img);
+          n.img=img;n.spec=pending.spec;n.url=spec.url;n.pending=null;
+          drawNpcs(0);notifyReady();
+        };
+        img.onerror=()=>{
+          if(n.pending!==pending)return;
+          if(img.hasAttribute('crossorigin')){
+            img.removeAttribute('crossorigin');img.src=spec.url;
+          }else console.warn('Portrait change failed, retaining previous pose',spec.id);
+        };
+        img.src=spec.url;
+        continue;
+      }
+      if(n)n.pending=null;
       if(n&&n.url!==spec.url){removePortrait(n);sprites.delete(spec.id);n=null}
       if(!n){
         const img=document.createElement('img');
         const contact=document.createElement('div');
-        contact.style.cssText='position:absolute;pointer-events:none;transform:translate(-50%,-50%);background:radial-gradient(ellipse closest-side,rgba(25,20,32,.28),rgba(25,20,32,.11) 52%,transparent)';
+        contact.style.cssText='position:absolute;pointer-events:none;transform:translate(-50%,-50%);background:radial-gradient(ellipse 29% 20%,rgba(21,16,12,.49),transparent),radial-gradient(ellipse closest-side,rgba(29,22,20,.32),rgba(29,22,20,.14) 55%,transparent)';
         npcLayer.appendChild(contact);
         n={img,contact,url:spec.url,x:(spec.u-.5)*playWidth(),z:(spec.v-.5)*Z*1.6,ready:false};
         sprites.set(spec.id,n);
@@ -291,6 +323,9 @@
     notifyReady();
   }
   // Match Flutter's tile_portrait_height, including pose transitions and hit tests.
+  function actorPerspective(z){
+    return plate?.visible ? plate.userData.landscape?.scaleAt(z) ?? 1 : 1;
+  }
   let portraitHeight=8.9*1.05*1.38;
   const playLens=36;
   const npcPoint=new T.Vector3();
@@ -304,30 +339,78 @@
     const side=(actor.leftFoot?1:-1)*scale*.58/distance;
     footFX.land(actor.x+dz*side,actor.z-dx*side,Math.atan2(dx,dz),scale,true);
   }
+  // A standing portrait has two orientations. Keep its last horizontal
+  // direction through vertical steps and small collision corrections.
+  function portraitFlip(n,dx,dz){
+    if(n.flip==null)n.flip=n.spec.facing==='W'?-1:1;
+    if(Math.abs(dx)>.002 && Math.abs(dx)>.24*Math.abs(dz)){
+      const sign=Math.sign(dx);
+      n.turn=sign===Math.sign(n.turn)?n.turn+dx:dx;
+      if(Math.abs(n.turn)>.18)n.flip=sign;
+    }else if(Math.abs(dz)<.002 && (n.spec.facing==='E'||n.spec.facing==='W')){
+      if(n.spec.speakingPair||n.spec.facing!==n.lastFacing)n.flip=n.spec.facing==='W'?-1:1;
+      n.turn=0;
+    }
+    n.lastFacing=n.spec.facing;
+    return n.flip;
+  }
   function drawNpcs(dt){
     if(indoors)return;
     npcLayer.style.display=window.tileEditor?'none':'block';
     for(const sprites of [npcSprites,staffSprites,playerSprites])for(const n of sprites.values()){
       if(!n.ready)continue;
       const s=n.spec,tx=(s.u-.5)*playWidth(),rawZ=(s.v-.5)*Z*1.6;
-      const tz=plate?.visible?clamp(rawZ,-20,43):rawZ;
+      // Full-frame routes are validated by Flutter. Re-snapping each tween
+      // along a column would jump across the raft when skirting its edge.
+      const tz=plate?.visible&&!window.beachMask?.full?limitPlateZ(rawZ,-20,43,tx):rawZ;
       const k=1-Math.exp(-dt*18);
-      if(sprites===playerSprites){n.x=px;n.z=pz}
+      const oldX=n.x,oldZ=n.z;
+      if(sprites===playerSprites){
+        // Manual walking stays local. Ease the 25Hz scripted approach packets.
+        const drive=current?.[9], gap=Math.hypot(px-n.x,pz-n.z);
+        n.approaching=!!drive?.[8] || (n.approaching && !drive?.[0] && !drive?.[1] && gap>.025);
+        const ease=n.approaching && gap<12 ? k : 1;
+        n.x+=(px-n.x)*ease;n.z+=(pz-n.z)*ease;
+      }
       else{
         const dx=(tx-n.x)*k,dz=(tz-n.z)*k;
         n.x+=dx;n.z+=dz;
+        if(window.plateWalkRange&&!window.beachMask?.full)n.z=limitPlateZ(n.z,-20,43,n.x);
         if((s.opacity??1)>.5)actorStep(n,dx,dz,traveller.scale.y);
       }
       if(!n.shadowChecked){makeNpcShadow(n);n.shadowChecked=true}
       npcPoint.set(n.x,Math.max(terrainY(n.x,n.z),sea)-drop(n.x,n.z),n.z).project(cam);
       const x=(npcPoint.x+1)*innerWidth/2,y=(1-npcPoint.y)*innerHeight/2;
-      const height=portraitHeight*Math.cos(pitch)*innerHeight/dist;
-      const flip=s.facing==='W'?-1:1;
-      const stride=s.stride||0;
-      const tone=portraitTone(n.x,n.z);
+      const height=portraitHeight*actorPerspective(n.z)*(n.spec.heightRatio??1)*Math.cos(pitch)*innerHeight/dist;
+      const dxWalk=n.x-oldX,dzWalk=n.z-oldZ;
+      const depthWalk=dxWalk*Math.sin(yaw)+dzWalk*Math.cos(yaw);
+      let flip=portraitFlip(n,dxWalk*Math.cos(yaw)-dzWalk*Math.sin(yaw),depthWalk);
+      let lookDepth=null;
+      if(s.speakingPair && s.look && Math.hypot(dxWalk,dzWalk)<.001){
+        const peer=s.look==='player'?{x:px,z:pz}:npcSprites.get(s.look);
+        if(peer){
+          const dx=peer.x-n.x,dz=peer.z-n.z,len=Math.hypot(dx,dz);
+          if(len>.001){
+            const side=dx*Math.cos(yaw)-dz*Math.sin(yaw);
+            if(Math.abs(side)>.001)flip=n.flip=Math.sign(side);
+            lookDepth=Math.max(-1,Math.min(1,(dx*Math.sin(yaw)+dz*Math.cos(yaw))/len));
+          }
+        }
+      }
+      const stride=n.stride=(n.stride||0)+((s.stride||0)-(n.stride||0))*(1-Math.exp(-dt*19));
+      const baseTone=portraitTone(n.x,n.z);
+      const tone=s.speaking?{...baseTone,r:baseTone.r*1.07,g:baseTone.g*1.06,b:baseTone.b*1.04}:baseTone;
       positionContact(n,x,y,height);
-      updateNpcShadow(n);
+      const moving=Math.hypot(n.x-oldX,n.z-oldZ)>.001||Math.abs(stride)>.01;
+      const stretch=window.YoranCrowd.breathScale(n,s.id,dt,moving,current?.[12],s.pose);
+      const map=n.caster?.material.map;
+      const travel=Math.hypot(n.x-oldX,n.z-oldZ);
+      window.YoranMotion?.setStyle?.(map,current?.[12]?.characterStyle);
+      window.YoranMotion?.tick(map,dt,travel,portraitHeight*actorPerspective(n.z)*(s.heightRatio??1),current?.[12]?.paused,travel?depthWalk/travel:0,pitch,flip,lookDepth);
+      updateNpcShadow(n,stretch);
       if(n.caster.userData.grade){
+        const field=plate?.userData.landscape?.foreground;
+        field?.attach(n.caster.material);
         if(roadReflection()&&!n.caster.userData.reflection)
           n.caster.userData.reflection=window.YoranCrowd.reflect(T,n.caster,n.bottom);
         n.caster.userData.reflection?.update(roadReflection());
@@ -341,7 +424,7 @@
       n.img.style.visibility='visible';n.img.style.opacity=s.opacity??1;
       lightFallback(n,tone,height,flip);
       n.img.style.zIndex=String(Math.round(y));
-      n.img.style.transform='translate('+(x-width/2)+'px,'+(y-height*(1-n.bottom+.018*Math.abs(stride)))+'px) rotate('+(stride*.023)+'rad) scaleX('+flip+')';
+      n.img.style.transform='translate('+(x-width/2)+'px,'+(y-height*(1-n.bottom*stretch+.018*Math.abs(stride)))+'px) rotate('+(stride*.023)+'rad) scale('+flip+','+stretch+')';
     }
   }
   let actorReady=false, actorTime=0, lastWarp=-1;
@@ -433,9 +516,19 @@
     }else if(plate?.visible){
       // Keep the street framed within the painting centred on the plate.
       const limit=Math.max(0,X-1-dist*.5*innerWidth/innerHeight);
-      const halfDepth=dist*.5/Math.sin(pitch);
+      const halfDepth=dist*.5/Math.sin(current[3]);
       const travel=Math.max(0,plate.geometry.parameters.height/2-1-halfDepth);
-      target.set(clamp(px+ahead,-limit,limit),2.1,clamp(pz-halfDepth*.44,plate.position.z-travel,plate.position.z+travel));
+      const centreZ=clamp(pz-halfDepth*.44,plate.position.z-travel,plate.position.z+travel);
+      const layer=plate.userData?.landscape;
+      const lead=layer ? 0 : ahead;
+      let focusX=clamp(px+lead,-limit,limit);
+      if(layer){
+        // Ease into the overscan only at the exit. Leave the walker visible
+        // even when the playable mask reaches the very last source pixel.
+        const edge=T.MathUtils.smoothstep(Math.abs(px),X-32,X);
+        focusX+=Math.sign(px)*edge*14;
+      }
+      target.set(focusX,2.1,centreZ);
     }else if(current[19]===true && Array.isArray(current[8]))target.set(...current[8]);
     else target.set(px*(1-mix),(terrainY(px,pz)+4.6)*(1-mix)+18*mix,pz*(1-mix));
     orbitFocus.set(target.x,terrainY(target.x,target.z)+4.6,target.z);
@@ -460,11 +553,12 @@
     traveller.visible=Array.isArray(drive);
     const spawn=!actorReady || !drive || lastWarp!==current[10];
     if(spawn){
-      resetStreetCamera();
+      const step=actorReady && drive && drive[8] && lastWarp!==current[10];
+      if(!step)resetStreetCamera();
       if(drive)moveWeather(0,0,0,0);
-      if(drive)resetChase();
+      if(drive&&!step)resetChase();
       px=(u-.5)*playWidth(); pz=(v-.5)*Z*1.6;
-      if(plate?.visible)pz=clamp(pz,-20,44);
+      if(plate?.visible)pz=limitPlateZ(pz,-20,44,px);
       actorReady=!!drive;lastWarp=current[10];pendingReport=!!drive;
       if(drive)moveActor(0,drive);
       R.shadowMap.needsUpdate=true;
@@ -493,7 +587,7 @@
       voiceKey='';
       return;
     }
-    const [rays,reduceMotion]=data;
+    const [rays,reduceMotion,radius=8.232]=data;
     const count=128, bands=36;
     if(rays.length!==2*count)return;
     if(!voiceMesh){
@@ -506,7 +600,7 @@
       }
       geo.setIndex(indices);
       const mat=new T.ShaderMaterial({
-        uniforms:{phase:{value:0},rings:{value:3}},
+        uniforms:{phase:{value:0},rings:{value:3},voiceRadius:{value:radius}},
         transparent:true,depthTest:true,depthWrite:false,side:T.DoubleSide,
         vertexShader:`
           varying vec2 wave;
@@ -516,11 +610,11 @@
           }`,
         fragmentShader:`
           varying vec2 wave;
-          uniform float phase, rings;
+          uniform float phase, rings, voiceRadius;
           void main(){
             float r=wave.x, front=wave.y;
             // A body-sized pulse, independent of the outer hearing perimeter.
-            float local=r*3.675;
+            float local=r*voiceRadius;
             float taper=smoothstep(.08,.36,local)*(1.-smoothstep(.91,1.,local));
             float rim=exp(-pow(abs(local-.90)*15.,2.));
             float ripple=exp(-pow(abs(local-phase)*13.,2.));
@@ -559,7 +653,7 @@
     const cx=(current[0]-.5)*playWidth(),cz=(current[1]-.5)*Z*1.6;
     for(let i=0;i<count;i++){
       const dx=rays[i*2]/100,dz=rays[i*2+1]/100;
-      const strength=Math.min(1,Math.hypot(dx,dz)/(8.9*1.05*5.32875));
+      const strength=Math.min(1,Math.hypot(dx,dz)/(8.9*1.05*radius*1.45));
       for(let j=0;j<=bands;j++){
         const r=j/bands,x=cx+r*dx,z=cz+r*dz,k=j*count+i;
         position.setXYZ(k,x,Math.max(terrainY(x,z),sea)+.075,z);
@@ -666,6 +760,7 @@
       }).finally(()=>{roomLoading=false});
     }
   }
+  let settleUntil=0;
   function tick(t){
     scheduled=false;
     if(!active||window.tileEditor)return;
@@ -676,16 +771,18 @@
       if(room202&&!document.hidden){
         advanceEnvironment(dt);
         room202.render(R,dt,drive,current[21],current[12],visualNight,t,lightning(t));
-        if(current[21].layout && t-last>80){
+        if(t-last>80){
           last=t;
           const [x,y]=room202.position;
           const roomPeople=room202.people;
-          const signature=JSON.stringify(roomPeople);
+          const roomHeads=room202.heads;
+          const roomReceipts=room202.receipts;
+          const signature=JSON.stringify([roomPeople,roomHeads,roomReceipts]);
           if(lastRoomCast!==signature){
             lastRoomCast=signature;
-            send({layout:{roomPeople,sceneId:current[21].sceneId}});
+            send({layout:{roomPeople,roomHeads,roomReceipts,roomExit:room202.exit,sceneId:current[21].sceneId}});
           }
-          if(current[0]!==x/1024 || current[1]!==y/512)
+          if(current[21].layout && (current[0]!==x/1024 || current[1]!==y/512))
             send({walk:[x/1024,y/512,current[10],0,0,0,null]});
         }
         if(atRoomExit!==room202.atExit){
@@ -696,8 +793,10 @@
       schedule();
       return;
     }
-    const walking=drive && (drive[0]||drive[1]);
-    if((cameraDirty||walking||(drive&&trackT)||t-last>=32)&&!document.hidden){
+    const walking=drive && (drive[0]||drive[1]||drive[8]);
+    // Finish the longest release before throttling idle scenery.
+    if(walking)settleUntil=t+280;
+    if((cameraDirty||walking||t<settleUntil||(drive&&trackT)||t-last>=32)&&!document.hidden){
       if(walking||cameraDirty){
         if(t-lastInteraction>250)slowFrames=fastFrames=0;
         lastInteraction=t;
@@ -705,17 +804,33 @@
       }
       const frameElapsed=actorTime?t-actorTime:0,interacting=!!(walking||cameraDirty);
       actorTime=t;
+      const x=px,z=pz;
       if(drive){
-        const x=px,z=pz;
-        moveActor(dt,drive);
+        if(plate?.visible){
+          traveller.scale.setScalar(3.1); // Keep player size independent of terrain depth.
+        }
+        // Camera easing must not steer a straight walk into a wall.
+        moveActor(dt,drive,plate?.visible && plate.userData.landscape ? current[13] : null);
+        const foreground=plate?.visible && plate.userData.landscape?.foreground;
+        if(foreground)foreground.walkerRow.value=384+2*pz;
         // Resolve movement, collision and follow before rendering this frame.
         const tx=target.x,ty=target.y,tz=target.z;
         if(Number.isFinite(current[13])){
-          if(plate?.visible||rolling())updateStreetLead(dt,px-x,pz-z);
+          if(!plate?.userData.landscape && (plate?.visible||rolling()))updateStreetLead(dt,px-x,pz-z);
           orbitTarget();
           moveWeather(target.x-tx,target.y-ty,target.z-tz,dt);
         }
-        else followWalk(dt,px-x,pz-z,true);
+        else {
+          followWalk(dt,px-x,pz-z,true);
+          const frame=current[12]?.conversation;
+          if(frame && dt>0){
+            const [u,v,weight]=frame;
+            const limit=Math.max(0,X-dist*.5*innerWidth/innerHeight);
+            const ease=(1-Math.exp(-dt*8))*weight;
+            target.x+=(clamp((u-.5)*playWidth(),-limit,limit)-target.x)*ease;
+            target.z+=((v-.5)*Z*1.6-6-target.z)*ease;
+          }
+        }
         if(tx!==target.x||ty!==target.y||tz!==target.z){
           view();cam.clearViewOffset();cam.updateProjectionMatrix();
           pendingReport=true;
@@ -726,12 +841,15 @@
           lastReport=t;pendingReport=false;
         }
       }
-      if(!drive)footFX.tick(dt);
+      if(!drive){
+        footFX.tick(dt);
+      }
       cameraDirty=false;
       const animate=t-last>=32;
       const windStep=last?Math.min(.08,(t-last)*.001):.033;
       if(animate)last=t;
       if(animate){
+        if(plate?.visible)plate.userData.landscape?.update(windStep,current[12]);
         const motion=$('motion').classList.contains('on');
         if(motion||weatherFX.particles.visible)wind.value+=windStep;
         if(motion){water.material.uniforms.time.value=wind.value;drift(wind.value)}
@@ -740,8 +858,8 @@
       advanceEnvironment(dt);
       updateShopLights();pedestrians(dt,frameElapsed,interacting);drawNpcs(dt);
       if(lightning(t)){
-        const intensity=sky.intensity;sky.intensity=intensity+1.8;drawScene(cam);sky.intensity=intensity;
-      }else drawScene(cam);
+        const intensity=sky.intensity;sky.intensity=intensity+1.8;drawWithPortraits();sky.intensity=intensity;
+      }else drawWithPortraits();
       shopHighlight();
     }
     schedule();
@@ -1026,6 +1144,10 @@
       new T.Mesh(new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({
         map:new T.CanvasTexture(canvas),alphaTest:.38,colorWrite:false,depthWrite:false,side:T.DoubleSide}));
     mesh.visible=false;mesh.castShadow=true;mesh.frustumCulled=false;
+    if(pixels){
+      mesh.material.map.userData.painted=!!plate?.visible;
+      window.YoranMotion?.bind(mesh.material.map,n.url);
+    }
     S.add(mesh);n.caster=mesh;
     R.shadowMap.needsUpdate=true;
   }
@@ -1063,14 +1185,16 @@
     const warm=clamp(illumination);
     const dusk=4*night*(1-night)*(skyMode===0?1:.45);
     const daylight=sunlit*(1-shade);
+    const light=plate?.visible && plate.userData?.groundLight;
+    const tint=light ? light(px,pz) : [1,1,1];
     return {
-      r:.48+.24*(1-night)+.15*daylight+.09*dusk+.28*warm,
-      g:.53+.19*(1-night)+.14*daylight+.035*dusk+.17*warm,
-      b:.63+.12*(1-night)+.09*daylight-.055*dusk+.045*warm,
+      r:(.48+.24*(1-night)+.15*daylight+.09*dusk+.28*warm)*tint[0],
+      g:(.53+.19*(1-night)+.14*daylight+.035*dusk+.17*warm)*tint[1],
+      b:(.63+.12*(1-night)+.09*daylight-.055*dusk+.045*warm)*tint[2],
       rim:side/Math.max(1,illumination),
     };
   }
-  function updateNpcShadow(n){
+  function updateNpcShadow(n,stretch){
     const enabled=(n.spec.opacity??1)>.1&&!window.tileEditor;
     if(enabled&&!n.caster)makeNpcShadow(n);
     const mesh=n.caster;
@@ -1078,16 +1202,24 @@
       if(mesh.visible!==enabled)R.shadowMap.needsUpdate=true;
       mesh.visible=enabled;
       if(enabled){
-        const h=portraitHeight,image=mesh.material.map.image;
-        const w=h*image.width/image.height*(mesh.userData.grade?Math.cos(pitch):1);
-        const stride=n.spec.stride||0;
+        const h=portraitHeight*actorPerspective(n.z)*(n.spec.heightRatio??1),image=mesh.material.map.image;
+        const paddedHeight=h*(mesh.material.map.userData?.walkPadding??1);
+        const w=paddedHeight*image.width/image.height*(mesh.userData.grade?Math.cos(pitch):1);
+        const stride=mesh.material.map.userData?.walk?0:n.stride||0;
         const y=Math.max(terrainY(n.x,n.z),sea)+.06+h*(.5-n.bottom+.018*Math.abs(stride));
         mesh.rotation.z=-stride*.023;
-        const sx=n.spec.facing==='W'?-w:w;
-        if(Math.hypot(mesh.position.x-n.x,mesh.position.z-n.z,mesh.position.y-y)>.025||mesh.scale.x!==sx||mesh.rotation.y!==yaw){
-          mesh.position.set(n.x,y,n.z);mesh.rotation.y=yaw;mesh.scale.set(sx,h,1);
+        const sx=n.flip*w;
+        // Keep drawing at display cadence; shadow updates have their own budget.
+        const now=performance.now();
+        if(mesh.scale.x!==sx || mesh.rotation.y!==yaw ||
+           (now-(n.shadowAt??-Infinity)>=(touch?66:32) &&
+            Math.hypot((n.shadowX??Infinity)-n.x,(n.shadowZ??0)-n.z,(n.shadowBaseY??0)-y)>.025)){
+          n.shadowAt=now;n.shadowX=n.x;n.shadowZ=n.z;n.shadowBaseY=y;
           R.shadowMap.needsUpdate=true;
         }
+        mesh.position.set(n.x,y+h*(stretch-1)*(.5-n.bottom),n.z);
+        mesh.rotation.y=yaw;
+        mesh.scale.set(sx,paddedHeight*stretch,1);
       }
     }
   }
@@ -1198,11 +1330,81 @@
   sculptMap=function(){voiceKey="";originalSculpt();rebuildContactShadows();reportLayout()};
   // Door centres and lit storefronts in source pixels from the left edge of the Asagaya painting.
   const streetPixelsPerUnit=4;
+  const plateCenterZ=-102;
+  // Foot coordinates are measured on the displayed source, before camera zoom.
+  function plateWalkBounds(street,height){
+    const band=street?.walk_band_px;
+    if(!Array.isArray(band)||band.length!==2||!band.every(Number.isFinite)||
+       band[0]<0||band[1]>height||band[1]<=band[0])return null;
+    return band.map(y=>plateCenterZ+(y-height/2)*2/streetPixelsPerUnit);
+  }
+  function limitPlateZ(z,lo,hi,x=0){
+    if(window.beachMask)return window.beachMask.snap(x,z);
+    const range=window.plateWalkRange;
+    return range?clamp(z,range[0],range[1]):clamp(z,lo,hi);
+  }
+  function fullBeach(street){
+    const mask=street?.walk_mask;
+    return mask?.version===2 && street.painted_ground && (street.width===1536 || street.square && street.width===1280) &&
+      !street.segments?.length && mask.width===1536 && mask.height===768 &&
+      Array.isArray(mask.spans) && mask.spans.length===768;
+  }
+  function fullBeachMask(spans,xScale=4){
+    const pixels=new Uint8Array(1536*768);
+    for(let y=0;y<768;y++){
+      const row=spans[y];
+      if(!Array.isArray(row)||row.length%2)return null;
+      for(let i=0;i<row.length;i+=2){
+        const a=row[i],b=row[i+1];
+        if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b>1536||a>=b||a<row[i-1])return null;
+        pixels.fill(1,y*1536+a,y*1536+b);
+      }
+    }
+    return {
+      full:true,
+      allows(x,z){
+        const u=Math.floor(x*xScale+768),v=Math.floor(z*2+384);
+        return u>=0 && u<1536 && v>=0 && v<768 && pixels[v*1536+u]===1;
+      },
+      snap(x,z){
+        if(this.allows(x,z))return z;
+        const u=Math.max(0,Math.min(1535,Math.floor(x*xScale+768)));
+        const v=Math.max(0,Math.min(767,Math.floor(z*2+384)));
+        for(let d=0;d<768;d++){
+          if(pixels[(v-d)*1536+u])return (v-d+.5-384)/2;
+          if(pixels[(v+d)*1536+u])return (v+d+.5-384)/2;
+        }
+        return 0;
+      }
+    };
+  }
+  // The beach mask stores 6px cells. (0,0) projects to pixel (768,566).
+  function beachMask(street,height){
+    if(fullBeach(street) && height===(street.square?1280:768))return fullBeachMask(street.walk_mask.spans,street.square?8:4);
+    const mask=street?.walk_mask,rows=mask?.rows;
+    if(!street?.painted_ground || street.width!==1536 || street.segments?.length ||
+        height!==724 || mask?.version!==1 || !Array.isArray(rows) || rows.length!==112 ||
+        !rows.every(row=>typeof row==='string' && /^[01]{248}$/.test(row)) ||
+        rows[56][124]!=='1')return null;
+    const columns=Array.from({length:248},(_,i)=>rows.flatMap((r,j)=>r[i]==='1'?[j]:[]));
+    const col=x=>Math.floor((x*4+744)/6);
+    return {
+      allows(x,z){return rows[Math.floor((z*2+336)/6)]?.[col(x)]==='1'},
+      snap(x,z){
+        if(this.allows(x,z))return z;
+        const cells=columns[col(x)];
+        if(!cells?.length)return 0;
+        const row=z/3+55.5;
+        return (cells.reduce((a,b)=>Math.abs(b-row)<Math.abs(a-row)?b:a)-55.5)*3;
+      }
+    };
+  }
   let terrainHalfWidth;
+  let terrainHalfDepth;
   let paintedDoors=window.asagayaShops;
   let continuousStreet=false;
   // Fixed side clearance keeps the outermost entrances reachable as the street grows.
-  function playWidth(){return continuousStreet && plate?.visible ? X*2-12 : X*1.8}
+  function playWidth(){return continuousStreet && plate?.visible ? X*2-(window.beachMask?.full?0:12) : X*1.8}
 
   async function fetchArt(url){
     const response=await fetch(url,{credentials:'omit',signal:AbortSignal.timeout?.(30000)});
@@ -1215,7 +1417,9 @@
     // Preserve the logical width even when a mobile GPU needs a smaller texture.
     const facade=document.createElement('canvas');
     facade.width=Math.min(street.width,R.capabilities.maxTextureSize,8192);
-    facade.height=street.baseline;
+    // Preserve the existing walk plane (526px backdrop + 198px footing).
+    // Landscape plates already include terrain. Do not paint paving over it.
+    facade.height=fullBeach(street) ? (street.square?1280:768) : street.painted_ground ? street.baseline+198 : street.baseline;
     const scale=facade.width/street.width;
     const ctx=facade.getContext('2d');
     const draw=(img,src,width,x)=>{
@@ -1233,17 +1437,32 @@
       }
     }
     if(x+baseImage.width-street.cut!==street.width)throw Error('Street width mismatch');
-    draw(baseImage,street.cut,baseImage.width-street.cut,x);
+    if(baseImage.width>street.cut)draw(baseImage,street.cut,baseImage.width-street.cut,x);
     paintedDoors=Object.create(null);
     for(const shop of buildings){
       const id=shop.building_scene_id;
       const u=shop.door_px,w=shop.span_px*.36;
-      paintedDoors[id]={door:u,left:(u-w)*scale,right:(u+w)*scale,color:0xffca89};
+      paintedDoors[id]={door:u,row:fullBeach(street)?shop.v:null,left:(u-w)*scale,right:(u+w)*scale,color:0xffca89};
       // The painting already contains this building. Keep only its interaction data.
       placed.push({plateOnly:true,sceneObjectId:shop.id,buildingSceneId:id,name:shop.name,
         sceneBuilding:true,matrixPlacement:true,rot:0,x:0,z:-21,w:15,depth:190,lit:36});
     }
-    return window.composeAsagayaStreet(facade);
+    for(const patch of street.patches || []){
+      const img=new Image();
+      img.src='data:image/webp;base64,'+patch.image;
+      try{await img.decode()}catch{continue}
+      ctx.drawImage(img,patch.x*scale,patch.y,img.width*scale,img.height);
+      if(patch.fire){
+        const [l,t,r,b]=patch.box;
+        const x=(l+r)*facade.width/2000,y=(t+b)*facade.height/2000;
+        const glow=ctx.createRadialGradient(x,y,0,x,y,patch.fire.radius*facade.width/32);
+        glow.addColorStop(0,'rgba(255,153,54,'+patch.fire.brightness*.55+')');
+        glow.addColorStop(1,'rgba(255,137,43,0)');
+        ctx.save();ctx.globalCompositeOperation='screen';
+        ctx.fillStyle=glow;ctx.fillRect(0,0,facade.width,facade.height);ctx.restore();
+      }
+    }
+    return street.painted_ground ? facade : window.composeAsagayaStreet(facade);
   }
   let plate=null;
   const originalShops=new Map();
@@ -1309,15 +1528,28 @@
     const texture=new T.Texture(image);
     texture.colorSpace=T.SRGBColorSpace;
     texture.needsUpdate=true;
-    plate=new T.Mesh(new T.PlaneGeometry((street?.width??image.width)/streetPixelsPerUnit,image.height*2/streetPixelsPerUnit),new T.MeshStandardMaterial({map:texture,roughness:1,fog:false}));
+    plate=new T.Mesh(new T.PlaneGeometry(street?.square?192:(street?.width??image.width)/streetPixelsPerUnit,street?.square?384:image.height*2/streetPixelsPerUnit),new T.MeshStandardMaterial({map:texture,roughness:1,fog:false}));
     const lights=document.createElement('canvas');
     lights.width=image.width;lights.height=image.height;
+    plate.userData.pixelsPerUnit=street?.square?1280/192:streetPixelsPerUnit;
     plate.material.emissiveMap=new T.CanvasTexture(lights);
     plate.material.emissive.set(0xffffff);
     wetStreet(plate.material,plate.geometry.parameters.width*streetPixelsPerUnit);
+    plate.userData.landscape=window.YoranLandscape?.create(T,plate,street,current[3]);
     plate.rotation.x=-Math.PI/2;
     // At 30 degrees the 526px threshold meets the walkable lane at z = -20.
-    plate.position.set(0,2.1,-102);
+    plate.position.set(0,2.1,fullBeach(street)?0:plateCenterZ);
+    // Read the painting once. Bilinear sampling avoids colour jumps during walking.
+    const sample=document.createElement('canvas');
+    sample.width=Math.min(256,Math.ceil(image.width/32));sample.height=24;
+    const ctx=sample.getContext('2d');
+    ctx.drawImage(image,0,0,sample.width,sample.height);
+    const pixels=ctx.getImageData(0,0,sample.width,sample.height);
+    const {width,height}=plate.geometry.parameters;
+    plate.userData.groundLight=(x,z)=>window.YoranCrowd.groundTint(
+      pixels,x/width+.5,(z-plate.position.z)/height+.5);
+    plate.userData.walkRange=plateWalkBounds(street,image.height);
+    plate.userData.mask=beachMask(street,image.height);
     plate.visible=false;plate.receiveShadow=true;
     S.add(plate);
     for(const o of placed)originalShops.set(o,{x:o.x,z:o.z,rot:o.rot,w:o.w,depth:o.depth,matrixPlacement:o.matrixPlacement});
@@ -1325,20 +1557,35 @@
   function displayStreet(enabled){
     if(!plate||plate.visible===enabled)return;
     // Keep the player at the same normalized position when toggling the editor.
-    if(enabled)terrainHalfWidth=X;
+    if(enabled){terrainHalfWidth=X;terrainHalfDepth=Z}
+    window.beachMask=enabled?plate.userData.mask:null;
+    const foreground=plate.userData.landscape?.foreground;
+    if(foreground){
+      foreground.enabled.value=enabled;
+      if(enabled)traveller.traverse(node=>{
+        if(node.isMesh)foreground.attach(node.material,true);
+      });
+    }
+    // 112 rows at 3 world units each, normalized to the existing 1.6*Z span.
+    const halfDepth=window.beachMask?.full?240:window.beachMask?210:terrainHalfDepth;
+    pz*=halfDepth/Z;
+    Z=halfDepth;
     const halfWidth=enabled?plate.geometry.parameters.width/2:terrainHalfWidth;
     px*=halfWidth/X;
     X=halfWidth;
     plate.visible=window.paintedStreet=enabled;
+    window.plateWalkRange=enabled?plate.userData.walkRange:null;
     traveller.scale.setScalar(enabled?3.1:1);
     portraitHeight=8.9*1.05*1.38*traveller.scale.y;
     for(const [shop,original] of originalShops){
       const u=paintedDoors[shop.buildingSceneId]?.door;
       if(u==null)continue;
-      Object.assign(shop,enabled?{x:u/streetPixelsPerUnit-X,z:-21,rot:0,w:15,depth:190,matrixPlacement:true}:original);
+      const row=paintedDoors[shop.buildingSceneId].row;
+      const doorZ=Number.isFinite(row)?(row-.5)*Z*1.6-1.5:-21;
+      Object.assign(shop,enabled?{x:u/plate.userData.pixelsPerUnit-X,z:doorZ,rot:0,w:15,depth:190,matrixPlacement:true}:original);
     }
     if(enabled){
-      pz=clamp(pz,-19,42);
+      pz=limitPlateZ(pz,-19,42,px);
       pendingReport=true;
     }
     R.shadowMap.needsUpdate=true;
@@ -1352,8 +1599,16 @@
       S.traverseVisible(bindCurve);
     }else if(bend.value.z)bend.value.z=0;
     const showWalker=traveller.visible;
-    if(playerSprites.get('player')?.ready&&!window.tileEditor)traveller.visible=false;
-    try{return drawStreet(camera)}finally{traveller.visible=showWalker}
+    const portrait=playerSprites.get('player');
+    if(portrait?.ready&&!window.tileEditor){
+      traveller.visible=false;
+      // The hidden walker is not the lens target. Follow the visible portrait.
+      window.tilePortraitFocus=portrait.caster?.position;
+    }
+    try{return drawStreet(camera)}finally{
+      traveller.visible=showWalker;
+      window.tilePortraitFocus=null;
+    }
   };
   function drawStreet(camera){
     if(!plate?.visible)return drawOriginal(camera);
@@ -1392,8 +1647,8 @@
     if(indoors)return;
     syncDistrict();
     syncBusiness();
-    const drive=args[9],url=drive?.[6];
-    if(url||playerSprites.size)syncNpcs(url?[{id:'player',url,u:args[0],v:args[1],facing:drive[7]}]:[],playerSprites);
+    const drive=args[9],rest=args[12]?.restingPlayer,url=rest?.url||drive?.[6];
+    if(url||playerSprites.size)syncNpcs(url?[{...rest,id:'player',url,u:args[0],v:args[1],facing:rest?.facing??drive?.[7]}]:[],playerSprites);
     const nextNpcs=JSON.stringify(args[11]||[]);
     if(nextNpcs!==npcKey){npcKey=nextNpcs;syncNpcs(args[11])}
     setQuality(args[6]!==false);
@@ -1406,7 +1661,7 @@
     }
     if(refresh||force){camera();shopHighlight();}
     if(force){
-      drawScene(cam);
+      drawWithPortraits();
       if(R.getContext().isContextLost())throw Error('WebGL unavailable');
       send({heights:heights(),width:playWidth(),length:Z*1.6});
     }
@@ -1620,8 +1875,8 @@
         while([...npcSprites.values()].some(n=>!n.settled) && performance.now()<deadline)
           await new Promise(resolve=>setTimeout(resolve,50));
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-        drawNpcs(0);drawScene(cam);
-        const layout={sceneReady:true};
+        drawNpcs(0);drawWithPortraits();
+        const layout={sceneReady:true,depthWalk:!!window.beachMask,fullBeach:!!window.beachMask?.full,landscapeMotion:!!plate?.userData.landscape};
         if(typeof args[19]==='boolean' && !args[20]){
           try{layout.shopArt=streetMiniatures()}catch(e){console.warn('Shop preview unavailable',e)}
         }

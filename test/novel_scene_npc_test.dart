@@ -22,6 +22,10 @@ class _SceneController extends ChangeNotifier implements NovelGameController {
   @override
   JsonMap npcVitals = {};
   @override
+  bool get stagingOpening => false;
+  @override
+  bool get sceneFloorPublished => sceneMap.currentScene.sceneAsset['status'] == 'ready';
+  @override
   JsonMap sceneMapPayload = {};
   @override
   Map<String, String> actorActivities = {};
@@ -93,6 +97,7 @@ class _PickupController extends _SceneController {
   final response = Completer<JsonMap>();
   @override
   Future<JsonMap> performSceneInteraction({
+    int dropQuantity = 1,
     String action = 'interact', String targetId = '', String message = '',
     String itemId = '', JsonMap point = const {}, String groundItemId = '',
   }) async {
@@ -115,7 +120,9 @@ class _RewardController extends _SceneController {
       'status': 'ready',
       'asset_package': {
         'scene_id': 'scene-a',
-        'grid': {'width': 2, 'height': 2},
+        // Spawn within pickup range of the seeded flower at (19.53, 12.37).
+        'grid': {'width': 32, 'height': 16},
+        'player_spawn': {'x': 19, 'y': 12},
         'floor': {'url': 'assets/images/portrait_male.png', 'mode': 'side_scroll_backdrop'},
         'objects': [],
       },
@@ -349,7 +356,7 @@ void main() {
 
   testWidgets('Resting actor faces the player without standing up', (tester) async {
     final controller = _SceneController();
-    controller.npcVitals = {'5': {'rest_until': 100}};
+    controller.npcVitals = {'5': {'rest_until': 100, 'activity': '清点药屉存货'}};
     final stage = NovelStagePlan.parse({
       'scene_id': 'scene-a', 'camera': 'medium', 'actors': {'5': 'face'},
     }, '1', 'scene-a')!;
@@ -368,6 +375,7 @@ void main() {
       if (canvas.evaluate().isNotEmpty &&
           (tester.widget<CustomPaint>(canvas).painter as dynamic).npcs.single.pose == 'crouch') break;
     }
+    expect(find.text('清点药屉存货'), findsNothing);
     final dynamic painter = tester.widget<CustomPaint>(canvas).painter;
     final npc = painter.npcs.single;
     final Offset position = npc.position;
@@ -548,6 +556,21 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(npc().poseTransition, 1);
     expect(npc().line, isNull);
+    addTearDown(() => novelSceneConversation.value = {});
+    final talk = <String, dynamic>{
+      'at': DateTime.now().millisecondsSinceEpoch,
+      'scene_id': 'scene-a',
+      'replies': [{'id':'12','text':'我在听。','pose':'stand'}],
+    };
+    novelSceneConversation.value = talk;
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(npc().queuedReply, isNotNull);
+    expect(npc().pose, 'sit');
+    novelSceneConversation.value = {...talk, 'at': 1};
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(npc().queuedReply, isNull);
+    expect(npc().pose, 'sit');
+    novelSceneConversation.value = {};
     final dynamic painter = tester.widget<CustomPaint>(canvas).painter;
     final Offset foot = painter.metrics.project(position.dx, position.dy, .03);
     final box = tester.renderObject<RenderBox>(canvas);

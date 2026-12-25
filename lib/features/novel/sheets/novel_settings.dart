@@ -291,6 +291,11 @@ class _SettingsPanelState extends State<_SettingsPanel> {
         if (!compact) _divider(),
         if (!compact || _showEffects) ...[
           _stylePicker(),
+          _toggle(Icons.photo_library_outlined, '剧情插画',
+              settings.storyIllustrations, settings.setStoryIllustrations),
+          const Text('默认使用地图演出。开启后从下一轮开始生成剧情插画，会产生出图费用。',
+              style: TextStyle(fontSize: 12, color: Colors.white60)),
+          _toggle(Icons.movie_outlined, '地图演出镜头', settings.stageCamera, settings.setStageCamera),
           _toggle(
             LucideIcons.box,
             '3D 效果',

@@ -156,6 +156,7 @@ window.YoranCrowd = (() => {
             colour=mix(colour,min(colour,inner.rgb),smoothstep(.025,.19,inner.a-coverage));
           }
           vec3 pixel=sRGBTransferOETF(vec4(colour,1.)).rgb*tone.rgb;
+          ${atlas?'':'pixel=floor(clamp((pixel-.5)*.97+.5,0.,1.)*63.+.5)/63.;'}
           if(abs(tone.a)>.01){
             float inset=texture2D(map,vMapUv+vec2(sign(tone.a)*${atlas?'3.*texel.x':'.014*texel.x/texel.y'},0.)).a;
             pixel=mix(pixel,vec3(1.,.839,.604),abs(tone.a)*.075*(1.-inset));
@@ -179,8 +180,39 @@ window.YoranCrowd = (() => {
   function maskPass(renderer){
     portraitPass.value=!!renderer.getRenderTarget()?.depthTexture;
   }
-  // Single portraits keep their original resolution but use the same cutout,
+  // Keep the feet planted. Only the artwork changes, never the walk position.
+  function breathScale(actor,id,dt,moving,environment,pose='stand'){
+    if(environment?.reduceMotion)return 1;
+    if(environment?.paused)return actor.breathScale??1;
+    if(actor.breathPhase==null){
+      let seed=0;
+      for(const c of String(id))seed=(seed*31+c.charCodeAt(0))>>>0;
+      actor.breathPhase=(seed*2.39996)%(2*Math.PI);
+      actor.breathRate=2.35+(seed%11)*.05;
+      actor.breathMix=moving?0:1;
+    }
+    actor.breathPhase=(actor.breathPhase+dt*actor.breathRate*(pose==='sleep' ? .65 : 1))%(2*Math.PI);
+    actor.breathMix+=((moving?0:1)-actor.breathMix)*(1-Math.exp(-dt*12));
+    const amplitude=pose==='sleep' ? .011 : pose==='stand' ? .014 : .016;
+    return actor.breathScale=1+amplitude*(1-Math.cos(actor.breathPhase))*actor.breathMix;
+  }
+
+  // Single portraits use a fine pixel grid but share the same cutout,
   // exposure, depth buffer and fade as the instanced pedestrian atlas.
+  // Keep clothing colours recognisable while picking up local light and shade.
+  function groundTint({width,height,data},u,v){
+    const x=Math.max(0,Math.min(width-1,u*width-.5));
+    const y=Math.max(0,Math.min(height-1,v*height-.5));
+    const i=Math.floor(x),j=Math.floor(y),fx=x-i,fy=y-j;
+    const a=(i+j*width)*4,b=i+1<width?a+4:a,step=j+1<height?width*4:0;
+    const rgb=[0,1,2].map(k=>(
+      (data[a+k]*(1-fx)+data[b+k]*fx)*(1-fy)+
+      (data[a+step+k]*(1-fx)+data[b+step+k]*fx)*fy)/255);
+    const luma=rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
+    const scale=Math.min(1.08,.79+.43*luma);
+    return rgb.map(c=>scale+Math.max(-.065,Math.min(.065,(c-luma)*.22)));
+  }
+
   function portrait(T,image){
     const map=new T.Texture(image);
     map.colorSpace=T.SRGBColorSpace;map.needsUpdate=true;
@@ -711,5 +743,5 @@ window.YoranCrowd = (() => {
     }
     return {tick,dispose,get count(){return people.length}};
   }
-  return {create,portrait,reflect,population,streets,route,performanceBudget};
+  return {create,portrait,groundTint,breathScale,reflect,population,streets,route,performanceBudget};
 })();

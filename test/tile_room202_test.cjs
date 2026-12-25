@@ -110,3 +110,15 @@ test('losing a partner, resting or a silent beat cancels an unfinished stage wal
     assert.equal(actor.goal,null);
   }
 });
+
+test('ordinary orders reserve a reachable room slot and reject distant blocked goals',()=>{
+  const nav=window.createRoom202Navigation((x,y)=>x>=400&&x<=700&&y>=300&&y<=450);
+  const cell=nav.nearest(504,402);
+  const actor={cell,x:cell.x,y:cell.y,path:[]};
+  nav.order(actor,['first',600/1024,400/512,false],480,380,p=>Math.abs(p.x-600)<24);
+  assert.ok(actor.path.length);
+  assert.ok(Math.abs(actor.goal.x-600)>=24);
+  nav.order(actor,['second',.95,.1,false],480,380,()=>false);
+  assert.equal(actor.goal,undefined);
+  assert.equal(actor.path.length,0);
+});

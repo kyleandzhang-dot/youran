@@ -52,6 +52,7 @@ class NovelDeveloperPreviewActions {
     this.testGeneratedOpponent,
     this.restoreStatus,
     this.openNpcWorld,
+    this.openNpcAgenda,
     this.testSceneNpcs,
     this.sceneTools,
     this.showFps,
@@ -98,6 +99,7 @@ class NovelDeveloperPreviewActions {
   final Future<void> Function() previewRecovery;
   final Future<void> Function()? restoreStatus;
   final Future<void> Function()? openNpcWorld;
+  final Future<void> Function()? openNpcAgenda;
   final Future<void> Function()? testSceneNpcs;
   final NovelSceneDeveloperControls? sceneTools;
   final ValueNotifier<bool>? showFps;
@@ -450,6 +452,18 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
             ]),
             const SizedBox(height: 18),
           ],
+          if (actions.openNpcAgenda != null) ...[
+            const _DeveloperSectionTitle(
+              title: 'NPC 日程观察',
+              subtitle: '当前存档 · 查看实际位置、今日行程、个人反思和冲突记录',
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.calendar_month_outlined, size: 18),
+              label: const Text('打开日程观察面板'),
+              onPressed: actions.openNpcAgenda,
+            ),
+            const SizedBox(height: 18),
+          ],
           if (actions.testSceneNpcs != null) ...[
             const _DeveloperSectionTitle(title: 'NPC 测试 · 雨中荷塘',
               subtitle: '第二场景 · 三位固定角色 · 本地模型。每次进入重新生成，不写入主线存档。'),
@@ -470,7 +484,7 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
             const SizedBox(height: 18),
           ],
           if (actions.restoreStatus != null) ...[
-            const _DeveloperSectionTitle(title: '角色状态', subtitle: '恢复生命、饱食、水分和体力，体温恢复至 37°C，直接写入当前存档'),
+            const _DeveloperSectionTitle(title: '角色状态', subtitle: '恢复生命、饱食、水分和体力，体感恢复舒适，直接写入当前存档'),
             FilledButton.icon(
               icon: const Icon(Icons.health_and_safety_outlined),
               label: Text(_restoring ? '恢复中…' : '一键恢复状态'),
@@ -945,6 +959,8 @@ class _DeveloperToolsPanelState extends State<_DeveloperToolsPanel> {
                   }).toList(),
                 ),
                 Divider(height: 22, color: Colors.white.withOpacity(.10)),
+                const CharacterStylePicker(),
+                const SizedBox(height: 12),
                 const Text('在场 NPC 姿态', style: TextStyle(
                   color: AppColors.textOnDark, fontSize: 11.5, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 6),

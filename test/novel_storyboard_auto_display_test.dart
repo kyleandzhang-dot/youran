@@ -3,6 +3,8 @@ import 'package:youran_ai/features/novel/novel_text_parser.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:youran_ai/features/novel/novel_stage.dart';
 import 'package:youran_ai/features/novel/novel_models.dart';
 import 'package:youran_ai/features/novel/novel_backend.dart';
 import 'package:youran_ai/features/novel/novel_bgm_service.dart';
@@ -39,8 +41,109 @@ class _Settings extends ChangeNotifier implements NovelSettingsService {
 }
 
 
+class _OpeningBackend extends _Backend {
+  int submissions = 0;
+  @override
+  Future<JsonMap> createSceneAssetTask({
+    required String name, String sceneId = '', String? sessionId,
+    String description = '', String styleHint = '',
+  }) async {
+    submissions++;
+    return {'status': 'completed', 'task_id': 'test'};
+  }
+}
+
 void main() {
+  for (final initial in ['missing', 'processing']) {
+    test('开场地图 $initial 限流后继续等地图发布且不重复提交', () async {
+      final backend = _OpeningBackend();
+      var reads = 0;
+      JsonMap map(String status) => {
+        'current_scene_id': 'street',
+        'current_scene': {
+          'scene_id': 'street', 'name': '药铺',
+          'scene_asset': {
+            'status': status,
+            if (status == 'ready') 'asset_package': {'floor': {'url': 'test'}},
+          },
+        },
+      };
+      final c = NovelGameController(scenarioId:'1', sessionId:'1', backend:backend,
+        socket:_Socket(), bgm:_Bgm(), settings:_Settings(), sceneMapLoader: (_) async {
+          reads++;
+          if (reads == 1) throw const NovelBackendException('请求过快');
+          return map(reads == 2 ? 'processing' : 'ready');
+        });
+      addTearDown(c.dispose);
+      c.sceneMap = NovelSceneMapData.fromDynamic(map(initial));
+      await c.prepareOpeningMap(active: () => true, interval: Duration.zero);
+      expect(c.sceneFloorPublished, isTrue);
+      expect(reads, 3);
+      expect(backend.submissions, initial == 'missing' ? 1 : 0);
+    });
+  }
+
+  test('离开开场后不为其他场景提交任务', () async {
+    final backend = _OpeningBackend();
+    final c = NovelGameController(scenarioId:'1', sessionId:'1', backend:backend,
+      socket:_Socket(), bgm:_Bgm(), settings:_Settings(), sceneMapLoader: (_) async => {
+        'current_scene_id': 'other',
+        'current_scene': {'scene_id': 'other', 'name': '其他'},
+      });
+    addTearDown(c.dispose);
+    c.sceneMap = const NovelSceneMapData(currentSceneId: 'street');
+    await c.prepareOpeningMap(active: () => true, interval: Duration.zero);
+    expect(backend.submissions, 0);
+  });
+
+  test('地图开场按说话人走位 回看不重复走动 跳过交还控制权', () {
+    SharedPreferences.setMockInitialValues({});
+    final c = NovelGameController(scenarioId:'1', sessionId:'1', backend:_Backend(),
+        socket:_Socket(), bgm:_Bgm(), settings:_Settings());
+    addTearDown(c.dispose);
+    c.sceneMap = const NovelSceneMapData(currentSceneId: 'market');
+    c.scenario = const NovelScenario(id:'1', title:'药市', characters:{
+      '1': NovelCharacter(id:'1', name:'石奎'),
+      '2': NovelCharacter(id:'2', name:'柳七娘', aliases:['七娘']),
+    });
+    final msg = NovelMessage.fromJson({
+      'id':'43','role':'assistant','content':'药市',
+      'custom_attributes':{'is_prologue':true,'presentation':'map',
+        'sentence_items':[
+          for (final name in ['石奎','七娘','石奎'])
+            {'type':'dialogue','speakerReason':'prologue','speakerName':name,
+             'currentSentence':'「慢着，先看一眼！」'},
+        ],
+      },
+    });
+    c.messages=[msg];
+    c.sentences=const NovelTextParser().buildSentences(message:msg,isGenerating:false);
+    expect(c.currentStage!.speaker,'1');
+    expect(c.currentStage!.attentionFor('2'),'1');
+    expect(c.currentStage!.actors['1'],StageAction.face);
+    c.goNext();
+    expect(c.currentStage!.actors['2'],StageAction.approach);
+    expect(c.currentStage!.attentionFor('1'),'2');
+    expect(stageSubtitle(c.currentSentence!.text),'慢着 先看一眼');
+    expect(c.currentSentence!.text,'「慢着，先看一眼！」');
+    expect(stageSubtitle('08:30，3.5 枚。'),'08:30 3.5 枚');
+    c.goNext();
+    final directed = NovelStagePlan.opening(
+      scene:'market', turn:'43', lines:c.sentences, people:c.scenario!.characters.values,
+      index:2, furthest:2,
+      beats:const [{},{},{'speaker':'石奎','movement':'withdraw','address':'柳七娘'}],
+    )!;
+    expect(directed.actors['1'],StageAction.withdraw);
+    expect(directed.attentionFor('1'),'2');
+    c.goPrevious();
+    expect(c.currentStage!.actors['2'],StageAction.face);
+    c.finishPrologue();
+    expect(c.currentStage,isNull);
+    expect(c.prologueFinished,isTrue);
+  });
+
   test('序章分镜独立分页、对白署名、末镜不发送空请求', () async {
+    SharedPreferences.setMockInitialValues({});
     final c = NovelGameController(scenarioId:'1', sessionId:'1', backend:_Backend(),
         socket:_Socket(), bgm:_Bgm(), settings:_Settings());
     final msg = NovelMessage.fromJson({
@@ -121,6 +224,11 @@ void main() {
     background=tester.widget<NovelWorldBackground>(find.byType(NovelWorldBackground));
     expect(background.storyboardPanelIndex,1,reason:'cached-image crop change must rebuild independently');
     expect(c.isReaderPagePositionCurrent,isFalse);
+    c.rewindReader();
+    await tester.pump();await tester.pump();
+    background=tester.widget<NovelWorldBackground>(find.byType(NovelWorldBackground));
+    expect(background.url,url);
+    expect(background.storyboardPanelIndex,0,reason:'replay resets the cached crop');
     await tester.pumpWidget(const SizedBox());c.dispose();
     PaintingBinding.instance.imageCache.clear();PaintingBinding.instance.imageCache.clearLiveImages();
   });

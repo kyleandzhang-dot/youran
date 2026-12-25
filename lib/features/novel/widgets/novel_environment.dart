@@ -991,6 +991,7 @@ class NovelWorldBackground extends StatefulWidget {
     this.storyboardPanelIndex = -1,
     this.storyboardGridRows = 2,
     this.characterPresent = false,
+    this.storyLens = false,
     this.isGenerating = false,
     this.weatherEffect = NovelWeatherEffect.none,
     this.timePeriod = NovelTimePeriod.noon,
@@ -1006,6 +1007,7 @@ class NovelWorldBackground extends StatefulWidget {
   final int storyboardPanelIndex;
   final int storyboardGridRows;
   final bool characterPresent;
+  final bool storyLens;
   final bool isGenerating;
   final NovelWeatherEffect weatherEffect;
   final NovelTimePeriod timePeriod;
@@ -2117,7 +2119,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   Widget _buildComicPresentation() {
     // Capture both layers now; outgoing frames must not rebuild from new state.
     final backdrop = _image();
-    final foreground = _image();
+    final foreground = widget.storyLens ? NovelStoryLens(child: _image()) : _image();
     return RepaintBoundary(child: LayoutBuilder(
     builder: (context, box) {
       final width = math.min(box.maxWidth, box.maxHeight * 1.5);
@@ -2313,7 +2315,12 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: NovelSettingsService.sceneEffects,
+    builder: (context, enabled, _) => _buildScene(context, enabled),
+  );
+
+  Widget _buildScene(BuildContext context, bool enabled) {
     // AI 背景统一后处理只发生在世界背景层内部：人物、正文、选项、输入框
     // 都不进入这条链路。时间 / 天气仍然在后面叠加，保留原有昼夜语义。
     final weatherDim = widget.disableEnvironmentTint
@@ -2329,11 +2336,11 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
 
     // 原来人物出现时整张背景 blur=2.2，会连中心主体一起明显变糊。
     // 现在只留极轻的空气柔化；手机低功耗路径本身不会执行 ImageFiltered。
-    final blur = widget.characterPresent ? .65 : 0.0;
+    final blur = enabled && widget.characterPresent ? .65 : 0.0;
 
     final rawBackgroundLayer = _displayedCrop.storyboardMode
         ? _buildFlatImageLayer()
-        : _parallaxReady
+        : enabled && _parallaxReady
         ? _buildParallaxSurface(blur)
         : _buildLegacyBackgroundLayer(blur);
 
@@ -2362,14 +2369,16 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
         1,
         0,
       ]),
-      child: rawBackgroundLayer,
+      child: widget.storyLens && !_displayedCrop.storyboardMode
+          ? NovelStoryLens(child: rawBackgroundLayer)
+          : rawBackgroundLayer,
     );
 
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
         // 1. 继续全屏铺满；只在背景本体内部做统一色彩处理。
-        ClipRect(child: RepaintBoundary(child: backgroundLayer)),
+        ClipRect(child: RepaintBoundary(child: enabled ? backgroundLayer : rawBackgroundLayer)),
 
         // 2. 原有时间 / 天气保持原顺序，避免统一滤镜破坏夜晚、雨雪等语义。
         if (!widget.disableEnvironmentTint)
@@ -2392,7 +2401,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
 
         // 3. 中央主体基本不压；从约 70% 半径以后才逐步进入四周雾暗。
         // 这层主要压住 AI 背景常见的边缘高频细节，不会形成明显黑框。
-        const DecoratedBox(
+        if (enabled) const DecoratedBox(
           decoration: BoxDecoration(
             gradient: RadialGradient(
               center: Alignment(0, -.08),
@@ -2410,7 +2419,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
 
         // 4. 横屏两侧再加极淡的空气层，让左右 HUD / 人物附近少一点杂讯。
         // 中间 60% 完全透明，因此场景主体和远景焦点仍然清楚。
-        const DecoratedBox(
+        if (enabled) const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.centerLeft,
@@ -2428,7 +2437,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
 
         // 5. 底部只在后 40% 开始渐暗，专门给正文 / 选项 / 输入区留对比度。
         // 比旧版 .38 的整底压黑更晚、更柔，不会让场景像套了黑色对话框。
-        const DecoratedBox(
+        if (enabled) const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
@@ -2447,7 +2456,7 @@ class _NovelWorldBackgroundState extends State<NovelWorldBackground>
         // 保留生成中的轻微光感，但不让它成为长期滤镜。
         IgnorePointer(
           child: AnimatedOpacity(
-            opacity: widget.isGenerating ? .15 : .045,
+            opacity: enabled ? (widget.isGenerating ? .15 : .045) : 0,
             duration: const Duration(milliseconds: 600),
             child: const DecoratedBox(
               decoration: BoxDecoration(

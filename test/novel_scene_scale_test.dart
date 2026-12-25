@@ -3,7 +3,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_scene_scale.dart';
 import 'package:youran_ai/features/novel/novel_scene_npc.dart';
 
+import 'package:youran_ai/features/novel/novel_portrait_pose.dart';
+
 void main() {
+  test('Four-pose sheet preserves scale and foot anchor', () {
+    Rect bounds(String pose, Size sprite) => novelScenePoseRect(
+      ground: const Offset(120, 300), standingSize: const Size(147, 560),
+      spriteSize: sprite, standingDrawWidth: 73.5, pose: pose);
+    final crouch = bounds('crouch', const Size(213, 314));
+    final sleep = bounds('sleep', const Size(597, 119));
+    expect(crouch.size, const Size(106.5, 157));
+    expect(sleep.width, closeTo(280, .001));
+    expect(sleep.height, closeTo(280 * 119 / 597, .001));
+    for (final rect in [crouch, sleep]) {
+      expect(rect.bottomCenter, const Offset(120, 300));
+    }
+  });
+
+  test('Wide battle poses get room without crossing the other lane', () {
+    double frame(String url) => novelBattleFrameWidth(
+      portrait: url, stageWidth: 1000, height: 400, lane: .32);
+    expect(frame('hero.webp'), 320);
+    expect(frame('hero-poses-battle_crouch_sleep-stand.webp'), 480);
+  });
   test('Narrowing walkable ground never shrinks the character', () {
     Size size(double width) => novelSceneStandingSize(
       canvasSize: const Size(1536, 864),

@@ -15,6 +15,7 @@ import 'novel_fps.dart';
 import 'preview_orientation_stub.dart'
     if (dart.library.js_interop) 'preview_orientation_web.dart';
 import 'npc_laboratory.dart';
+import 'npc_agenda_panel.dart';
 import 'npc_pond_preview.dart';
 import 'novel_backend.dart';
 import 'novel_game_controller.dart';
@@ -25,6 +26,8 @@ import 'novel_shop_view.dart';
 import 'novel_display_mode.dart';
 import 'http_novel_backend.dart';
 import 'novel_models.dart';
+import 'widgets/novel_quest_brief.dart';
+import 'novel_stage.dart';
 import 'novel_sheets.dart';
 import 'novel_widgets.dart';
 import 'novel_battle_page.dart';
@@ -99,8 +102,14 @@ class _NovelGamePageState extends State<NovelGamePage>
   bool _joystickTouched = false;
   Timer? _sceneIdleTimer;
   int _arrivalWaitSeconds = 0;
+  bool _openingInteraction = false;
   final _sceneIdleGate = NovelSceneIdleGate();
   final _sceneIdleClock = Stopwatch()..start();
+
+  // Walking must not cancel a local decision that is already in flight.
+  void _onExplorationMotion() {
+    if (!controller.localNpcEnabled) _markScenePlayerActivity();
+  }
 
   void _markScenePlayerActivity() {
     _sceneIdleGate.activity(_sceneIdleClock.elapsed);
@@ -118,6 +127,16 @@ class _NovelGamePageState extends State<NovelGamePage>
   bool _drawerOpen = false;
   bool _routeCovered = false;
 
+  bool get _mustLeaveExploration =>
+      controller.forcedBattlePending || controller.showEnding ||
+      controller.isCinematic || controller.pendingFateRevert ||
+      controller.stagingOpening;
+
+  bool get _canEnterExploration =>
+      !_mustLeaveExploration && controller.canExploreScene &&
+      !controller.isGenerating &&
+      (_joystickTouched || (!controller.isReaderRevealing && !controller.hasNext));
+
   bool get _worldPaused => _inputFocusNode.hasFocus || _worldBlocked;
 
   bool get _worldBlocked =>
@@ -132,7 +151,7 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   void _toggleWorldPause() {
     FocusManager.instance.primaryFocus?.unfocus();
-    _markScenePlayerActivity();
+    _sceneIdleGate.activity(_sceneIdleClock.elapsed);
     _joystickActive.value = false;
     _joystickIntent.value = Offset.zero;
     setState(() => _manualPause = !_manualPause);
@@ -156,6 +175,8 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   void _syncOnlineWorldClock() {
     if (!mounted) return;
+    controller.stage.setPaused(_worldPaused);
+    if (_worldPaused) controller.replyWait.suspend(_sceneIdleClock.elapsed);
     final active = controller.downed
         ? !_manualPause && !_routeCovered && !_battleOpen && !controller.isGenerating &&
             WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed
@@ -178,7 +199,7 @@ class _NovelGamePageState extends State<NovelGamePage>
     final now = DateTime.now();
     final recovering =
         controller.playerScenePose == 'crouch' &&
-        (double.tryParse('${controller.survivalState['stamina']}') ?? 100) < 100;
+        (double.tryParse('${controller.survivalState['stamina']}') ?? 100) < (double.tryParse('${controller.survivalState['stamina_cap']}') ?? 100);
     final syncSeconds = recovering || controller.downed ? 1 : 5;
     if (active == _worldClockWasActive &&
         (!active ||
@@ -193,6 +214,8 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   bool _entryModeHydrated = false;
   bool _explorationSceneLoaded = false;
+  bool _openingReleased = false;
+  bool _readWithoutMap = false;
   double _streetInset = 0;
   bool _displayReady = false;
   bool _nativeSceneWeatherActive=false;
@@ -227,6 +250,8 @@ class _NovelGamePageState extends State<NovelGamePage>
   NovelSceneBarkActor? _pendingTalkTarget;
   List<NovelSceneBarkActor> _talkTargets = const <NovelSceneBarkActor>[];
   NovelSceneBarkActor? _targetSceneActor;
+  NovelSceneBarkActor? _storyTarget;
+  String _storyTargetScene = '';
   String _actorInputMode = 'choose';
   bool _pendingItemReference = false;
   bool _itemDragging = false;
@@ -326,9 +351,13 @@ class _NovelGamePageState extends State<NovelGamePage>
       final arrival = controller.readyArrival;
       final readerSettled = controller.usesStoryMap && !controller.hasNext &&
           !controller.isReaderRevealing && !controller.isPrologue && !controller.stage.active;
+      final wait = controller.replyWait;
+      final waitingOnStage = wait.story && controller.usesStoryMap &&
+          controller.onLastReaderPage && !controller.hasNext && !controller.hasNextStoryboardFrame &&
+          !controller.isReaderRevealing && !controller.isPrologue;
       final available =
           !_worldPaused &&
-          (_joystickTouched || (arrival.isNotEmpty && readerSettled)) &&
+          (_joystickTouched || waitingOnStage || (arrival.isNotEmpty && readerSettled)) &&
           _explorationSceneLoaded &&
           controller.canExploreScene &&
           _inputController.text.trim().isEmpty &&
@@ -344,11 +373,14 @@ class _NovelGamePageState extends State<NovelGamePage>
           !_endingOpen &&
           snapshot != null &&
           snapshot['scene_id'] == controller.sceneMap.currentSceneId &&
-          (snapshot['player'] is! Map ||
-              snapshot['player']['moving'] != true) &&
+          ModalRoute.of(context)?.isCurrent == true &&
+          !_fateOpen && !_balanceOpen &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-      final ready = available && ModalRoute.of(context)?.isCurrent == true &&
-          !_joystickActive.value && !_fateOpen && !_balanceOpen;
+      final moving = _joystickActive.value ||
+          (snapshot?['player'] is Map && snapshot?['player']['moving'] == true);
+      if (moving && _joystickTouched) _openingInteraction = true;
+      final opening = controller.isPrologue && !_openingInteraction;
+      final ready = available && !moving && !opening;
       if (ready && arrival.isNotEmpty) {
         controller.stageGate.queue(arrival, controller.sceneMap.currentSceneId,
             controller.currentStoryboardTurnId, eventId: arrival);
@@ -362,10 +394,36 @@ class _NovelGamePageState extends State<NovelGamePage>
         unawaited(_continueFromExploration(eventId));
         return;
       }
+      if (wait.pending) {
+        final story = wait.story;
+        final seconds = wait.seconds;
+        if (controller.forcedBattlePending || controller.downed || controller.showEnding) {
+          wait.cancel();
+          return;
+        }
+        if (wait.take(_sceneIdleClock.elapsed, scene: controller.sceneMap.currentSceneId,
+            turn: controller.currentStoryboardTurnId,
+            ready: ready && !waiting && arrival.isEmpty &&
+                (story ? (_joystickTouched || waitingOnStage) :
+                    _joystickTouched && !controller.stage.active))) {
+          _sceneIdleGate.activity(_sceneIdleClock.elapsed);
+          if (story) {
+            _showMainView(exploring: false);
+            unawaited(_continueFromExploration('', seconds: seconds, count: wait.unanswered));
+          } else {
+            unawaited(controller.sendSceneTalk('', event: 'idle', waitId: wait.token,
+                channel: wait.channel, targetId: wait.channel == 'private' ? wait.actor : '')
+                .catchError((Object _) => <String, dynamic>{}));
+          }
+        }
+        return;
+      }
       if (!_sceneIdleGate.takeAttempt(
         _sceneIdleClock.elapsed,
         sceneId: controller.sceneMap.currentSceneId,
-        available: available && _joystickTouched && arrival.isEmpty && !waiting,
+        available: available && _joystickTouched && arrival.isEmpty &&
+            !waiting && !controller.stage.active && !controller.downed,
+        moving: moving,
         local: controller.localNpcEnabled,
       )) {
         return;
@@ -469,17 +527,32 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   bool _continuingFromExploration = false;
 
-  Future<void> _continueFromExploration(String eventId) async {
+  Future<void> _continueFromExploration(String eventId, {int seconds = 0, int count = 0}) async {
+    final before = controller.currentStoryboardTurnId;
     _continuingFromExploration = true;
     try {
-      await controller.continueFromExploration(eventId: eventId);
+      if (seconds > 0) {
+        await controller.resumeUnansweredStory(seconds, count);
+      } else {
+        await controller.continueFromExploration(eventId: eventId);
+      }
     } finally {
-      if (mounted) setState(() => _continuingFromExploration = false);
+      if (mounted) {
+        setState(() => _continuingFromExploration = false);
+        if (controller.currentStoryboardTurnId == before && _canEnterExploration) {
+          _showMainView(exploring: true);
+        }
+      }
     }
   }
 
   void _onControllerChanged() {
     if (!mounted) return;
+    if (controller.isPrologue && controller.prologueFinished &&
+        controller.canExploreScene && !_openingReleased && !controller.isGenerating) {
+      _openingReleased = true;
+      _joystickTouched = true;
+    }
     if (controller.downed) {
       _manualPause = false;
       _joystickActive.value = false;
@@ -499,13 +572,16 @@ class _NovelGamePageState extends State<NovelGamePage>
       setState(() => _joystickTouched = false);
     }
     _syncOnlineWorldClock();
-    if ((_targetSceneActor != null || _pendingTalkTarget != null) &&
+    if ((_targetSceneActor != null || _pendingTalkTarget != null || novelSceneApproach.value['action_name'] != null) &&
         novelSceneApproach.value['scene_id'] !=
             controller.sceneMap.currentSceneId) {
       _clearTargetSceneActor();
     }
     _restoreEntryMode();
 
+    if (_joystickTouched || _storyTargetScene != controller.sceneMap.currentSceneId) {
+      _storyTarget = null;
+    }
     final generationNotice = controller.takeGenerationNotice();
     if (generationNotice != null) {
       _lastGeneratingForBarks = controller.isGenerating;
@@ -843,13 +919,21 @@ class _NovelGamePageState extends State<NovelGamePage>
     return targets.map(_resolveSceneActorVisuals).toList(growable: false);
   }
 
-  NovelSceneBarkActor? get _resolvedTargetSceneActor {
-    final actor = _targetSceneActor;
-    return actor == null ? null : _resolveSceneActorVisuals(actor);
+  List<JsonMap> _mapActors(NovelStagePlan? plan) {
+    final local = _resolvedTalkTargets;
+    final rows = [for (final actor in local) actor.toJson()];
+    if (plan == null || !controller.stagingOpening) return rows;
+    // Draw the opening cast without adding them to persistent talk targets.
+    for (final person in controller.scenario?.characters.values ?? const <NovelCharacter>[]) {
+      if (!plan.cast.contains(person.id) || person.portraitUrl.isEmpty ||
+          local.any((a) => a.id == person.id || a.name == person.name)) continue;
+      rows.add(NovelSceneBarkActor(id: person.id, name: person.name, kind: 'story',
+          portraitUrl: person.portraitUrl, source: 'opening').toJson());
+    }
+    return rows;
   }
 
-  String get _resolvedTargetSceneActorImageSource {
-    final actor = _resolvedTargetSceneActor;
+  String _targetImageSource(NovelSceneBarkActor? actor) {
     if (actor == null) return '';
 
     final avatar = actor.avatarUrl.trim();
@@ -920,7 +1004,22 @@ class _NovelGamePageState extends State<NovelGamePage>
   }
 
   void _handleSceneBarkTap(NovelSceneBark bark) {
-    if (bark.clickable) _handleTalkTargetTap(bark.actor);
+    if (bark.clickable) _addressStoryActor(bark.actor);
+  }
+
+  void _addressStoryActor(NovelSceneBarkActor actor) {
+    if (actor.cleanName.isEmpty || controller.isGenerating) return;
+    _clearTargetSceneActor();
+    setState(() {
+      _joystickTouched = false;
+      _storyTarget = actor;
+      _storyTargetScene = controller.sceneMap.currentSceneId;
+    });
+    _requestStoryInputFocusAfterFrame();
+  }
+
+  void _clearStoryTarget() {
+    setState(() => _storyTarget = null);
   }
 
   void _handleTalkTargetTap(NovelSceneBarkActor actor) {
@@ -957,9 +1056,35 @@ class _NovelGamePageState extends State<NovelGamePage>
     };
   }
 
-  void _onApproachChanged() {
-    if (!mounted || _pendingTalkTarget == null) return;
+  String get _landmarkTarget {
     final state = novelSceneApproach.value;
+    if (state['status'] != 'reached_landmark' ||
+        state['scene_id'] != controller.sceneMap.currentSceneId) return '';
+    return stringValue(state['action_name']).trim();
+  }
+
+  void _onApproachChanged() {
+    if (!mounted) return;
+    final state = novelSceneApproach.value;
+    if (state['scenery'] != null && state['status'] != 'walking') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || novelSceneApproach.value['nonce'] != state['nonce']) return;
+        novelSceneApproach.value = {};
+        if (state['scene_id'] != controller.sceneMap.currentSceneId) return;
+        if (state['status'] == 'arrived') {
+          unawaited(_sceneryAction(asJsonMap(state['scenery'])));
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('未能走近，请换个位置再试')));
+        }
+      });
+      return;
+    }
+    if (_landmarkTarget.isNotEmpty) {
+      setState(() {});
+      _requestStoryInputFocusAfterFrame();
+      return;
+    }
+    if (_pendingTalkTarget == null) return;
     if (state['status'] == 'arrived' &&
         state['target_id'] == _pendingTalkTarget!.id &&
         state['scene_id'] == controller.sceneMap.currentSceneId) {
@@ -989,7 +1114,8 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   void _onTalkRangeChanged() {
     if (controller.sceneSpatialSnapshot?['player']?['moving'] == true) {
-      _markScenePlayerActivity();
+      if (_landmarkTarget.isNotEmpty) _clearTargetSceneActor();
+      _onExplorationMotion();
     }
     if (!mounted ||
         _targetSceneActor == null ||
@@ -1008,7 +1134,66 @@ class _NovelGamePageState extends State<NovelGamePage>
     await controller.challengeActor(actor.id, actor.name);
   }
 
+  void _walkToLandmark(String id, {String actionName = ''}) {
+    if (!controller.canExploreScene || controller.isGenerating || controller.isCinematic ||
+        controller.forcedBattlePending || controller.currentStage != null || controller.downed) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('当前暂时无法自由探索')));
+      return;
+    }
+    _clearTargetSceneActor();
+    _showMainView(exploring: true);
+    novelSceneApproach.value = {
+      'scene_id': controller.sceneMap.currentSceneId,
+      'landmark_id': id,
+      if (actionName.isNotEmpty) 'action_name': actionName,
+      'nonce': DateTime.now().microsecondsSinceEpoch,
+      'status': 'walking',
+    };
+  }
+
+  Future<void> _sceneryAction(JsonMap entity) async {
+    if (controller.isGenerating || controller.downed || controller.survivalDead) return;
+    _clearTargetSceneActor();
+    final choice = await showDialog<JsonMap>(
+      context: context,
+      barrierColor: Colors.transparent,
+      useSafeArea: false,
+      builder: (_) => NovelSceneryAction(controller: controller, entity: entity),
+    );
+    if (!mounted || choice == null || controller.sceneMap.currentSceneId != entity['scene_id']) return;
+    if (choice['pickup'] == true) {
+      (entity['onPickup'] as VoidCallback?)?.call();
+    } else if (choice['story'] == true) {
+      _handleExplorationEntityTap(asJsonMap(choice['landmark']));
+    } else if (choice['foot'] != null) {
+      novelSceneApproach.value = {
+        'scene_id':entity['scene_id'], 'scenery':{...entity,'frame':null,'draft':choice['draft'],'references':choice['references']}, 'foot':choice['foot'],
+        'nonce':DateTime.now().microsecondsSinceEpoch, 'status':'walking',
+      };
+    }
+  }
+
+  Future<void> _wakeSceneActor(String id) async {
+    if (controller.isSceneTalking || controller.isGenerating) return;
+    _markScenePlayerActivity();
+    _clearTargetSceneActor();
+    try {
+      await controller.sendSceneTalk('醒醒。', channel: 'private', targetId: id);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
   void _handleExplorationEntityTap(JsonMap entity) {
+    if (entity['kind'] == 'scenery') {
+      unawaited(_sceneryAction(entity));
+      return;
+    }
+    if (entity['kind'] == 'landmark_action') {
+      _walkToLandmark(stringValue(entity['id']), actionName: stringValue(entity['name']));
+      return;
+    }
     if (entity['kind'] == 'item_reference') {
       _referenceItemForActor(
         stringValue(entity['item_id']),
@@ -1022,6 +1207,10 @@ class _NovelGamePageState extends State<NovelGamePage>
     }
     if (entity['kind'] == 'npc_action') {
       if (_targetSceneActor?.id != stringValue(entity['character_id'])) return;
+      if (entity['action'] == 'wake') {
+        unawaited(_wakeSceneActor(_targetSceneActor!.id));
+        return;
+      }
       if (entity['action'] == 'challenge') {
         unawaited(_chooseChallenge());
         return;
@@ -1049,12 +1238,16 @@ class _NovelGamePageState extends State<NovelGamePage>
     _handleTalkTargetTap(matches.first);
   }
 
-  void _referenceItemForActor(String itemId, String actorId) {
+  Future<void> _referenceItemForActor(String itemId, String actorId) async {
     final item = controller.inventory.storyItems
         .where((i) => i.id == itemId)
         .firstOrNull;
     if (item == null || controller.isSceneTalking || controller.isGenerating)
       return;
+    final scene = controller.sceneMap.currentSceneId;
+    final count = item.quantity > 1
+        ? await showNovelItemQuantity(context, item, action: '引用') : 1;
+    if (!mounted || count == null || controller.sceneMap.currentSceneId != scene) return;
     final player = controller.protagonist;
     final actor = actorId == 'self'
         ? NovelSceneBarkActor(
@@ -1075,7 +1268,7 @@ class _NovelGamePageState extends State<NovelGamePage>
         ...novelSceneApproach.value,
         'item_mode': true,
       };
-      controller.referenceInteractionItem(item);
+      controller.referenceInteractionItem(item, quantity: count);
       return;
     }
     controller.goLatest();
@@ -1091,7 +1284,7 @@ class _NovelGamePageState extends State<NovelGamePage>
       'target_id': actorId,
       'item_mode': true,
     };
-    controller.referenceInteractionItem(item);
+    controller.referenceInteractionItem(item, quantity: count);
   }
 
   Future<void> _offerStoryAction(JsonMap result) async {
@@ -1108,7 +1301,18 @@ class _NovelGamePageState extends State<NovelGamePage>
         ],
       ),
     );
-    if (!mounted || proceed != true) return;
+    if (!mounted) return;
+    if (result.containsKey('landmark_action')) {
+      if (proceed != true || _landmarkTarget.isEmpty ||
+          novelSceneApproach.value['nonce'] != result['approach_nonce']) {
+        if (_inputController.text.isEmpty) {
+          _inputController.text = stringValue(result['landmark_action']);
+        }
+        return;
+      }
+      _clearTargetSceneActor();
+    }
+    if (proceed != true) return;
     _showMainView(exploring: false);
     await controller.sendPlayerMessage(input);
   }
@@ -1119,7 +1323,7 @@ class _NovelGamePageState extends State<NovelGamePage>
         action: targetId != 'self' && text.trim().isEmpty ? 'offer' : 'use',
         targetId: targetId,
         message: text,
-        itemId: controller.interactionItem?.id ?? '',
+        itemId: controller.directInteractionItem?.id ?? '',
       );
       if (!mounted) return;
       if (result['trigger_story'] == true) await _offerStoryAction(result);
@@ -1155,6 +1359,17 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   Future<void> _performItemAction(JsonMap entity) async {
     try {
+      var quantity = 1;
+      if (entity['kind'] == 'item_drop' && stringValue(entity['target_id']).isEmpty) {
+        final scene = controller.sceneMap.currentSceneId;
+        final item = controller.inventory.storyItems.where((i) => i.id == entity['item_id']).firstOrNull;
+        if (item == null) throw const NovelBackendException('物品已不在背包中');
+        if (item.quantity > 1) {
+          final count = await showNovelItemQuantity(context, item, action: '放下');
+          if (!mounted || count == null || scene != controller.sceneMap.currentSceneId) return;
+          quantity = count;
+        }
+      }
       await controller.performSceneInteraction(
         action: entity['kind'] == 'ground_pickup'
             ? 'pickup'
@@ -1162,6 +1377,7 @@ class _NovelGamePageState extends State<NovelGamePage>
         targetId: stringValue(entity['target_id']),
         itemId: stringValue(entity['item_id']),
         groundItemId: stringValue(entity['ground_item_id']),
+        dropQuantity: quantity,
         point: asJsonMap(entity['point']),
       );
     } catch (error) {
@@ -1181,20 +1397,19 @@ class _NovelGamePageState extends State<NovelGamePage>
     if (!const {'rest', 'stand', 'sleep'}.contains(action)) return;
     _inputFocusNode.unfocus();
     try {
-      if (action != 'stand' && controller.playerPoseAssets.isEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('首次使用正在准备主角动作，请稍候')));
-      }
       await controller.performSurvivalAction(action);
-      if (mounted && action == 'sleep' && !controller.survivalDead)
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              controller.lastSleepCancelled ? '已取消睡眠' : '你醒来了',
-            ),
-          ),
-        );
+      if (mounted && action == 'sleep' && !controller.survivalDead && !controller.downed) {
+        final message = controller.lastSleepCancelled ? '已取消睡眠' : controller.wakeMessage;
+        if (message.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: const Color(0xCC20262D),
+            duration: Duration(seconds: controller.lastSleepCancelled ? 2 : 5),
+            content: Text(message, textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, height: 1.5)),
+          ));
+        }
+      }
     } catch (e) {
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1206,7 +1421,8 @@ class _NovelGamePageState extends State<NovelGamePage>
   }
 
   void _clearTargetSceneActor() {
-    if (_targetSceneActor == null && _pendingTalkTarget == null) return;
+    if (_targetSceneActor == null && _pendingTalkTarget == null &&
+        novelSceneApproach.value['action_name'] == null) return;
     setState(() {
       _targetSceneActor = null;
       _pendingTalkTarget = null;
@@ -1228,12 +1444,26 @@ class _NovelGamePageState extends State<NovelGamePage>
       throw const NovelBackendException('正在处理角色动作，请稍后再发送');
     if (controller.isGenerating)
       throw const NovelBackendException('剧情正在生成，请稍后再发送');
-    if (controller.isSceneTalking)
+    final canQueueSpeech = _joystickTouched && !controller.isCinematic &&
+        _landmarkTarget.isEmpty && _actorInputMode != 'interaction' &&
+        controller.directInteractionItem == null;
+    if (controller.isSceneTalking && (!canQueueSpeech || controller.waitingForSceneReply))
       throw const NovelBackendException('角色正在回应，请稍后再发送');
     if (controller.forcedBattlePending)
       throw const NovelBackendException('请先处理当前战斗');
-    final target = _actorInputMode == 'choose' ? null : _targetSceneActor;
-    if (controller.interactionItem != null &&
+    if (text.trim().isNotEmpty) _openingInteraction = true;
+    final exploring = _joystickTouched && !controller.isCinematic;
+    if (exploring && _landmarkTarget.isNotEmpty) {
+      unawaited(_offerStoryAction({
+        'story_input': '我来到${_landmarkTarget}旁，尝试${text.trim()}',
+        'landmark_action': text,
+        'approach_nonce': novelSceneApproach.value['nonce'],
+      }));
+      return;
+    }
+    final addressed = exploring ? null : _storyTarget;
+    final target = !exploring || _actorInputMode == 'choose' ? null : _targetSceneActor;
+    if (controller.directInteractionItem != null &&
         target != null &&
         _actorInputMode == 'interaction') {
       unawaited(_useReferencedItem(text, target.id));
@@ -1245,7 +1475,7 @@ class _NovelGamePageState extends State<NovelGamePage>
             .performSceneInteraction(
               targetId: target.id,
               message: text,
-              itemId: controller.interactionItem?.id ?? '',
+              itemId: controller.directInteractionItem?.id ?? '',
             )
             .then(_offerStoryAction)
             .catchError((Object error) {
@@ -1263,12 +1493,16 @@ class _NovelGamePageState extends State<NovelGamePage>
       controller
           .sendPlayerInput(
             text,
-            exploring: _joystickTouched && !controller.isCinematic,
+            exploring: exploring,
+            storyTargetName: addressed?.cleanName ?? '',
             targetId: target?.id ?? '',
           )
           .then((result) {
             if (!mounted) return;
 
+            if (addressed != null && addressed == _storyTarget && controller.lastError.isEmpty) {
+              _clearStoryTarget();
+            }
             if (result['channel'] == 'story' &&
                 controller.lastError.isNotEmpty &&
                 _inputController.text.isEmpty) {
@@ -1432,6 +1666,7 @@ class _NovelGamePageState extends State<NovelGamePage>
 
   @override
   void dispose() {
+    _stageScreen.dispose();
     _showFps.dispose();
     _worldClockTimer?.cancel();
     if (_worldClockWasActive)
@@ -1497,6 +1732,7 @@ class _NovelGamePageState extends State<NovelGamePage>
   }
 
   final _showFps = ValueNotifier(false);
+  final _stageScreen = StageScreen();
   final _sceneTools = NovelSceneDeveloperControls();
 
   NovelDeveloperPreviewActions get _developerPreviewActions =>
@@ -1549,6 +1785,15 @@ class _NovelGamePageState extends State<NovelGamePage>
         previewDamageCritical: () async =>
             controller.previewDeveloperFeedback('damage_critical'),
         testSceneNpcs: controller.backend is! HttpNovelBackend ? null : () => _openNpcTest(true),
+        openNpcAgenda: controller.backend is! HttpNovelBackend ? null : () async {
+          final backend = controller.backend as HttpNovelBackend;
+          final id = controller.sessionId;
+          await Navigator.of(context, rootNavigator: true).push<void>(
+            MaterialPageRoute(builder: (_) => NpcAgendaPanel(
+              load: () => backend.tickWorld(id, active: false, action: 'developer_npc_agenda'),
+            )),
+          );
+        },
         openNpcWorld: controller.backend is! HttpNovelBackend ? null : () => _openNpcTest(false),
         restoreStatus: () async {
           if (controller.isGenerating || controller.isSurvivalActionBusy) {
@@ -1860,6 +2105,7 @@ class _NovelGamePageState extends State<NovelGamePage>
     await Navigator.of(context, rootNavigator: true).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => NovelExplorationPage(
+          dialogueCamera: controller.settings.stageCamera,
           backend: controller.backend,
           controller: controller,
           timePeriod: _timePreviewOverride,
@@ -2637,9 +2883,23 @@ class _NovelGamePageState extends State<NovelGamePage>
     await controller.refreshCurrentGoal();
     if (!mounted) return;
     final contract = controller.currentQuestContract;
-    final leads = asJsonList(contract['parallel_leads']);
-    final steps = controller.subtasks.where((task) =>
-        task['node_id'] == controller.currentGoalNodeId).toList();
+    final board = controller.eventBoard;
+    final lead = asJsonMap(board['lead']);
+    final showLead = lead.isNotEmpty && controller.currentGoal == '自由探索' &&
+        stringValue(board['personal']).isEmpty && stringValue(board['focus']).isEmpty;
+    final overview = controller.goalHeadline;
+    final steps = controller.subtasks
+        .where(
+          (task) =>
+              board.isNotEmpty ||
+              task['node_id'] == controller.currentGoalNodeId,
+        )
+        .toList();
+    final history = [
+      ...asJsonList(board['history']),
+      ...steps.where((s) => s['status'] == 'completed'),
+    ];
+    steps.removeWhere((s) => s['status'] == 'completed');
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -2651,43 +2911,42 @@ class _NovelGamePageState extends State<NovelGamePage>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                stringValue(contract['objective'], controller.currentGoal),
-                style: const TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w700,
+              Text('任务日志', style: Theme.of(context).textTheme.titleLarge),
+              if (_joystickTouched && controller.sentences.isNotEmpty &&
+                  !_manualPause && !controller.isGenerating && !controller.forcedBattlePending)
+                TextButton.icon(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _selectPrimaryTab(_NovelPrimaryTab.journey);
+                    controller.rewindReader();
+                  },
+                  icon: const Icon(Icons.history, size: 18),
+                  label: const Text('回看剧情'),
                 ),
+              const SizedBox(height: 16),
+              NovelQuestBrief(
+                quest: showLead ? lead : contract,
+                headline: showLead ? stringValue(lead['goal']) : overview,
+                extra: !showLead && controller.readerGoal != overview ? controller.readerGoal : '',
               ),
-              if (stringValue(contract['known_problem']).isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Text(stringValue(contract['known_problem'])),
-              ],
-              const SizedBox(height: 20),
-              Text(
-                leads.isEmpty ? '完成以下任一结果' : '可调查的线索',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              for (final row in leads.isEmpty ? asJsonList(contract['outcomes']) : leads)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text('• ${stringValue(row[leads.isEmpty ? 'text' : 'hint'])}'),
+              if (lead.isNotEmpty && !showLead)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text("主线线索 · ${stringValue(lead['scene'])}"),
+                  subtitle: Text(stringValue(lead['goal'])),
+                  children: [Text(stringValue(lead['hint']))],
                 ),
-              const SizedBox(height: 8),
-              Text(
-                leads.isEmpty ? '可以用自己的方法达成等价结果。' : '调查顺序不限，任一线索证实目标即可，也可以另想办法。',
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
-              ),
               if (steps.isNotEmpty) ...[
                 const SizedBox(height: 20),
-                const Text('可选行动', style: TextStyle(fontWeight: FontWeight.w700)),
+                const Text('生存与可选行动', style: TextStyle(fontWeight: FontWeight.w700)),
                 for (final step in steps)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(step['status'] == 'completed'
                         ? Icons.check_circle_outline : Icons.radio_button_unchecked, size: 19),
                     title: Text(stringValue(step['title'])),
-                    subtitle: Text(stringValue(step['completion_evidence'],
-                        stringValue(step['completion_condition']))),
+                    subtitle: stringValue(step['completion_evidence']).isEmpty
+                        ? null : Text(stringValue(step['completion_evidence'])),
                   ),
                 if (!_joystickTouched && controller.canExploreScene && !controller.isGenerating &&
                     !controller.hasNext && !controller.isReaderRevealing && !controller.forcedBattlePending &&
@@ -2702,31 +2961,24 @@ class _NovelGamePageState extends State<NovelGamePage>
                     label: const Text('去探索'),
                   ),
               ],
-              if (asJsonList(contract['progress']).isNotEmpty) ...[
-                const SizedBox(height: 20),
-                const Text(
-                  '已确认的进展',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                for (final row in asJsonList(contract['progress']))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text('• ${stringValue(row['text'])}'),
+              if (board.isNotEmpty) _EventChoices(controller: controller),
+              for (final status in ['completed', 'missed'])
+                if (history.any((row) => row['status'] == status))
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(status == 'completed' ? '已完成' : '已错过'),
+                    children: [
+                      for (final row in history.where((r) => r['status'] == status))
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(stringValue(row['title'])),
+                          subtitle: Text([
+                            for (final key in ['scene', 'completion_evidence', 'effect'])
+                              if (stringValue(row[key]).isNotEmpty) stringValue(row[key]),
+                          ].join(' · ')),
+                        ),
+                    ],
                   ),
-              ],
-              if (contract['not_complete'] is List &&
-                  (contract['not_complete'] as List).isNotEmpty) ...[
-                const SizedBox(height: 20),
-                const Text(
-                  '这些还不算完成',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                for (final row in contract['not_complete'] as List)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text('• $row'),
-                  ),
-              ],
             ],
           ),
         ),
@@ -2747,13 +2999,14 @@ class _NovelGamePageState extends State<NovelGamePage>
       _primaryTab = _NovelPrimaryTab.story;
       _mountedPrimaryTabs.add(_NovelPrimaryTab.story);
       _joystickTouched = exploring;
+      if (exploring) _storyTarget = null;
     });
     _syncOnlineWorldClock();
   }
 
   void _selectPrimaryTab(_NovelPrimaryTab tab) {
-    // The former journey entry now opens the existing illustrated reader.
     if (tab == _NovelPrimaryTab.journey) {
+      _clearTargetSceneActor();
       _showMainView(exploring: false);
       return;
     }
@@ -2835,6 +3088,7 @@ class _NovelGamePageState extends State<NovelGamePage>
       _NovelPrimaryTab.journey => const SizedBox.shrink(),
       _NovelPrimaryTab.world => NovelWorldMapTab(
         controller: controller,
+        onLandmark: _walkToLandmark,
         onMoveStarted: () => _selectPrimaryTab(_NovelPrimaryTab.story),
       ),
       _NovelPrimaryTab.story => const SizedBox.shrink(),
@@ -2844,9 +3098,9 @@ class _NovelGamePageState extends State<NovelGamePage>
   @override
   Widget build(BuildContext context) {
     return Listener(
-      onPointerDown: (_) => _markScenePlayerActivity(),
-      onPointerMove: (_) => _markScenePlayerActivity(),
-      onPointerSignal: (_) => _markScenePlayerActivity(),
+      onPointerDown: (_) => _onExplorationMotion(),
+      onPointerMove: (_) => _onExplorationMotion(),
+      onPointerSignal: (_) => _onExplorationMotion(),
       child: GameShell(
         activeScenarioId: controller.scenarioId,
         onDrawerChanged: (open) {
@@ -2864,49 +3118,59 @@ class _NovelGamePageState extends State<NovelGamePage>
               novelDisplayMode,
             ]),
             builder: (context, _) {
-              // ✅ 将代码粘贴到这里：现在它们处于 AnimatedBuilder 内部
-              // 这样每次文字打完、状态改变时，这里都会重新计算并实时显示摇杆
-              final canExitStory =
-                  controller.canExploreScene &&
-                  !controller.isGenerating &&
-                  (!controller.isReaderRevealing || _joystickTouched) &&
-                  !controller.forcedBattlePending &&
-                  !controller.showEnding &&
-                  !controller.isCinematic &&
-                  !controller.pendingFateRevert &&
-                  (!controller.hasNext || _joystickTouched);
+              final canExitStory = _canEnterExploration;
 
               final isExploring = canExitStory && _joystickTouched;
+              final landmark = isExploring ? _landmarkTarget : '';
+              final inputActor = isExploring
+                  ? (_actorInputMode == 'choose' || _targetSceneActor == null
+                      ? null : _resolveSceneActorVisuals(_targetSceneActor!))
+                  : _storyTarget;
               final explorationActive =
                   isExploring && _primaryTab == _NovelPrimaryTab.story;
               final freezeScene = _worldPaused || controller.isGenerating || controller.downed;
               final canMove = explorationActive && !freezeScene;
-              final togglePause = explorationActive && !controller.isSurvivalActionBusy
+              final pauseable = explorationActive || (controller.usesStoryMap &&
+                  _primaryTab == _NovelPrimaryTab.story && !_battleOpen && !_endingOpen);
+              final togglePause = pauseable && !controller.isSurvivalActionBusy
                   ? _toggleWorldPause : null;
               final hasBackgroundPreview =
                   (_backgroundPreviewBytes?.isNotEmpty ?? false) ||
                   (_backgroundPreviewOverride?.trim().isNotEmpty ?? false);
               final allowMap = !isExploring && !hasBackgroundPreview && _explorationSceneLoaded &&
                   !controller.isCinematic && !controller.forcedBattlePending && !controller.showEnding;
+              final waitingForStage = controller.stagingOpening &&
+                  !_explorationSceneLoaded && !_readWithoutMap;
               final stage = allowMap ? controller.currentStage : null;
-              final liveStage = controller.stage.active ? stage : null;
-              final anchor = liveStage?.cameraAnchor(
-                  liveStage.speaker, controller.sceneSpatialSnapshot) ?? Offset.zero;
-              final keepMapVisible = stage != null || (allowMap && (controller.usesStoryMap || controller.isGenerating)) ||
-                  (_continuingFromExploration && controller.isGenerating);
+              final liveStage = controller.stage.active || controller.stagingOpening ? stage : null;
+              final illustrated = controller.usesStoryMap && !controller.settings.stageCamera &&
+                  controller.storyIllustrationsEnabled && controller.currentStoryboardReadyImageUrl.isNotEmpty;
+              final keepMapVisible = !illustrated && (stage != null ||
+                  (allowMap && (controller.usesStoryMap || controller.isGenerating)) ||
+                  (_continuingFromExploration && controller.isGenerating));
+              final screen = keepMapVisible && controller.usesStoryMap &&
+                  controller.settings.stageCamera && !controller.isGenerating &&
+                  _primaryTab == _NovelPrimaryTab.story
+                  ? _stageScreen : null;
               final hasDialogueBackground = !keepMapVisible && (
                   hasBackgroundPreview ||
-                  (novelStoryboardEnabled &&
+                  (controller.storyIllustrationsEnabled &&
                       controller.currentStoryboardReadyImageUrl.isNotEmpty));
 
-              if (!canExitStory &&
-                  (_joystickTouched ||
-                      _joystickActive.value ||
-                      _joystickIntent.value != Offset.zero)) {
+              // A refresh can temporarily hide controls. Release held input,
+              // but keep the user's exploration choice across the same turn.
+              if (!canMove && (_joystickActive.value ||
+                  _joystickIntent.value != Offset.zero)) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) {
-                    _joystickActive.value = false;
-                    _joystickIntent.value = Offset.zero;
+                  if (!mounted || (_canEnterExploration && _joystickTouched &&
+                      !_worldPaused && !controller.downed)) return;
+                  _joystickActive.value = false;
+                  _joystickIntent.value = Offset.zero;
+                });
+              }
+              if (_joystickTouched && _mustLeaveExploration) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && _joystickTouched && _mustLeaveExploration) {
                     setState(() => _joystickTouched = false);
                   }
                 });
@@ -3006,12 +3270,11 @@ class _NovelGamePageState extends State<NovelGamePage>
                   children: <Widget>[
                     IgnorePointer(
                       ignoring: _manualPause,
-                      child: AnimatedScale(
-                        alignment: Alignment(anchor.dx, anchor.dy),
-                        scale: liveStage?.scale ?? 1,
-                        duration: const Duration(milliseconds: 650),
-                        curve: Curves.easeInOutCubic,
+                      child: NovelStageView(
+                        screen: screen,
                         child: NovelExplorationPage(
+                          stageScreen: screen,
+                          dialogueCamera: controller.settings.stageCamera,
                           developerControls: _sceneTools,
                           backend: controller.backend,
                           controller: controller,
@@ -3033,9 +3296,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                           keepMapVisible: keepMapVisible || explorationActive,
                           worldPaused: freezeScene,
                           stage: liveStage,
-                          sceneCharacters: _resolvedTalkTargets
-                              .map((actor) => actor.toJson())
-                              .toList(growable: false),
+                          sceneCharacters: _mapActors(liveStage),
                           speechEnabled:
                               canMove &&
                               !_inputFocusNode.hasFocus &&
@@ -3051,7 +3312,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                           nearbySpeech: explorationActive && !_worldBlocked &&
                               !controller.isGenerating && !controller.isCinematic &&
                               !controller.forcedBattlePending &&
-                              (_targetSceneActor == null || _actorInputMode == 'choose') &&
+                              landmark.isEmpty && (_targetSceneActor == null || _actorInputMode == 'choose') &&
                               controller.interactionItem == null && !_battleOpen && !_endingOpen,
                           keyboardMovementEnabled:
                               controller.storyStarted &&
@@ -3060,6 +3321,11 @@ class _NovelGamePageState extends State<NovelGamePage>
                               !_endingOpen &&
                               !_balanceOpen &&
                               !_battleOpen,
+                          loadRegions: (scene) => controller.backend.sendSceneTalk({
+                            'event': 'plate_regions',
+                            'scene_id': scene,
+                            'session_id': int.parse(controller.sessionId),
+                          }),
                           onCharacterTap: _handleExplorationEntityTap,
                           sessionId: controller.sessionId,
                           initialSceneName: controller.locationTitle.isNotEmpty
@@ -3083,7 +3349,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                       valueListenable: novelMapEditorVisible,
                       builder: (_, editing, hud) => Offstage(offstage: editing, child: hud),
                       child: Stack(fit: StackFit.expand, children: [
-                    if (!isExploring)
+                    if (!isExploring && !keepMapVisible)
                     IgnorePointer(
                       ignoring: isExploring,
                       child: AnimatedOpacity(
@@ -3104,7 +3370,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                       ),
                     ),
 
-                    if (!isExploring && !keepMapVisible && (novelStoryboardEnabled || hasBackgroundPreview))
+                    if (!isExploring && !keepMapVisible && (controller.storyIllustrationsEnabled || hasBackgroundPreview))
                       IgnorePointer(
                         child: RepaintBoundary(
                           child: AnimatedOpacity(
@@ -3159,14 +3425,6 @@ class _NovelGamePageState extends State<NovelGamePage>
                           );
                           final compact = viewport.compactChrome;
                           final shortWide = viewport.shortWide;
-                          final portraitRail = viewport.portraitPhone;
-                          // Keep the top slot below the clock and clear of the lower navigation.
-                          final railTop = portraitRail ? 116.0 : 70.0;
-                          final railSpace = math.max(1.0, constraints.maxHeight - railTop - 78);
-                          final railCount = controller.inventory.storyItems
-                              .where(NovelQuickItemBar.accepts).take(3).length;
-                          final railSize = railCount == 0 ? 0.0 : ((railSpace - (railCount - 1) * 6) / railCount)
-                              .clamp(36.0, 48.0).toDouble();
                           final sceneArrivalTitle =
                               _sceneArrivalPreviewTitle ??
                               controller.locationTitle;
@@ -3209,8 +3467,17 @@ class _NovelGamePageState extends State<NovelGamePage>
                                         : controller.continueStory,
                                   ),
                                 ),
+                              if (waitingForStage && _primaryTab == _NovelPrimaryTab.story)
+                                Positioned(
+                                  bottom: MediaQuery.paddingOf(context).bottom + 96,
+                                  left: 0, right: 0,
+                                  child: Center(child: TextButton(
+                                    onPressed: () => setState(() => _readWithoutMap = true),
+                                    child: const Text('先读文字', style: TextStyle(color: Colors.white70)),
+                                  )),
+                                ),
                               // Reader gestures stay below the interactive HUD.
-                              if (controller.storyStarted &&
+                              if (controller.storyStarted && !waitingForStage &&
                                   !controller.isCinematic)
                                 Align(
                                   key: const ValueKey<String>(
@@ -3233,17 +3500,38 @@ class _NovelGamePageState extends State<NovelGamePage>
                                         loading: false,
                                         onTap: () {},
                                         child: NovelDialogPanel(
+                                          quickItems: isExploring && !_battleOpen && !_endingOpen
+                                              ? (
+                                                  enabled: canMove,
+                                                  onSelected: (item) {
+                                                    if (_targetSceneActor != null) {
+                                                      setState(() => _actorInputMode = 'interaction');
+                                                    }
+                                                  },
+                                                  onDragging: (value) {
+                                                    if (mounted) setState(() => _itemDragging = value);
+                                                  },
+                                                )
+                                              : null,
+                                          stageScreen: screen,
+                                          illustratedReading: illustrated || !controller.usesStoryMap || controller.currentPortraitUrl.trim().isEmpty,
                                           controller: controller,
                                           isExploring: isExploring,
                                           bottomReservedHeight: isExploring ? _streetInset : 0,
                                           active:
                                               _primaryTab ==
                                                   _NovelPrimaryTab.story &&
+                                              !_manualPause &&
                                               !(controller.isPrologue && _worldPaused) &&
                                               !isExploring,
                                           textController: _inputController,
                                           focusNode: _inputFocusNode,
                                           onSend: _sendStoryInput,
+                                          onStageFinished: () {
+                                            if (_canEnterExploration && !_manualPause) {
+                                              _showMainView(exploring: true);
+                                            }
+                                          },
                                           onContinue: controller.continueStory,
                                           onForceContinue:
                                               controller.forceContinue,
@@ -3274,26 +3562,10 @@ class _NovelGamePageState extends State<NovelGamePage>
                                                   null
                                               ? null
                                               : _openCurrentSpeakerProfile,
-                                          targetActorName:
-                                              _actorInputMode == 'choose'
-                                              ? ''
-                                              : (_targetSceneActor?.cleanName ??
-                                                    ''),
-                                          targetActorAvatarUrl:
-                                              _actorInputMode == 'choose'
-                                              ? ''
-                                              : _resolvedTargetSceneActorImageSource,
-                                          targetActorPlaceholder:
-                                              _targetSceneActor == null ||
-                                                  _actorInputMode == 'choose'
-                                              ? ''
-                                              : (_actorInputMode ==
-                                                        'interaction'
-                                                    ? '对${_targetSceneActor!.cleanName}做什么？'
-                                                    : '对${_targetSceneActor!.cleanName}说…'),
-                                          targetActorMode: _actorInputMode,
-                                          onClearTargetActor:
-                                              _clearTargetSceneActor,
+                                          targetActorName: landmark.isNotEmpty ? landmark : inputActor?.cleanName ?? '',
+                                          targetActorAvatarUrl: _targetImageSource(inputActor),
+                                          targetActorMode: landmark.isNotEmpty ? 'landmark' : isExploring ? _actorInputMode : 'story',
+                                          onClearTargetActor: isExploring ? _clearTargetSceneActor : _clearStoryTarget,
                                         ),
                                       ),
                                     ),
@@ -3324,6 +3596,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                                   right: compact ? 10 : 18,
                                   top: shortWide ? 42 : 60,
                                   child: NovelWorldClockControl(
+                                    environment: asJsonMap(controller.survivalState['environment']),
                                     clock: controller.storyClock,
                                     compact: compact,
                                     stacked: true,
@@ -3362,10 +3635,22 @@ class _NovelGamePageState extends State<NovelGamePage>
                                           if (_showLegacyLocationHud)
                                             const SizedBox(height: 6),
                                           NovelGoalHud(
-                                            text: controller.currentGoal,
+                                            text: controller.trackedHeadline,
                                             onTap: _showQuestDetails,
                                             feedbackEvent: controller.hudEvent,
                                           ),
+                                          if (controller.eventBoard.isNotEmpty || controller.subtasks.isNotEmpty)
+                                            TextButton.icon(
+                                              onPressed: _showQuestDetails,
+                                              style: TextButton.styleFrom(
+                                                foregroundColor: Colors.white,
+                                                backgroundColor: Colors.black45,
+                                                visualDensity: VisualDensity.compact,
+                                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                              ),
+                                              icon: const Icon(Icons.menu_book_rounded, size: 15),
+                                              label: const Text('任务日志', style: TextStyle(fontSize: 12)),
+                                            ),
                                           NovelSubtaskHud(
                                             tasks: controller.subtasks,
                                           ),
@@ -3422,63 +3707,12 @@ class _NovelGamePageState extends State<NovelGamePage>
                                       constraints: BoxConstraints(maxHeight: shortWide ? 142 : 280),
                                       child: NovelTalkTargetBar(
                                         targets: _resolvedTalkTargets,
-                                        selectedActorId: _targetSceneActor?.id ?? '',
-                                        onSelected: _handleTalkTargetTap,
-                                        onClear: _clearTargetSceneActor,
+                                        selectedActorId: _storyTarget?.id ?? '',
+                                        onSelected: _addressStoryActor,
+                                        onClear: _clearStoryTarget,
                                       ),
                                     ),
                                   ),
-                                ),
-                              if (isExploring && railCount > 0 &&
-                                  !keyboardActive &&
-                                  !_battleOpen &&
-                                  !_endingOpen &&
-                                  !controller.isGenerating)
-                                Positioned(
-                                  top: railTop,
-                                  bottom: 78,
-                                  right: portraitRail && constraints.maxHeight >= 680 ? 10 : 54,
-                                  width: railSize,
-                                  child: Align(
-                                    alignment: portraitRail ? Alignment.topRight : Alignment.centerRight,
-                                    child: SizedBox(
-                                      height: railCount * railSize + (railCount - 1) * 6,
-                                      child: NovelQuickItemBar(
-                                        axis: Axis.vertical,
-                                        items: controller.inventory.storyItems,
-                                        selectedId:
-                                            controller.interactionItem?.id ??
-                                            '',
-                                        enabled: canMove,
-                                        onSelected: (item) {
-                                          final next =
-                                              controller.interactionItem?.id ==
-                                                  item.id
-                                              ? null
-                                              : item;
-                                          setState(() {
-                                            if (_targetSceneActor != null)
-                                              _actorInputMode = 'interaction';
-                                          });
-                                          controller.referenceInteractionItem(
-                                            next,
-                                          );
-                                        },
-                                        onDragging: (value) {
-                                          if (mounted)
-                                            setState(
-                                              () => _itemDragging = value,
-                                            );
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              if (_itemDragging)
-                                Positioned(
-                                  top: portraitRail ? railTop : 80,
-                                  right: portraitRail ? 114 : 20,
-                                  child: NovelItemCancelTarget(),
                                 ),
                               if (_itemDragging)
                                 const Positioned.fill(
@@ -3600,11 +3834,11 @@ class _NovelGamePageState extends State<NovelGamePage>
                               _NovelPrimaryTab.inventory => 3,
                               _NovelPrimaryTab.journey => 4,
                               _NovelPrimaryTab.world => 5,
-                              _ => isExploring ? 0 : 4,
+                              _ => 0,
                             },
                             onSelected: (index) {
-                              if (index == 0 || index == 4) {
-                                _showMainView(exploring: index == 0);
+                              if (index == 0) {
+                                _showMainView(exploring: true);
                                 return;
                               }
                               final tab = switch (index) {
@@ -3711,7 +3945,7 @@ class _NovelGamePageState extends State<NovelGamePage>
                         onCancel: controller.cancelSleep,
                       ),
                     ),
-                    if (_manualPause && explorationActive)
+                    if (_manualPause)
                       Positioned.fill(
                         child: NovelPauseOverlay(onResume: _toggleWorldPause),
                       ),
@@ -3797,6 +4031,108 @@ class _NovelGamePageState extends State<NovelGamePage>
           );
         },
       ),
+    );
+  }
+}
+
+class _EventChoices extends StatelessWidget {
+  const _EventChoices({required this.controller});
+  final NovelGameController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final board = controller.eventBoard;
+    final personal = stringValue(board['personal']);
+    final groups = <String, List<JsonMap>>{};
+    for (final item in asJsonList(board['choices'])) {
+      final group = switch (item['source']) {
+        'story' => '主线',
+        'npc' => '角色支线',
+        _ => '偶遇',
+      };
+      (groups[group] ??= []).add(item);
+    }
+    Future<void> change(String action, String value) async {
+      try {
+        await controller.chooseEvent(action, value);
+        if (context.mounted) Navigator.of(context).pop();
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('保存失败，请重新打开任务查看最新状态')));
+        }
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.edit_note),
+          title: const Text('我的目标'),
+          subtitle: Text(personal.isEmpty ? '记下接下来想做的事' : personal),
+          onTap: () async {
+            var draft = personal;
+            final result = await showDialog<String>(
+              context: context,
+              builder: (dialog) => AlertDialog(
+                title: const Text('我的目标'),
+                content: TextFormField(
+                  initialValue: personal,
+                  autofocus: true,
+                  maxLength: 120,
+                  maxLines: 3,
+                  onChanged: (text) => draft = text,
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialog),
+                    child: const Text('取消'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialog, draft.trim()),
+                    child: const Text('保存'),
+                  ),
+                ],
+              ),
+            );
+            if (result != null && context.mounted)
+              await change('personal', result);
+          },
+        ),
+        const Divider(),
+        for (final group in groups.entries) ...[
+          const SizedBox(height: 12),
+          Text('${group.key} · ${group.value.length}',
+              style: const TextStyle(fontWeight: FontWeight.bold)),
+          for (final item in group.value)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(stringValue(item['title'])),
+                subtitle: Text(
+                  [
+                    if (item['goal'] != item['title']) stringValue(item['goal']),
+                    stringValue(item['scene']),
+                    if (item['remaining'] != null) '剩 ${intValue(item['remaining'])} 游戏分钟',
+                    if (item['paused'] == true)
+                      '暂搁'
+                    else if (item['id'] == board['focus'])
+                      '追踪中',
+                  ].join(' · '),
+                ),
+                trailing: PopupMenuButton<String>(
+                  onSelected: (action) => change(action, stringValue(item['id'])),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'focus', child: Text('追踪任务')),
+                    if (item['paused'] != true)
+                      const PopupMenuItem(value: 'pause', child: Text('暂搁')),
+                  ],
+                ),
+              ),
+        ],
+      ],
     );
   }
 }
@@ -4024,6 +4360,17 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
         : ((!hasTimeline || (!controller.hasNext && singleReadyCurrentTurn))
               ? currentReadyImage
               : '');
+    // Rewinding before the first reveal must not keep the final panel on screen.
+    if (preferredCandidate.isEmpty && hasTimeline &&
+        (_displayedStoryboardUrl.isNotEmpty || _promotingUrl.isNotEmpty)) {
+      _promoteToken++;
+      _promotingUrl = '';
+      setState(() {
+        _displayedStoryboardUrl = '';
+        _displayedStoryboardPanelIndex = -1;
+      });
+      return;
+    }
     if (preferredCandidate.isNotEmpty &&
         preferredCandidate != _displayedStoryboardUrl) {
       unawaited(_promoteStoryboard(preferredCandidate));
@@ -4198,6 +4545,7 @@ class _NovelStoryboardStageState extends State<_NovelStoryboardStage> {
     }
 
     final Widget visual = NovelWorldBackground(
+      storyLens: true,
       url: hasMemoryPreview ? '' : selectedUrl,
       memoryBytes: hasMemoryPreview ? previewBytes : null,
       memoryCacheKey: hasMemoryPreview ? widget.backgroundPreviewCacheKey : '',

@@ -104,6 +104,26 @@ void main() {
     });
   }
 
+  testWidgets('半开放模式随创建请求提交', (t) async {
+    await open(t, (path, {required body}) async {
+      tasks.add(body);
+      return submitted;
+    });
+    await tap(t, '半开放');
+    await tap(t, '直接生成 · 5 积分');
+    expect(tasks.single['preferences'], {'叙事模式': '半开放'});
+  });
+
+  testWidgets('自由探索模式随创建请求提交', (t) async {
+    await open(t, (path, {required body}) async {
+      tasks.add(body);
+      return submitted;
+    });
+    await tap(t, '自由探索');
+    await tap(t, '直接生成 · 5 积分');
+    expect(tasks.single['preferences'], {'叙事模式': '自由探索'});
+  });
+
   testWidgets('Direct creation bypasses the model interview', (t) async {
     await open(t, (path, {required body}) async {
       expect(path, endsWith('/submit'));

@@ -79,6 +79,7 @@ class _CreateWorldDialogState extends State<CreateWorldDialog> {
   String? _requestError;
   String _clientRequestId = _newWorldClientRequestId();
   String? _lastSubmission;
+  String _narrativeMode = '自动';
 
   Future<Map<String, dynamic>> _post(
     String path, {
@@ -139,6 +140,9 @@ class _CreateWorldDialogState extends State<CreateWorldDialog> {
         throw ApiException('当前登录状态缺少用户ID，请重新登录');
       }
 
+      if (_narrativeMode != '自动') {
+        preferences = {...preferences, '叙事模式': _narrativeMode};
+      }
       final signature = jsonEncode([idea, _selectedMode, preferences]);
       if (_lastSubmission != null && _lastSubmission != signature) {
         _clientRequestId = _newWorldClientRequestId();
@@ -250,6 +254,31 @@ class _CreateWorldDialogState extends State<CreateWorldDialog> {
                   children: [_mode('novel', '互动梦境'), _mode('cinema', '电影模式')],
                 ),
                 const SizedBox(height: 12),
+              ],
+              if (!cinema) ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final mode in const ['自动', '强剧情', '半开放', '自由探索'])
+                      ChoiceChip(
+                        selected: mode == _narrativeMode,
+                        showCheckmark: false,
+                        label: Text(mode),
+                        visualDensity: VisualDensity.compact,
+                        onSelected: _isLoading
+                            ? null
+                            : (_) => setState(() => _narrativeMode = mode),
+                      ),
+                  ],
+                ),
+                Text(switch (_narrativeMode) {
+                  '强剧情' => '按六幕主线推进，保留明确结局。',
+                  '半开放' => '保留主线方向，遇到事件可以参与，也可以离开。',
+                  '自由探索' => '不设主线，跟随兴趣探索当地生活与人物。',
+                  _ => '根据你的设定选择叙事方式，未指定时默认半开放。',
+                }, style: TextStyle(color: DreamTheme.muted, fontSize: 12)),
+                const SizedBox(height: 14),
               ],
               DreamGuide(
                 key: ValueKey(_selectedMode),

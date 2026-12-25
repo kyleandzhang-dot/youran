@@ -1,5 +1,6 @@
 import 'dart:ui' show Offset, Rect;
 import 'dart:math' as math;
+const novelNearbyVoiceRadius = 8.232;
 const novelPrivateTalkRadius = .18;
 
 bool novelCanPrivateTalk(Map<String,dynamic>? snapshot, String targetId) {
@@ -61,7 +62,7 @@ List<Offset> novelHearingOutline(Offset origin,Offset forward,Offset scale,List<
     final angle=2*math.pi*index/128;
     final x=math.cos(angle),y=math.sin(angle);
     final cosine=forward.dx*x+forward.dy*y;
-    final radius = 3.675 * (.85 + .5*cosine + .1*cosine*cosine);
+    final radius = novelNearbyVoiceRadius * (.85 + .5*cosine + .1*cosine*cosine);
     final delta=Offset(radius*x/scale.dx,radius*y/scale.dy);
     var end=1.0;
     for(final box in blockers) {

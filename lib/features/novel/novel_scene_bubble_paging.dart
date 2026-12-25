@@ -55,6 +55,30 @@ int novelSceneReplyStartMilliseconds(Map<String,dynamic> dialogue) {
 bool novelSceneReplyIsPrivate(Map reply, Map dialogue) =>
     (reply['channel'] ?? dialogue['channel']) == 'private';
 
+/// Actions share the bubble clock, including late replies and multi-page lines.
+typedef NovelReplyCue = ({int index, int start, int end, int release, Map reply});
+
+List<NovelReplyCue> novelReplyCues(Map<String, dynamic> dialogue) {
+  final cues = <NovelReplyCue>[];
+  var end = ((dialogue['at'] as num?)?.toInt() ?? 0) +
+      novelSceneReplyStartMilliseconds(dialogue);
+  for (final reply in dialogue['replies'] as List? ?? const []) {
+    final pages = novelSceneBubblePages('${reply['text'] ?? ''}',
+        private: novelSceneReplyIsPrivate(reply, dialogue));
+    final start = end;
+    end += pages.length * novelSceneBubblePageMilliseconds;
+    final walking = reply['move_timing'] == 'during' && reply['movement'] is Map;
+    cues.add((index: cues.length, start: start, end: end,
+        release: pages.isEmpty ? 0 : walking ? start : end, reply: reply as Map));
+  }
+  return cues;
+}
+
+Map<String, int> novelSceneActionTimes(Map<String, dynamic> dialogue) => {
+  for (final cue in novelReplyCues(dialogue))
+    if (cue.start != cue.end) '${cue.reply['id']}': cue.release,
+};
+
 int novelSceneDialogueDuration(Map<String, dynamic> dialogue) {
   final replies=dialogue['replies'] as List? ?? const [];
   final playerTime = novelScenePlayerBubbleDuration(dialogue);
@@ -72,38 +96,60 @@ int novelSceneDialogueDuration(Map<String, dynamic> dialogue) {
 }
 
 class NovelSceneBubblePlayback {
-  const NovelSceneBubblePlayback(this.text,this.age,{this.isPrivate=false});
+  const NovelSceneBubblePlayback(this.text,this.age,{this.isPrivate=false, this.speakerName = '', this.speakerId='', this.targetId='', this.targetName='',this.typingAge});
+  final String speakerName;
+  final String speakerId;
+  final String targetId;
+  final String targetName;
+  final double? typingAge;
+
+  String label(Map<String,String> names) {
+    final target = targetId == 'player' ? '你' : targetName.isNotEmpty ? targetName : names[targetId];
+    if (target == null || target.isEmpty) return isPrivate ? '低声说' : '';
+    return isPrivate ? '低声对$target说' : '对$target说';
+  }
+  String? partnerOf(String id) {
+    if (targetId.isEmpty || targetId == speakerId) return null;
+    if (speakerId == id) return targetId;
+    if (targetId == id) return speakerId;
+    return null;
+  }
+
   final bool isPrivate;
   final String text;
   final double age;
 }
 
 NovelSceneBubblePlayback? novelSceneBubblePlayback(
-    Map<String,dynamic> dialogue,String actorId,int nowMs) {
+    Map<String,dynamic> dialogue,String? actorId,int nowMs) {
   final elapsed=nowMs-((dialogue['at'] as num?)?.toInt() ?? 0);
-  NovelSceneBubblePlayback? playback(String text,int offset,bool private) {
+  NovelSceneBubblePlayback? playback(String text,int offset,bool private,Map reply) {
     if(elapsed<offset)return null;
     final pages=novelSceneBubblePages(text,private:private);
     final page=(elapsed-offset)~/novelSceneBubblePageMilliseconds;
     if(page>=pages.length)return null;
     return NovelSceneBubblePlayback(pages[page],
-      ((elapsed-offset)%novelSceneBubblePageMilliseconds)/1000.0,isPrivate:private);
+      ((elapsed-offset)%novelSceneBubblePageMilliseconds)/1000.0,isPrivate:private,speakerName:"${reply['name'] ?? ''}".trim(),
+      speakerId:"${reply['id']}",targetId:"${reply['addressed_to'] ?? ''}".trim(),
+      targetName:"${reply['addressed_name'] ?? ''}".trim());
   }
-  if(actorId=='player-dialogue') {
+  if(actorId=='player-dialogue' || (actorId==null && elapsed>=0 && elapsed<novelScenePlayerBubbleDuration(dialogue))) {
     if (elapsed < 0 || elapsed >= novelScenePlayerBubbleMilliseconds) return null;
     final private = dialogue['channel'] == 'private';
     final pages = novelSceneBubblePages('${dialogue['player_text'] ?? ''}', private: private);
     if (pages.isEmpty) return null;
     // One time budget for the entire message, with a single fade in and out.
     final page = elapsed * pages.length ~/ novelScenePlayerBubbleMilliseconds;
-    return NovelSceneBubblePlayback(pages[page], elapsed / 1000.0, isPrivate: private);
+    return NovelSceneBubblePlayback(pages[page], elapsed / 1000.0, isPrivate: private, speakerName: '你', speakerId:'player',
+        targetId:"${dialogue['target_id'] ?? ''}".trim(),targetName:"${dialogue['target_name'] ?? ''}".trim(),
+        typingAge: (elapsed * pages.length % novelScenePlayerBubbleMilliseconds) / 1000.0);
   }
   var offset=novelSceneReplyStartMilliseconds(dialogue);
   for(final reply in dialogue['replies'] as List? ?? const []) {
     final text='${reply['text'] ?? ''}';
     final private=novelSceneReplyIsPrivate(reply,dialogue);
-    if('${reply['id']}'==actorId) {
-      final current=playback(text,offset,private);
+    if(actorId==null || '${reply['id']}'==actorId) {
+      final current=playback(text,offset,private,reply);
       if(current!=null)return current;
     }
     offset+=novelSceneBubblePages(text,private:private).length*novelSceneBubblePageMilliseconds;
@@ -111,9 +157,10 @@ NovelSceneBubblePlayback? novelSceneBubblePlayback(
   return null;
 }
 
-String novelSceneTypewriterText(String text, double age) {
+String novelSceneTypewriterText(String text, double age, {bool player = false}) {
   final chars=text.characters;
-  final duration=(chars.length*.045).clamp(.2,2.6);
+  // Leave reading time before the next page, even in the shorter player window.
+  final duration=(chars.length*.045).clamp(.2,player ? 1.35 : 2.6);
   final fraction=(age/duration).clamp(0.0,1.0);
   return chars.take((chars.length*fraction).floor()).toString();
 }

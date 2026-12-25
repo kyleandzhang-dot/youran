@@ -11,6 +11,13 @@ import 'package:youran_ai/features/novel/novel_scene_proximity.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('full-frame contact maps keep the original vertical coordinate range', () {
+    final controls = TileControls()..depth = .25;
+    final floor = {'mode':'side_scroll_backdrop'};
+    expect(novelSceneWalkRect(controls.floor(floor, fullFrame:true)),
+        const Rect.fromLTRB(0,0,1,1));
+    expect(novelSceneWalkRect(controls.floor(floor)).top, .75);
+  });
   test('Rolling street keeps feet level and taps aligned at a distance', () {
     final ground = ThreeGround({
       'width': 230.4, 'length': 102.4, 'heights': List.filled(65 * 33, 0),
@@ -50,7 +57,7 @@ void main() {
         final tip=camera.project(points[index])-foot;
         final rear=camera.project(points[(index+64)%128])-foot;
         final facing=camera.project(center+Offset(front.dx/ground.width,front.dy/ground.length))-foot;
-        expect((tip-facing*9.345*5.32875).distance,lessThan(.001));
+        expect((tip-facing*9.345*11.9364).distance,lessThan(.001));
         expect(tip.distance/rear.distance,closeTo(1.45/.45,.001));
       }
     }

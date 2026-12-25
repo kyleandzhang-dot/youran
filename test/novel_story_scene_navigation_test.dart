@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_widgets.dart';
 
 void main() {
-  testWidgets('Scene and illustrated story are separate visible navigation entries', (tester) async {
+  testWidgets('The scene is the only play entry, with stable archive callbacks', (tester) async {
     tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -17,20 +17,19 @@ void main() {
     ))));
     await tester.pump();
     expect(find.text('场景'), findsOneWidget);
-    expect(find.text('剧情'), findsOneWidget);
+    expect(find.text('剧情'), findsNothing);
     expect(find.text('经历'), findsNothing);
-    expect(tester.getTopLeft(find.text('剧情')).dy, lessThan(tester.getTopLeft(find.text('场景')).dy));
     expect(tester.getTopLeft(find.text('场景')).dy, lessThan(tester.getTopLeft(find.text('人物')).dy));
-    await tester.tap(find.text('剧情'));
+    await tester.tap(find.text('地图'));
     await tester.pumpAndSettle();
-    expect(selected, 4);
+    expect(selected, 5);
     await tester.tap(find.text('场景'));
     await tester.pumpAndSettle();
     expect(selected, 0);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('All six navigation entries fit a short landscape viewport', (tester) async {
+  testWidgets('All five navigation entries fit a short landscape viewport', (tester) async {
     tester.view.physicalSize = const Size(844, 390);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -39,7 +38,7 @@ void main() {
       selectedIndex: 4, onSelected: (_) {},
     ))));
     await tester.pumpAndSettle();
-    for (final label in ['场景', '人物', '队伍', '背包', '剧情', '地图']) {
+    for (final label in ['场景', '人物', '队伍', '背包', '地图']) {
       expect(find.text(label), findsOneWidget);
     }
     expect(tester.takeException(), isNull);

@@ -4,6 +4,7 @@ import 'dart:js_interop';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
+import 'novel_landscape_depth.dart';
 import 'novel_three_scene.dart';
 
 State<ThreeScene> webSceneState() => _BrowserScene();
@@ -92,24 +93,25 @@ class _BrowserScene extends State<ThreeScene> {
       );
       if (!mounted || failed) return;
       if (bytes == null) throw StateError('Missing scene pixels');
-      send(
-        base64Encode(
-          bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
-        ),
+      final png = bytes.buffer.asUint8List(
+        bytes.offsetInBytes, bytes.lengthInBytes,
       );
+      final street = await landscapeStreet(widget.street, widget.image, png);
+      if (!mounted || failed) return;
+      send(base64Encode(png), street);
     } catch (e) {
       fail(e);
     }
   }
 
-  void send([String? image]) {
+  void send([String? image, Map<String, dynamic>? street]) {
     final message = jsonEncode({
       'params': jsonDecode(widget.params),
       'paused': widget.paused,
       'editing': widget.editing,
       if (image != null) 'image': image,
       if (image != null) 'buildings': widget.buildings,
-      if (image != null) 'street': widget.street,
+      if (image != null) 'street': street ?? widget.street,
     });
     frame?.contentWindow?.postMessage(
       message.toJS,
@@ -151,7 +153,7 @@ class _BrowserScene extends State<ThreeScene> {
       configure();
       frame!.src = Uri.parse(
         web.document.baseURI,
-      ).resolve('assets/assets/tile/index.html#yoran').toString();
+      ).resolve('assets/assets/tile/index.html?plate=outdoor3#yoran').toString();
     },
   );
 }

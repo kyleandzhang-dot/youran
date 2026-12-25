@@ -2,6 +2,60 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_stage.dart';
 
 void main() {
+  test('窄街开场左右错位 后排走近时不能穿过前排', () {
+    final street = StreetStage(streetPixels: 640, columns: 32);
+    const player = Offset(16.5, 16.5);
+    final cast = <Offset>[];
+    bool canStand(Offset p) => p.dx > .5 && p.dx < 31.5;
+    for (var i = 0; i < 4; i++) {
+      final spot = street.slot(i, player, cast, canStand)!;
+      for (final other in [player, ...cast]) {
+        expect((spot.dx - other.dx).abs(), greaterThanOrEqualTo(street.gap));
+      }
+      cast.add(spot);
+    }
+    expect(street.gap, greaterThan(4));
+    expect(cast.first.dx, greaterThan(player.dx));
+    expect(cast[1].dx, lessThan(player.dx));
+    for (final i in [2, 1, 3]) {
+      final move = StageMovement(
+        'line$i',
+        StageAction.approach,
+        cast[i],
+        player,
+        width: 32,
+        height: 32,
+        busy: false,
+        street: street,
+        canStand: canStand,
+        occupied: [player, ...cast.where((point) => point != cast[i])],
+      );
+      expect(move.path, isNotEmpty);
+      cast[i] = move.path.last;
+      for (final other in [
+        player,
+        ...cast.where((point) => point != cast[i]),
+      ]) {
+        expect(
+          (cast[i].dx - other.dx).abs(),
+          greaterThanOrEqualTo(street.gap - .001),
+        );
+      }
+    }
+  });
+
+  test('街道边缘和障碍物会改变站位', () {
+    final street = StreetStage(streetPixels: 640, columns: 32);
+    final point = street.slot(
+      1,
+      const Offset(1, 16),
+      [],
+      (p) => p.dx > 0 && p.dy >= 16,
+    )!;
+    expect(point.dx, greaterThan(1 + street.gap));
+    expect(point.dy, greaterThanOrEqualTo(16));
+  });
+
   test(
     'silent cast members stay directed through the reader pause, never the player',
     () {
@@ -114,6 +168,20 @@ void main() {
     }
   });
 
+  testWidgets('舞台暂停时保留角色控制，恢复后释放', (tester) async {
+    final session = NovelStageSession();
+    var expired = 0;
+    session.start(NovelStagePlan.parse(raw, '1', 'street')!, () => expired++);
+    session.setPaused(true);
+    await tester.pump(const Duration(minutes: 3));
+    expect(session.active, isTrue);
+    expect(expired, 0);
+    session.setPaused(false);
+    await tester.pump(const Duration(seconds: 46));
+    expect(expired, 1);
+    session.clear();
+  });
+
   testWidgets('skip invalidates late replies and cancels timeout, no replay', (
     tester,
   ) async {
@@ -161,7 +229,6 @@ void main() {
     final plan = NovelStagePlan.parse(
       {
         ...raw,
-        'replies': ['一起走吧。', '我想先留下。'],
         'beats': [
           {
             ...raw,
@@ -176,8 +243,6 @@ void main() {
       'street',
     )!;
     final stage = NovelStageSession()..start(plan, () {});
-    expect(stage.repliesFor('42', 'street'), hasLength(2));
-    expect(stage.repliesFor('42', 'city'), isEmpty);
     expect(stage.forTurn('42', 'street', readText: '廖志玲走近。'), plan);
     final beat = stage.forTurn('42', 'street', readText: '张三退开两步。')!;
     expect(beat.movementId, isNot(plan.movementId));
@@ -195,7 +260,6 @@ void main() {
       greaterThan(0),
     );
     stage.clear();
-    expect(stage.repliesFor('42', 'street'), isEmpty);
     expect(stage.forTurn('42', 'street'), isNull);
   });
 

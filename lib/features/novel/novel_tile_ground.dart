@@ -65,7 +65,7 @@ class TileControls extends ChangeNotifier {
     ]);
   }
 
-  Map<String, dynamic> floor(Map<String, dynamic> original) {
+  Map<String, dynamic> floor(Map<String, dynamic> original, {bool fullFrame = false}) {
     // Indoor cutaways already encode perspective and a verified floor patch.
     // Never reinterpret their furniture and walls as outdoor height-map terrain.
     if (!arcade || original['mode'] != 'side_scroll_backdrop') return original;
@@ -80,7 +80,8 @@ class TileControls extends ChangeNotifier {
         'camera_zoom': zoom,
         'walk_band_left': 0.0,
         'walk_band_right': 1.0,
-        'walk_band_top': 1 - depth,
+        // A full-frame mask and the artwork share the same normalized coordinates.
+        'walk_band_top': fullFrame ? 0.0 : 1 - depth,
         'walk_band_bottom': 1.0,
       },
     };

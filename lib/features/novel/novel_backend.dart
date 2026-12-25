@@ -202,6 +202,8 @@ abstract class NovelBackend {
   /// 创建 AI 立绘任务。Flutter 使用同一套图片服务，但用状态轮询代替浏览器 EventSource。
   Future<JsonMap> createImageTask({
     required String description,
+    String referenceUrl = '',
+    JsonMap referenceFeatures = const {},
     required String style,
     bool removeBackground = true,
     bool autoCropAvatar = true,
@@ -296,6 +298,12 @@ abstract class NovelDeveloperContentBackend {
     required String sessionId,
     required String name,
   });
+}
+
+String portraitFailureMessage(String message) {
+  final policy = RegExp(r'审核未通过|content_policy_violation|flagged by a content checker',
+      caseSensitive: false);
+  return policy.hasMatch(message) ? '审核未通过' : message;
 }
 
 class NovelBackendException implements Exception {

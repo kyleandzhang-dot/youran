@@ -2,6 +2,40 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:youran_ai/features/novel/novel_scene_bubble_paging.dart';
 void main() {
+  test('only the active speaker and listener face one another', () {
+    final d = <String,dynamic>{'at':0,'player_text':'你好','target_id':'a','replies':[
+      {'id':'a','name':'甲','addressed_to':'player','text':'好。'},
+      {'id':'b','name':'乙','addressed_to':'a','text':'走吧。'},
+      {'id':'a','name':'甲','text':'大家好。'},
+    ]};
+    const names = {'a':'甲','b':'乙'};
+    NovelSceneBubblePlayback turn(int ms) => novelSceneBubblePlayback(d,null,ms)!;
+    expect(turn(100).label(names),'对甲说');
+    expect(turn(2100).label(names),'对你说');
+    expect(turn(2100).partnerOf('b'),isNull);
+    expect(turn(8100).label(names),'对甲说');
+    expect(turn(8100).partnerOf('b'),'a');
+    expect(turn(8100).partnerOf('a'),'b');
+    expect(turn(8100).partnerOf('player'),isNull);
+    expect(turn(14100).label(names),'');
+    expect(turn(14100).partnerOf('a'),isNull);
+    expect(novelSceneBubblePlayback(d,null,20000),isNull);
+  });
+
+  test('actions wait for their own final page including private replies', () {
+    final text = List.filled(40,'你慢点走。').join();
+    final d = <String,dynamic>{'scene_id':'reef','at':1000,'received_at':5500,
+      'player_text':'走吧','replies':[
+        {'id':'1','text':text,'channel':'private'},
+        {'id':'2','text':'好。'},
+        {'id':'3','text':'','movement':{'x':.4}},
+      ]};
+    final end = novelSceneActionTimes(d);
+    expect(end['1'],5500+novelSceneBubblePages(text,private:true).length*novelSceneBubblePageMilliseconds);
+    expect(end['2'],1000+novelSceneDialogueDuration(d));
+    expect(end['1'],lessThan(end['2']!));
+    expect(end.containsKey('3'),isFalse);
+  });
   test('An exchange owns speech while awaiting and throughout a long reply', () {
     final d=<String,dynamic>{'scene_id':'reef','at':1000,'awaiting_reply':true,'player_text':'你好'};
     expect(novelSceneConversationActive(d,40000,sceneId:'reef'),isTrue);
@@ -13,6 +47,27 @@ void main() {
     expect(novelSceneConversationActive(d,45000,sceneId:'other'),isFalse);
   });
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Each page keeps the current speaker, including private replies and returning speakers', () {
+    final dialogue = <String, dynamic>{
+      'at': 0, 'player_text': '再说一遍', 'channel': 'nearby',
+      'replies': [
+        {'id': '38', 'name': '石奎', 'text': '早市'},
+        {'id': '40', 'name': '谷九', 'text': '等一下', 'channel': 'private'},
+        {'id': '38', 'name': '石奎', 'text': '午前'},
+      ],
+    };
+    const start = novelScenePlayerBubbleMilliseconds;
+    const page = novelSceneBubblePageMilliseconds;
+    expect(novelSceneBubblePlayback(dialogue, 'player-dialogue', 50)?.speakerName, '你');
+    expect(novelSceneBubblePlayback(dialogue, '38', start)?.speakerName, '石奎');
+    expect(novelSceneBubblePlayback(dialogue, '38', start + page), isNull);
+    final aside = novelSceneBubblePlayback(dialogue, '40', start + page)!;
+    expect(aside.speakerName, '谷九');
+    expect(aside.isPrivate, isTrue);
+    final last = novelSceneBubblePlayback(dialogue, '38', start + 2 * page)!;
+    expect(last.speakerName, '石奎');
+    expect(last.text, '午前');
+  });
   test('Four nearby speakers take turns after the player finishes', () {
     final dialogue = <String, dynamic>{
       'at': 0, 'player_text': '大家觉得电影好看吗？', 'received_at': 3000,
@@ -73,6 +128,11 @@ void main() {
     expect(pages.length, greaterThan(1));
     final d = <String,dynamic>{'at':0, 'player_text':text, 'channel':'private'};
     expect(novelSceneDialogueDuration(d), 2000);
+    for (var i = 0; i < pages.length; i++) {
+      final at = (2000 * (i + .8) / pages.length).round();
+      final page = novelSceneBubblePlayback(d, 'player-dialogue', at)!;
+      expect(novelSceneTypewriterText(page.text, page.typingAge!, player: true), pages[i]);
+    }
     expect(novelSceneBubblePlayback(d,'player-dialogue',1999)?.text, pages.last);
     expect(novelSceneBubblePlayback(d,'player-dialogue',2000), isNull);
   });

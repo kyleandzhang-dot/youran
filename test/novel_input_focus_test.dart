@@ -21,7 +21,10 @@ class _TalkingController extends ChangeNotifier implements NovelGameController {
   @override
   NovelInventoryItem? interactionItem;
   @override
-  void referenceInteractionItem(NovelInventoryItem? item) {
+  int interactionQuantity = 1;
+  @override
+  void referenceInteractionItem(NovelInventoryItem? item, {int quantity = 1}) {
+    interactionQuantity = quantity;
     interactionItem = item;
     notifyListeners();
   }
@@ -31,6 +34,15 @@ class _TalkingController extends ChangeNotifier implements NovelGameController {
 }
 
 class _SlowInventory extends _TalkingController {
+  @override
+  final scenePositionUpdates = ValueNotifier<JsonMap>({});
+  @override
+  NovelSceneMapData get sceneMap => const NovelSceneMapData(currentSceneId: 'beach');
+  @override
+  void dispose() {
+    scenePositionUpdates.dispose();
+    super.dispose();
+  }
   final pending = Completer<void>();
   @override
   Future<void> refreshInventory({bool notify = true}) => pending.future;
@@ -77,17 +89,52 @@ class _InputHostState extends State<_InputHost> {
 }
 
 void main() {
-  testWidgets('Story item picker closes cleanly while refreshing and on outside taps', (tester) async {
-    final game = _SlowInventory();
+  testWidgets('Ground stack quantity respects balance and cancellation', (tester) async {
+    const coins = NovelInventoryItem(id:'coin',name:'银两',itemType:'currency',quantity:80);
+    int? selected;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) =>
+        TextButton(onPressed: () async {
+          selected = await showNovelItemQuantity(context, coins, action: '放下');
+        }, child: const Text('放下'))))));
+    await tester.tap(find.text('放下'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '81');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(selected, isNull);
+    await tester.tap(find.text('放下'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '30');
+    await tester.pump();
+    await tester.tap(find.text('确认放下'));
+    await tester.pumpAndSettle();
+    expect(selected, 30);
+  });
+
+  for (final exploring in [false, true])
+  testWidgets('Item picker closes during refresh, exploring=$exploring', (tester) async {
+    final game = _SlowInventory()..inventory = const NovelInventoryData(storyItems: [
+      NovelInventoryItem(id:'water',name:'淡水',itemType:'quest',quantity:1,raw:{'consume_kind':'drink'}),
+      NovelInventoryItem(id:'wood',name:'木材',itemType:'quest',quantity:2),
+      NovelInventoryItem(id:'coin',name:'银两',itemType:'currency',quantity:80),
+    ]);
     final text = TextEditingController();
     final focus = FocusNode();
     final socket = NovelSocketService(baseUrl:'http://localhost',path:'/unused',tokenProvider:()=>null,userIdProvider:()=>null);
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Align(
+    final drops = <String>[];
+    final messages = <String>[];
+    final space = find.byKey(const ValueKey('exploration-item-space'));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: NovelItemPlacementTarget(
+      canPlace: (point) => point == const Offset(400, 300),
+      onPlaced: (item, point) => drops.add(item.id),
+      child: Align(
       alignment: Alignment.bottomCenter,
-      child: NovelInputBar(controller:text,focusNode:focus,socketService:socket,
-        gameController:game,enabled:true,isExploring:false,luckyCardActive:false,
-        luckyCardCount:0,onToggleLuckyCard:(){},onSend:(_){}),
-    ))));
+      child: SizedBox(width: exploring ? 224 : null, child: NovelInputBar(controller:text,focusNode:focus,socketService:socket,
+        gameController:game,enabled:true,isExploring:exploring,luckyCardActive:false,
+        luckyCardCount:0,onToggleLuckyCard:(){},onSend:messages.add)),
+    )))));
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(4, 4));
     await tester.enterText(find.byType(TextField), "草稿");
@@ -96,8 +143,17 @@ void main() {
     for (final outside in [false, true, false]) {
       await tester.tap(find.byTooltip('引用物品'));
       await tester.pump();
+      if (exploring) await tester.pump(const Duration(milliseconds: 200));
       expect(focus.hasFocus, isFalse);
       expect(text.text, "草稿");
+      if (exploring) {
+        expect(tester.getCenter(find.text('淡水')).dy, tester.getCenter(find.text('木材')).dy);
+        final grid = tester.getRect(find.byType(NovelQuickItemBar));
+        final bar = tester.getRect(find.byType(NovelInputBar));
+        expect(grid.left, greaterThan(bar.right));
+        expect(grid.bottom + 8, closeTo(bar.bottom, 1));
+        expect(tester.getCenter(find.byIcon(Icons.close)).dx, greaterThan(grid.right));
+      }
       expect(find.byIcon(Icons.close),findsOneWidget);
       if (outside) {
         await tester.tapAt(const Offset(12, 12));
@@ -113,6 +169,82 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.byIcon(Icons.close),findsNothing);
+    }
+    if (exploring) {
+      await tester.tap(find.byTooltip('引用物品'));
+      await tester.pumpAndSettle();
+      expect(find.text('背包'), findsNothing);
+      expect(space, findsOneWidget);
+      game.scenePositionUpdates.value = {'scene_id': 'elsewhere', 'player': {'moving': true}};
+      await tester.pumpAndSettle();
+      expect(space, findsOneWidget);
+      game.scenePositionUpdates.value = {'scene_id': 'beach', 'player': {'moving': true}};
+      await tester.pumpAndSettle();
+      expect(find.text('背包'), findsNothing);
+      game.scenePositionUpdates.value = {};
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('引用物品'));
+      await tester.pumpAndSettle();
+      final cancel = await tester.startGesture(tester.getCenter(find.text('淡水')));
+      await cancel.moveBy(const Offset(-40, 0));
+      await tester.pump();
+      await cancel.moveTo(tester.getCenter(find.byType(NovelItemCancelTarget)));
+      await tester.pump();
+      expect(find.text('松开取消'), findsOneWidget);
+      await cancel.up();
+      await tester.pumpAndSettle();
+      expect(drops, isEmpty);
+      expect(space, findsOneWidget);
+      final gesture = await tester.startGesture(tester.getCenter(find.text('淡水')));
+      await gesture.moveBy(const Offset(-32, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('淡水').hitTestable(), findsNothing);
+      await gesture.moveTo(const Offset(400, 300));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      AnimatedContainer slot(String id) => tester.widget<AnimatedContainer>(
+          find.byKey(ValueKey('pocket-item-$id')));
+      Color? outline(String id) => ((slot(id).foregroundDecoration as BoxDecoration).border as Border).top.color;
+      final base = slot('water').decoration;
+      expect(outline('water'), Colors.transparent);
+      expect(drops, ['water']);
+      expect(space, findsOneWidget);
+      await tester.tap(find.text('淡水'));
+      await tester.pumpAndSettle();
+      expect(game.interactionItem?.id, 'water');
+      expect(find.text('饮用'), findsNothing);
+      expect(find.text('×1'), findsNothing);
+      expect(find.text('80'), findsOneWidget);
+      await tester.tap(find.text('银两'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(game.interactionItem?.id, 'water');
+      await tester.tap(find.text('木材'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全部'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认引用'));
+      await tester.pumpAndSettle();
+      game.talking(false);
+      await tester.pumpAndSettle();
+      expect(game.interactionItem, isNull);
+      expect(slot('water').decoration, base);
+      expect(outline('water'), NovelPalette.accent);
+      expect(outline('wood'), NovelPalette.accent);
+      expect(outline('coin'), Colors.transparent);
+      expect(space, findsOneWidget);
+      await tester.tapAt(const Offset(12, 12));
+      await tester.pumpAndSettle();
+      expect(space, findsNothing);
+      expect(find.text('淡水'), findsOneWidget);
+      expect(find.text('木材 × 2'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '一起用');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(messages, ['一起用 〔淡水〕〔木材 × 2〕']);
     }
     await mouse.removePointer();
     await tester.pumpWidget(const SizedBox());

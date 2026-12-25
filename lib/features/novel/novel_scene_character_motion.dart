@@ -19,7 +19,7 @@ void paintNovelSceneCharacter(
     image.width.toDouble(),
     image.height.toDouble(),
   );
-  final paint = Paint()..filterQuality = FilterQuality.high;
+  final paint = Paint()..filterQuality = FilterQuality.none;
   if (strength <= .01) {
     canvas.drawImageRect(image, source, destination, paint);
     return;
@@ -32,7 +32,6 @@ void paintNovelSceneCharacter(
   void leg(
     double left,
     double right,
-    double alpha,
     double lift,
     double shift,
     double backness,
@@ -44,7 +43,6 @@ void paintNovelSceneCharacter(
       destination.bottom,
     );
     canvas.saveLayer(bounds, Paint());
-    canvas.save();
     canvas.clipRect(bounds);
     final centerX = (left + right) / 2;
     canvas.translate(centerX + shift, legTop - lift);
@@ -55,27 +53,16 @@ void paintNovelSceneCharacter(
       canvas.drawRect(
         destination,
         Paint()
-          ..color = Color.fromRGBO(0, 0, 0, backness * .35)
+          ..color = Color.fromRGBO(0, 0, 0, backness * .22)
           ..blendMode = BlendMode.srcATop,
       );
     }
-    canvas.restore();
-    canvas.drawRect(
-      bounds,
-      Paint()
-        ..shader = Gradient.linear(bounds.topCenter, bounds.bottomCenter, [
-          const Color(0xFFFFFFFF),
-          Color.fromRGBO(255, 255, 255, alpha),
-        ])
-        ..blendMode = BlendMode.dstIn,
-    );
     canvas.restore();
   }
 
   leg(
     destination.left,
     center,
-    .20 + .80 * phase01,
     (1 - phase01) * 6 * strength,
     stride * 5 * strength,
     math.max(0, -stride),
@@ -83,7 +70,6 @@ void paintNovelSceneCharacter(
   leg(
     center,
     destination.right,
-    .20 + .80 * (1 - phase01),
     phase01 * 6 * strength,
     -stride * 5 * strength,
     math.max(0, stride),
@@ -241,6 +227,48 @@ Future<Image> softenNovelSceneMatte(Image source) async {
   final image = await result.future;
   source.dispose();
   return image;
+}
+
+/// Convert once per scene sprite. The original portrait and its foot position
+/// stay independent of the motion and of the camera's zoom level.
+Future<Image> finePixelCharacter(Image source) async {
+  final scale = math.min(1.0, 168 / math.max(source.width, source.height));
+  final w = math.max(1, (source.width * scale).round());
+  final h = math.max(1, (source.height * scale).round());
+  final recorder = PictureRecorder();
+  Canvas(recorder).drawImageRect(
+    source,
+    Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble()),
+    Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+    Paint()..filterQuality = FilterQuality.medium,
+  );
+  final picture = recorder.endRecording();
+  try {
+    final small = await picture.toImage(w, h);
+    final bytes = await small.toByteData(format: ImageByteFormat.rawStraightRgba);
+    small.dispose();
+    if (bytes == null) return source;
+    final pixels = bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
+    for (var i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] < 128) {
+        pixels.fillRange(i, i + 4, 0);
+        continue;
+      }
+      pixels[i + 3] = 255;
+      for (var c = i; c < i + 3; c++) {
+        final tone = ((pixels[c] - 127.5) * 1.07 + 127.5).clamp(0, 255);
+        pixels[c] = ((tone * 23 / 255).round() * 255 / 23).round();
+      }
+    }
+    final result = Completer<Image>();
+    decodeImageFromPixels(pixels, w, h, PixelFormat.rgba8888, result.complete);
+    final sprite = await result.future;
+    _novelCharacterFootAnchors[sprite] = novelSceneCharacterFootAnchor(source);
+    source.dispose();
+    return sprite;
+  } finally {
+    picture.dispose();
+  }
 }
 
 /// Remove only empty outer padding; retain all pixels inside the character bounds.

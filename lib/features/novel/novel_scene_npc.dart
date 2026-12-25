@@ -1,12 +1,26 @@
+import 'dart:ui' as ui;
 import 'dart:ui' show Offset, Size, Rect;
 import 'novel_scene_bubble_paging.dart';
 
 Rect novelScenePoseRect({required Offset ground, required Size standingSize,
   required Size spriteSize, required double standingDrawWidth, required String pose}) {
-  final ratio = switch (pose) {'sit' => .68, 'crouch' => .55, 'sleep' => .25, _ => 1.0};
-  final height = standingDrawWidth * standingSize.height / standingSize.width * ratio;
-  final width = height * spriteSize.width / spriteSize.height;
-  return Rect.fromLTWH(ground.dx - width / 2, ground.dy - height, width, height);
+  final standingHeight = standingDrawWidth / standingSize.aspectRatio;
+  // Shared sheets retain their pixel scale. Independently resized crouch
+  // sprites can have unrelated resolutions, so keep the legacy fallback.
+  final relativeHeight = spriteSize.height / standingSize.height;
+  final scale = switch (pose) {
+    'sleep' when spriteSize.width > spriteSize.height =>
+      standingHeight / spriteSize.width,
+    'sleep' => standingHeight * .25 / spriteSize.height,
+    'crouch' when relativeHeight >= .42 && relativeHeight <= .75 =>
+      standingHeight / standingSize.height,
+    'crouch' => standingHeight * .55 / spriteSize.height,
+    'sit' => standingHeight * .68 / spriteSize.height,
+    _ => standingHeight / spriteSize.height,
+  };
+  final size = spriteSize * scale;
+  return Rect.fromLTWH(ground.dx - size.width / 2, ground.dy - size.height,
+      size.width, size.height);
 }
 
 /// Stable across app launches and independent of the order of the cast list.
@@ -94,4 +108,35 @@ class NovelNpcSpeechScheduler {
     }
     _delay = 2;
   }
+}
+
+
+/// Composite only the inner edge of a portrait through the foreground alpha.
+/// The two callbacks draw in the same world coordinates as the normal pass.
+void paintNovelOccludedRim(
+  ui.Canvas canvas, Rect bounds,
+  void Function(ui.Canvas) foreground,
+  void Function(ui.Canvas) portrait,
+) {
+  final recorder = ui.PictureRecorder();
+  portrait(ui.Canvas(recorder, bounds));
+  final mask = recorder.endRecording();
+  canvas.save();
+  canvas.clipRect(bounds);
+  canvas.saveLayer(bounds, ui.Paint());
+  foreground(canvas);
+  canvas.saveLayer(bounds, ui.Paint()..blendMode = ui.BlendMode.srcIn);
+  canvas.saveLayer(bounds, ui.Paint()..colorFilter = const ui.ColorFilter.mode(
+      ui.Color(0xfffff4cc), ui.BlendMode.srcIn));
+  canvas.drawPicture(mask);
+  canvas.restore();
+  canvas.saveLayer(bounds, ui.Paint()
+    ..blendMode = ui.BlendMode.dstOut
+    ..imageFilter = ui.ImageFilter.erode(radiusX: 2, radiusY: 2));
+  canvas.drawPicture(mask);
+  canvas.restore();
+  canvas.restore();
+  canvas.restore();
+  canvas.restore();
+  mask.dispose();
 }

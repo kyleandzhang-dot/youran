@@ -3,6 +3,8 @@ part of '../novel_widgets.dart';
 // Novel Widgets · 自由输入
 // 仅负责自由行动输入、语音输入、幸运卡入口与发送交互。
 
+const _explorationInputHeight = 38.0;
+
 class NovelInputBar extends StatefulWidget {
   const NovelInputBar({
     super.key,
@@ -11,6 +13,7 @@ class NovelInputBar extends StatefulWidget {
     this.isExploring = false,
     required this.socketService,
     this.gameController,
+    this.quickItems,
     this.moneyReference = '',
     this.onRemoveMoney,
     this.currencyName = '',
@@ -37,6 +40,7 @@ class NovelInputBar extends StatefulWidget {
   final bool isExploring;
   final NovelSocketService socketService;
   final NovelGameController? gameController;
+  final NovelQuickItemActions? quickItems;
   final String moneyReference;
   final VoidCallback? onRemoveMoney;
   final String currencyName;
@@ -100,7 +104,11 @@ class _NovelInputBarState extends State<NovelInputBar> {
 
   void _syncExternalReference() {
     final item = widget.gameController?.interactionItem;
+    final quantity = item == null ? 1 : widget.gameController!.interactionQuantity;
+    if (widget.isExploring && item?.id == _externalReferenceId &&
+        (item == null || (_quantities[item.id] ?? 1) == quantity)) return;
     if (item != null) {
+      if (widget.isExploring) _quantities[item.id] = quantity;
       _referenceKeys..clear()..add(_referenceKey(item));
     } else if (_externalReferenceId != null) {
       _referenceKeys.clear();
@@ -111,6 +119,12 @@ class _NovelInputBarState extends State<NovelInputBar> {
   void _onGameControllerChanged() {
     if (!mounted) return;
     _syncExternalReference();
+    if (widget.isExploring && !_draggingItem) {
+      if (_referenceKeys.isNotEmpty) {
+        _referenceKeys.retainAll(_referenceableInventoryItems().map(_referenceKey));
+      }
+      _inventoryOverlay?.markNeedsBuild();
+    }
     if (widget.gameController?.forcedBattlePending == true) {
       _closeInventoryPicker();
       widget.focusNode.unfocus();
@@ -180,6 +194,10 @@ class _NovelInputBarState extends State<NovelInputBar> {
       unawaited(_asr.dispose());
       _asr = NovelAsrStreamService(socketService: widget.socketService);
     }
+    if (oldWidget.isExploring != widget.isExploring ||
+        oldWidget.gameController != widget.gameController) {
+      _removeInventoryOverlay();
+    }
     if (oldWidget.gameController != widget.gameController) {
       oldWidget.gameController?.removeListener(_onGameControllerChanged);
       widget.gameController?.addListener(_onGameControllerChanged);
@@ -248,7 +266,8 @@ class _NovelInputBarState extends State<NovelInputBar> {
     };
   }
 
-  bool _isReferenceRestrictedItem(NovelInventoryItem item) => !item.canReference;
+  bool _isReferenceRestrictedItem(NovelInventoryItem item) =>
+      widget.isExploring ? !item.canPlaceInScene : !item.canReference;
 
   bool _isItemReferenced(NovelInventoryItem item) {
     final name = _referenceKey(item);
@@ -263,32 +282,29 @@ class _NovelInputBarState extends State<NovelInputBar> {
     final name = _referenceKey(item);
     if (name.isEmpty || !_referenceKeys.contains(name)) return;
 
-    unawaited(HapticFeedback.selectionClick());
-    setState(() => _referenceKeys.remove(name));
-    if (widget.gameController?.interactionItem?.id == item.id) {
-      widget.gameController?.referenceInteractionItem(null);
-    }
-    _inventoryOverlay?.markNeedsBuild();
+    _insertInventoryReference(item);
   }
 
   final _quantities = <String,int>{};
 
   String _referenceName(NovelInventoryItem item) {
     final count = (_quantities[item.id] ?? 1).clamp(1,item.quantity);
-    return count == 1 ? item.name.trim() : '${item.name.trim()} × $count';
+    return count == 1 && (!widget.isExploring || item.quantity == 1) ? item.name.trim() : '${item.name.trim()} × $count';
   }
 
   Future<void> _pickReference(NovelInventoryItem item) async {
     final choose = widget.onReferenceQuantity;
-    if (choose != null && !_isItemReferenced(item) && item.quantity > 1) {
-      _closeInventoryPicker();
-      final count = await choose(item);
+    if ((choose != null || widget.isExploring) && !_isItemReferenced(item) && item.quantity > 1) {
+      if (choose != null) _closeInventoryPicker();
+      final count = choose != null ? await choose(item)
+          : await showNovelItemQuantity(context, item, action: '引用');
       if (!mounted || count == null || !_interactionEnabled) return;
       _quantities[item.id] = count;
     } else {
       _quantities.remove(item.id);
     }
     _insertInventoryReference(item);
+    if (widget.isExploring && _isItemReferenced(item)) widget.quickItems?.onSelected(item);
     if (choose != null) _closeInventoryPicker();
   }
 
@@ -301,11 +317,15 @@ class _NovelInputBarState extends State<NovelInputBar> {
       if (_referenceKeys.contains(name)) {
         _referenceKeys.remove(name);
       } else {
-        if (widget.onSendItem != null || widget.isExploring) _referenceKeys.clear();
+        if (widget.onSendItem != null) _referenceKeys.clear();
         _referenceKeys.add(name);
       }
     });
-    if (_referenceKeys.contains(name)) {
+    if (widget.isExploring) {
+      final single = _activeReferencedItems().singleOrNull;
+      _externalReferenceId = single?.id;
+      widget.gameController?.referenceInteractionItem(single, quantity: _quantities[single?.id] ?? 1);
+    } else if (_referenceKeys.contains(name)) {
       widget.gameController?.referenceInteractionItem(item);
     } else if (widget.gameController?.interactionItem?.id == item.id) {
       widget.gameController?.referenceInteractionItem(null);
@@ -313,7 +333,24 @@ class _NovelInputBarState extends State<NovelInputBar> {
     _inventoryOverlay?.markNeedsBuild();
   }
 
+  Timer? _anchorTimer;
+  bool _draggingItem = false;
+  ValueNotifier<JsonMap>? _positionUpdates;
+
+  void _closeOnWalk() {
+    final snapshot = _positionUpdates?.value;
+    if (!_draggingItem && snapshot != null &&
+        snapshot['scene_id'] == widget.gameController?.sceneMap.currentSceneId &&
+        asJsonMap(snapshot['player'])['moving'] == true) {
+      _closeInventoryPicker();
+    }
+  }
+
   void _removeInventoryOverlay() {
+    _anchorTimer?.cancel();
+    _positionUpdates?.removeListener(_closeOnWalk);
+    _positionUpdates = null;
+    _draggingItem = false;
     final entry = _inventoryOverlay;
     _inventoryOverlay = null;
     // An inserted entry can still be waiting for its first frame.
@@ -346,6 +383,91 @@ class _NovelInputBarState extends State<NovelInputBar> {
     }
   }
 
+  Widget _explorationBag(MediaQueryData media, List<NovelInventoryItem> items, Offset origin) {
+    final actions = widget.quickItems;
+    final field = _textFieldKey.currentContext?.findRenderObject();
+    final bounds = field is RenderBox && field.hasSize
+        ? field.localToGlobal(Offset.zero) & field.size
+        : origin & const Size(224, 40);
+    const closeWidth = 44.0;
+    const gap = 10.0;
+    final right = media.size.width - media.padding.right - 8;
+    final room = right - bounds.right - gap - closeWidth;
+    final beside = room >= 124;
+    final columns = beside && room < 182 ? 2 : 3;
+    final rows = ((items.length + columns - 1) ~/ columns).clamp(1, 3);
+    final width = (columns == 2 ? 124.0 : 182.0) + closeWidth;
+    final bottom = beside
+        ? media.size.height - bounds.bottom
+        : math.max(media.padding.bottom + 68, media.size.height - bounds.top + gap +
+            (_referenceKeys.isEmpty && widget.targetActorName.isEmpty ? 0 : 40));
+    final height = math.min(NovelQuickItemBar.pocketHeight(rows),
+        math.max(40.0, media.size.height - media.padding.top - bottom - 24));
+    return Positioned(
+      left: beside ? bounds.right + gap : right - width,
+      bottom: bottom,
+      width: width,
+      key: const ValueKey('exploration-item-space'),
+      child: Stack(children: [
+        IgnorePointer(
+          ignoring: _draggingItem,
+          child: Opacity(
+            opacity: _draggingItem ? 0 : 1,
+            child: TapRegion(
+              groupId: _inventoryLink,
+              onTapOutside: (_) {
+                if (!_draggingItem && ModalRoute.of(context)?.isCurrent != false) _closeInventoryPicker();
+              },
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: Material(
+                  color: Colors.white,
+                  surfaceTintColor: Colors.transparent,
+                  elevation: 7,
+                  shadowColor: const Color(0x5020392C),
+                  borderRadius: BorderRadius.circular(16),
+                  clipBehavior: Clip.antiAlias,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: SizedBox(height: height, child: items.isEmpty
+                        ? Center(child: Text(_inventoryRefreshing ? '加载中' : '暂无可引用的物品',
+                            style: const TextStyle(color: Color(0xFF657169), fontSize: 12)))
+                        : NovelQuickItemBar(
+                            axis: Axis.vertical, pocket: true, columns: columns, items: items,
+                            selectedId: '', selectedIds: _referenceKeys,
+                            enabled: _interactionEnabled && (actions?.enabled ?? true),
+                            onSelected: _pickReference,
+                            onDragging: (active) {
+                              _draggingItem = active;
+                              actions?.onDragging(active);
+                              _inventoryOverlay?.markNeedsBuild();
+                            },
+                          )),
+                  ),
+                )),
+                SizedBox.square(
+                  dimension: closeWidth,
+                  child: IconButton(
+                    onPressed: _closeInventoryPicker,
+                    padding: EdgeInsets.zero,
+                    icon: const Material(
+                      color: Colors.white, shape: CircleBorder(), elevation: 3,
+                      shadowColor: Color(0x5020392C),
+                      child: SizedBox.square(dimension: 30,
+                        child: Icon(Icons.close, size: 17, color: Color(0xFF526258),
+                          semanticLabel: '关闭引用物品')),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+        if (_draggingItem)
+          const Positioned.fill(right: closeWidth, child: NovelItemCancelTarget()),
+      ]),
+    );
+  }
+
   void _toggleInventoryPicker() {
     if (_inventoryOverlay != null) {
       _closeInventoryPicker();
@@ -364,10 +486,14 @@ class _NovelInputBarState extends State<NovelInputBar> {
         final origin = anchor.localToGlobal(Offset.zero);
         final left = media.padding.left + 12;
         final right = media.size.width - media.padding.right - 12;
-        final panelWidth = math.min(318.0, math.max(0.0, right - left));
+        if (widget.isExploring) {
+          final items = _referenceableInventoryItems().where(NovelQuickItemBar.accepts).toList();
+          return Stack(children: [_explorationBag(media, items, origin)]);
+        }
+        final panelWidth = math.min(264.0, math.max(0.0, right - left));
         final panelLeft = (origin.dx - 10).clamp(left, math.max(left, right - panelWidth));
         final panelHeight = math.min(origin.dy - media.padding.top - 16,
-            media.size.height - media.viewInsets.bottom - 92).clamp(132.0, 340.0);
+            media.size.height - media.viewInsets.bottom - 92).clamp(108.0, 252.0);
         final items = _referenceableInventoryItems();
         final visibleItems = [
           if(widget.currencyBalance>0 && widget.onReferenceCurrency!=null)
@@ -403,19 +529,19 @@ class _NovelInputBarState extends State<NovelInputBar> {
                   width: panelWidth,
                   constraints: BoxConstraints(maxHeight: panelHeight),
                   decoration: BoxDecoration(
-                    color: const Color(0xFCFAFBF9),
-                    border: Border.all(color: const Color(0x80FFFFFF)),
-                    borderRadius: BorderRadius.circular(18),
-                    boxShadow: const [BoxShadow(color: Color(0x26000000),blurRadius: 20,offset: Offset(0,6))],
+                    color: Colors.white,
+                    border: Border.all(color: const Color(0x120F3324)),
+                    borderRadius: BorderRadius.circular(15),
+                    boxShadow: const [BoxShadow(color: Color(0x210D261A),blurRadius: 20,offset: Offset(0,6))],
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 6, 6, 2),
+                        padding: const EdgeInsets.fromLTRB(14, 2, 4, 0),
                         child: Row(children: [
                           const Text('引用物品', style: TextStyle(color:Color(0xFF232B28),
-                            fontSize:16,letterSpacing:.6,fontWeight:FontWeight.w700)),
+                            fontSize:14,letterSpacing:.2,fontWeight:FontWeight.w600)),
                           const Spacer(),
                           if (_inventoryRefreshing)
                             const SizedBox.square(dimension:14,child:CircularProgressIndicator(strokeWidth:1.5,color:Color(0xFF35704A)))
@@ -423,6 +549,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
                             Text('已选 $selectedCount',style:const TextStyle(color:Color(0xFF35704A),fontSize:12)),
                           IconButton(
                             onPressed: _closeInventoryPicker,
+                            constraints: const BoxConstraints.tightFor(width:40,height:40),
                             style: IconButton.styleFrom(
                               foregroundColor: const Color(0xFF56645B),
                               overlayColor: const Color(0xFF35704A),
@@ -448,14 +575,15 @@ class _NovelInputBarState extends State<NovelInputBar> {
                           child: ListView.separated(
                             shrinkWrap: true,
                             physics: const BouncingScrollPhysics(),
-                            padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
+                            padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
                             itemCount: visibleItems.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 4),
+                            separatorBuilder: (_, __) => const SizedBox(height: 1),
                             itemBuilder: (context, index) {
                               final item = visibleItems[index];
                               return _InventoryReferenceTile(
                                 name: inventoryTextOnly(item.inventoryDisplayName, fallback:'未命名物品'),
-                                typeLabel: widget.onReferenceQuantity==null ? '${_referenceItemTypeLabel(item)} · 持有 ${item.quantity}' : '持有 ${item.quantity}',
+                                typeLabel: _referenceItemTypeLabel(item),
+                                quantity: item.quantity,
                                 referenced: _isItemReferenced(item),
                                 onTap: item.itemType=='currency' ? (){
                                   _closeInventoryPicker();
@@ -476,6 +604,14 @@ class _NovelInputBarState extends State<NovelInputBar> {
     );
     overlay.insert(entry);
     _inventoryOverlay = entry;
+    if (widget.isExploring) {
+      // Re-anchor after the focused composer finishes shrinking.
+      _anchorTimer = Timer(const Duration(milliseconds: 350), () {
+        if (mounted && _inventoryOverlay == entry) entry.markNeedsBuild();
+      });
+      _positionUpdates = widget.gameController?.scenePositionUpdates;
+      _positionUpdates?.addListener(_closeOnWalk);
+    }
     if (mounted) setState(() {});
     unawaited(_refreshInventoryPicker());
   }
@@ -511,9 +647,15 @@ class _NovelInputBarState extends State<NovelInputBar> {
       for (final item in referencedItems) '〔${_referenceName(item)}〕',
       if (widget.moneyReference.isNotEmpty) '〔${widget.moneyReference}〕',
     ].join();
-    final structuredUse = widget.gameController?.interactionItem != null &&
+    final structuredUse = referencedItems.length == 1 && referencedItems.single.canReference &&
+        (_quantities[referencedItems.single.id] ?? 1) == 1 && widget.gameController?.interactionItem != null &&
         widget.targetActorMode == 'interaction' && widget.targetActorName.trim().isNotEmpty;
-    final sendText = structuredUse ? visibleText : visibleText.isEmpty
+    final publicShow = widget.isExploring && widget.onSendItem == null &&
+        widget.targetActorName.trim().isEmpty && referencedItems.length == 1 &&
+        referencedItems.single.canReference;
+    final sendText = publicShow && visibleText.isEmpty
+        ? '给大家看看$references'
+        : structuredUse ? visibleText : visibleText.isEmpty
         ? (widget.moneyReference.isEmpty ? (widget.isExploring ? '给你$references' : '使用$references') : '引用$references')
         : references.isEmpty
             ? visibleText
@@ -842,6 +984,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
 
   Widget _buildReferencedItemChip(NovelInventoryItem item) {
     return _ReferencedInventoryChip(
+      item: item,
       name: inventoryTextOnly(_referenceName(item),fallback:'未命名物品'),
       onRemove: () => _removeInventoryReference(item),
     );
@@ -905,8 +1048,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
       onReferenced: (item) {
         final owned = _referenceableInventoryItems().where((i) => i.id == item.id).firstOrNull;
         if (owned == null) return;
-        setState(() => _referenceKeys.add(_referenceKey(owned)));
-        widget.gameController?.referenceInteractionItem(owned);
+        if (!_isItemReferenced(owned)) unawaited(_pickReference(owned));
         widget.focusNode.unfocus();
       },
       child: LayoutBuilder(
@@ -935,7 +1077,6 @@ class _NovelInputBarState extends State<NovelInputBar> {
     final shortViewport = viewport.shortViewport;
     final targetActorName = widget.targetActorName.trim();
     final targetActorActive = targetActorName.isNotEmpty;
-    final gameController = widget.gameController;
     final showVoiceHint = focused && widget.isExploring && !targetActorActive &&
         !forcedBattlePending && referencedItems.isEmpty && widget.moneyReference.isEmpty;
     final contextChips = <Widget>[
@@ -949,24 +1090,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
         ),
       if (widget.moneyReference.isNotEmpty)
         _ReferencedInventoryChip(name: widget.moneyReference, onRemove: () => widget.onRemoveMoney?.call()),
-      for (final item in referencedItems) ...[
-        _buildReferencedItemChip(item),
-        if (widget.isExploring && widget.onSendItem == null && gameController != null &&
-            !targetActorActive && item.selfUseLabel.isNotEmpty)
-          TextButton.icon(
-            style: TextButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xff283b38)),
-            icon: Icon(item.selfUseLabel == '用药' ? Icons.medical_services_outlined : item.selfUseLabel == '饮用' ? Icons.water_drop_rounded : Icons.restaurant_rounded, size: 16),
-            label: Text(item.selfUseLabel),
-            onPressed: !interactionEnabled ? null : () async {
-              widget.focusNode.unfocus();
-              try {
-                await gameController.useOwnSupply(item);
-              } catch (error) {
-                if (mounted) _showSendNotice('$error');
-              }
-            },
-          ),
-      ],
+      for (final item in referencedItems) _buildReferencedItemChip(item),
     ];
     _reportLayoutHeight();
 
@@ -985,7 +1109,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
       duration: const Duration(milliseconds: 240),
       curve: Curves.easeOutCubic,
       constraints: BoxConstraints(
-        minHeight: compactExploration ? 38.0 : (shortViewport ? 44.0 : 50.0),
+        minHeight: compactExploration ? _explorationInputHeight : (shortViewport ? 44.0 : 50.0),
         maxHeight: shortViewport ? 118 : 158,
       ),
       padding: EdgeInsets.fromLTRB(
@@ -1021,7 +1145,9 @@ class _NovelInputBarState extends State<NovelInputBar> {
               child: CompositedTransformTarget(
                 key: _inventoryAnchor,
                 link: _inventoryLink,
-                child: Tooltip(
+                child: TapRegion(
+                  groupId: _inventoryLink,
+                  child: Tooltip(
                   message: '引用物品',
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 140),
@@ -1051,6 +1177,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
                       ),
                     ),
                   ),
+                ),
                 ),
               ),
             ),
@@ -1088,6 +1215,7 @@ class _NovelInputBarState extends State<NovelInputBar> {
                               : targetActorActive
                                   ? (widget.targetActorPlaceholder.trim().isNotEmpty
                                       ? widget.targetActorPlaceholder
+                                      : widget.targetActorMode == 'landmark' ? '想怎么做？例如掀开看看…'
                                       : widget.targetActorMode == 'interaction' ? '对$targetActorName做什么？' : '对$targetActorName说…')
                                   : (widget.luckyCardActive
                                       ? '运气已加持…'
@@ -1208,11 +1336,11 @@ class _NovelInputBarState extends State<NovelInputBar> {
           AnimatedContainer(
             duration: const Duration(milliseconds: 160),
             curve: Curves.easeOutCubic,
-            height: contextChips.isEmpty ? 0 : (shortViewport ? 39 : 40),
+            height: contextChips.isEmpty ? 0 : (targetActorActive ? 40 : 38),
             child: contextChips.isEmpty
                 ? const SizedBox.shrink()
                 : Padding(
-                    padding: EdgeInsets.only(bottom: 4, left: avatarLeft),
+                    padding: EdgeInsets.only(bottom: 6, left: avatarLeft),
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       physics: const BouncingScrollPhysics(),
@@ -1361,44 +1489,45 @@ class _NovelInputBarState extends State<NovelInputBar> {
 
 class _InventoryReferenceTile extends StatelessWidget {
   const _InventoryReferenceTile({
-    required this.name, required this.typeLabel,
+    required this.name, required this.typeLabel, required this.quantity,
     required this.referenced, required this.onTap,
   });
 
   final String name;
   final String typeLabel;
+  final int quantity;
   final bool referenced;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) => Semantics(
     selected: referenced,
+    label: typeLabel,
     button: true,
     child: Material(
-      color: referenced ? const Color(0xFFDEF3DC) : const Color(0xFFEEF1EE),
-      borderRadius: BorderRadius.circular(11),
+      color: referenced ? const Color(0xFFEDF5EF) : Colors.transparent,
+      borderRadius: BorderRadius.circular(9),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-          child: Row(children: [
-            Expanded(child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(name,maxLines:1,overflow:TextOverflow.ellipsis,
-                  style: const TextStyle(color: Color(0xFF232B28),fontSize:14,fontWeight:FontWeight.w600)),
-                const SizedBox(height:3),
-                Text(typeLabel,maxLines:1,overflow:TextOverflow.ellipsis,
-                  style: const TextStyle(color:Color(0xFF657169),fontSize:12)),
-              ],
-            )),
-            if (referenced)
-              const Text('已引用',style:TextStyle(color:Color(0xFF35704A),fontSize:12,fontWeight:FontWeight.w600))
-            else
-              const Icon(Icons.add,size:17,color:Color(0xFF657169)),
-          ]),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 42),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+            child: Row(children: [
+              Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontFamily: 'NovelMiSans', fontSize: 14,
+                  color: referenced ? const Color(0xFF35704A) : const Color(0xFF232B28),
+                  fontWeight: referenced ? FontWeight.w600 : FontWeight.w500))),
+              const SizedBox(width: 8),
+              ConstrainedBox(constraints: const BoxConstraints(maxWidth: 86), child: Text('持有 $quantity',
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFF727D76), fontSize: 12))),
+              const SizedBox(width: 7),
+              Icon(referenced ? Icons.check_rounded : Icons.add_rounded, size: 16,
+                color: referenced ? const Color(0xFF35704A) : const Color(0xFF89948E)),
+            ]),
+          ),
         ),
       ),
     ),
@@ -1406,35 +1535,47 @@ class _InventoryReferenceTile extends StatelessWidget {
 }
 
 class _ReferencedInventoryChip extends StatelessWidget {
-  const _ReferencedInventoryChip({required this.name,required this.onRemove});
+  const _ReferencedInventoryChip({required this.name, required this.onRemove, this.item});
   final String name;
   final VoidCallback onRemove;
+  final NovelInventoryItem? item;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button:true,
-    label:'取消引用',
-    child:Material(
-      color:const Color(0xF5FAFCF8),
-      shape:const StadiumBorder(side:BorderSide(color:Color(0xAAFFFFFF))),
-      clipBehavior:Clip.antiAlias,
-      child:InkWell(
-        onTap:onRemove,
-        child:Padding(
-          padding:const EdgeInsets.symmetric(horizontal:11),
-          child:Row(mainAxisSize:MainAxisSize.min,children:[
-            Container(width:5,height:5,decoration:const BoxDecoration(color:Color(0xFF35704A),shape:BoxShape.circle)),
-            const SizedBox(width:7),
-            ConstrainedBox(constraints:const BoxConstraints(maxWidth:136),
-              child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,
-                style:const TextStyle(color:Color(0xFF25332A),fontSize:13,fontWeight:FontWeight.w600))),
-            const SizedBox(width:7),
-            const Icon(Icons.close,size:14,color:Color(0xFF56645B)),
-          ]),
+  Widget build(BuildContext context) {
+    final source = item;
+    return Semantics(
+      button: true,
+      label: '取消引用',
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onRemove,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox.square(
+                dimension: 21,
+                child: source == null
+                    ? const Icon(Icons.toll_rounded, size: 17, color: Color(0xFFBA914E))
+                    : FittedBox(child: NovelQuickItemIcon(item: source)),
+              ),
+              const SizedBox(width: 5),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 92),
+                child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Color(0xFF223129), fontSize: 12,
+                        fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(width: 7),
+              const Icon(Icons.close_rounded, size: 15, color: Color(0xFF748179)),
+            ]),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _TargetActorContextChip extends StatelessWidget {
@@ -1454,7 +1595,7 @@ class _TargetActorContextChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final modeLabel = mode == 'interaction' ? '行为' : '私聊';
+    final modeLabel = mode == 'landmark' ? '行动' : mode == 'story' ? '对话' : mode == 'interaction' ? '行为' : '私聊';
     return Semantics(
       button: true,
       label: '取消与$name的$modeLabel',
@@ -1658,4 +1799,71 @@ class _AvatarFallback extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<int?> showNovelItemQuantity(BuildContext context, NovelInventoryItem item,
+    {required String action}) async {
+  final input = TextEditingController(text: '1');
+  final route = DialogRoute<int>(
+    context: context,
+    barrierColor: Colors.black26,
+    builder: (dialog) => StatefulBuilder(builder: (context, update) {
+      final count = int.tryParse(input.text) ?? 0;
+      final valid = count > 0 && count <= item.quantity;
+      void change(int n) => update(() {
+        input.text = n.clamp(1, item.quantity).toString();
+      });
+      void confirm() {
+        if (valid) Navigator.pop(dialog, count);
+      }
+      return Dialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: SizedBox(width: 284, child: SingleChildScrollView(
+          padding: const EdgeInsets.all(18),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              Expanded(child: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xff21332b)))),
+              Text('持有 ${item.quantity}', style: const TextStyle(fontSize: 12, color: Color(0xff738078))),
+            ]),
+            const SizedBox(height: 14),
+            DecoratedBox(
+              decoration: BoxDecoration(color: const Color(0xfff3f6f4), borderRadius: BorderRadius.circular(12)),
+              child: Row(children: [
+                IconButton(onPressed: count > 1 ? () => change(count - 1) : null,
+                    icon: const Icon(Icons.remove, size: 18)),
+                Expanded(child: TextField(
+                  controller: input, textAlign: TextAlign.center,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(isDense: true, filled: false,
+                      border: InputBorder.none, focusedBorder: InputBorder.none, enabledBorder: InputBorder.none),
+                  style: const TextStyle(fontSize: 16, color: Color(0xff21332b)),
+                  onChanged: (_) => update(() {}), onSubmitted: (_) => confirm(),
+                )),
+                IconButton(onPressed: count < item.quantity ? () => change(count + 1) : null,
+                    icon: const Icon(Icons.add, size: 18)),
+                TextButton(onPressed: () => change(item.quantity),
+                    style: TextButton.styleFrom(foregroundColor: NovelPalette.accentDeep),
+                    child: const Text('全部')),
+              ]),
+            ),
+            const SizedBox(height: 14),
+            Row(children: [
+              Expanded(child: TextButton(onPressed: () => Navigator.pop(dialog),
+                style: TextButton.styleFrom(foregroundColor: const Color(0xff657169)), child: const Text('取消'))),
+              Expanded(flex: 2, child: FilledButton(onPressed: valid ? confirm : null,
+                style: FilledButton.styleFrom(backgroundColor: NovelPalette.accent, foregroundColor: Colors.white),
+                child: Text('确认$action'))),
+            ]),
+          ]),
+        )),
+      );
+    }),
+  );
+  final result = await Navigator.of(context, rootNavigator: true).push(route);
+  unawaited(route.completed.then((_) => input.dispose()));
+  return result;
 }

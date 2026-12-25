@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'novel_portrait_pose.dart';
 import 'dart:math' as math;
 import 'dart:ui'; // PointerDeviceKind / 绘制支持
 
@@ -643,7 +644,7 @@ Future<void> _precacheCompanionBattleImages(
         ? companion.portrait
         : companion.avatar;
     final avatarSource = companion.avatar.trim().isEmpty ? assistSource : companion.avatar;
-    queue(assistSource, assistCacheWidth);
+    queue(novelPortraitPose(assistSource, 'battle'), assistCacheWidth);
     queue(avatarSource, avatarCacheWidth);
   }
 
@@ -4891,7 +4892,7 @@ class _YoranBattlePageState extends State<YoranBattlePage>
                           scale: portraitScale,
                           alignment: Alignment.bottomCenter,
                           child: _BattleImage(
-                            source: portrait,
+                            source: novelPortraitPose(portrait, 'battle'),
                             fallback: fallback,
                             logicalWidth: portraitWidth,
                             maxCacheWidth: 900,
@@ -5512,21 +5513,18 @@ class _YoranBattlePageState extends State<YoranBattlePage>
             ? math.min(440.0, stageHeight * (.81 - .09 * space))
             : (stageHeight * (wide ? .76 : (narrow ? .72 : .76)))
                 .clamp(128.0, wide ? 320.0 : 295.0).toDouble();
-        // 横屏两侧还有操作栏/援助栏，因此人物画布再收窄一点。
-        final playerWidth = math
-            .min(
-              stageWidth *
-                  (landscape ? .32 : (wide ? .36 : (narrow ? .54 : .51))),
-              playerHeight * .90,
-            )
-            .toDouble();
-        final enemyWidth = math
-            .min(
-              stageWidth *
-                  (landscape ? .30 : (wide ? .34 : (narrow ? .50 : .49))),
-              enemyHeight * .90,
-            )
-            .toDouble();
+        // Wide guards need space for arms and weapons. Keep both foot
+        // anchors and leave a gap between fighters at rest.
+        final playerWidth = novelBattleFrameWidth(
+          portrait: widget.playerPortrait, stageWidth: stageWidth,
+          height: playerHeight,
+          lane: landscape ? .32 : (wide ? .36 : (narrow ? .54 : .51)),
+        );
+        final enemyWidth = novelBattleFrameWidth(
+          portrait: _enemyPortrait, stageWidth: stageWidth,
+          height: enemyHeight,
+          lane: landscape ? .30 : (wide ? .34 : (narrow ? .50 : .49)),
+        );
 
         // 横屏不再把我方脚底压在屏幕外：双方整体上移，避免与手牌重叠。
         final playerLeft = landscape ? stageWidth * .249 - playerWidth * .5 : stageWidth * .246 - playerWidth * .5;
@@ -7681,7 +7679,7 @@ class _BattlePortrait extends StatelessWidget {
     // 立绘必须完整显示。之前 fitHeight + ClipRect 会把较宽的敌方素材直接裁掉一半。
     // contain 会在当前自适应画布内保留完整人物，再由舞台尺寸控制视觉体量。
     final image = _BattleImage(
-      source: portrait,
+      source: novelPortraitPose(portrait, 'battle'),
       fallback: fallback,
       logicalWidth: width,
       maxCacheWidth: 900,

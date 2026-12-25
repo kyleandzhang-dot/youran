@@ -378,3 +378,38 @@ test('street capacity limits the baseline before applying weather and keeps quie
   assert.equal(C.population({count:4},720,'clear','day',11),4);
   assert.equal(C.population({count:0},720,'clear','day',11),0);
 });
+
+test('standing portraits breathe independently, settle on motion and respect pause',()=>{
+  const player={},npc={};
+  const sample=(actor,id)=>Array.from({length:180},()=>C.breathScale(actor,id,1/30,false));
+  const heights=sample(player,'player');
+  assert.notDeepEqual(heights,sample(npc,'npc'));
+  assert.ok(Math.min(...heights)>=1&&Math.max(...heights)<=1.028);
+  assert.ok(Math.max(...heights)-Math.min(...heights)>.027);
+  assert.equal(C.breathScale(player,'player',1,false,{paused:true}),heights.at(-1));
+  for(let i=0;i<30;i++)C.breathScale(player,'player',1/30,true);
+  assert.ok(player.breathScale<1.00001);
+  assert.equal(C.breathScale(npc,'npc',1/30,false,{reduceMotion:true}),1);
+});
+
+test('resting poses breathe gently and sleeping has a longer cycle',()=>{
+  const sample=pose=>{
+    const actor={};
+    return Array.from({length:240},()=>C.breathScale(actor,'player',1/30,false,{},pose));
+  };
+  const peaks=xs=>xs.filter((v,i)=>v>xs[i-1]&&v>xs[i+1]).length;
+  const sleep=sample('sleep'),crouch=sample('crouch');
+  assert.ok(peaks(sleep)>0&&peaks(sleep)<peaks(crouch));
+  assert.ok(Math.max(...sleep)<=1.022&&Math.max(...crouch)>1.03);
+  assert.equal(C.breathScale({},'player',1,false,{reduceMotion:true},'sleep'),1);
+});
+
+test('portrait ground light follows the painted surface smoothly and clamps edges',()=>{
+  const image={width:2,height:1,data:[38,38,38,255,210,180,130,255]};
+  const dark=C.groundTint(image,-1,0),warm=C.groundTint(image,1,2);
+  const middle=C.groundTint(image,.5,.5);
+  assert.ok(dark[0]<middle[0] && middle[0]<warm[0]);
+  assert.ok(warm[0]>warm[1] && warm[1]>warm[2]);
+  assert.ok(Math.abs(dark[0]-dark[2])<1e-6);
+  assert.ok(Math.abs(C.groundTint(image,.5001,.5)[0]-middle[0])<.001);
+});

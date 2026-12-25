@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'novel_landscape_depth.dart';
 import 'novel_three_stub.dart'
     if (dart.library.js_interop) 'novel_three_web.dart';
 
@@ -457,9 +458,12 @@ class _ThreeSceneState extends State<ThreeScene> {
         format: ui.ImageByteFormat.png,
       );
       if (bytes == null) throw StateError('Scene image unavailable');
-      final encoded = base64Encode(
-        bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+      final png = bytes.buffer.asUint8List(
+        bytes.offsetInBytes, bytes.lengthInBytes,
       );
+      final street = await landscapeStreet(widget.street, widget.image, png);
+      if (!mounted || failed) return;
+      final encoded = base64Encode(png);
       for (int i = 0; i < encoded.length; i += 196608) {
         if (!mounted || failed) return;
         await c.runJavaScript(
@@ -468,7 +472,7 @@ class _ThreeSceneState extends State<ThreeScene> {
       }
       if (mounted)
         await c.runJavaScript(
-          'void tile.start(${widget.params},${jsonEncode(widget.buildings)},${jsonEncode(widget.street)})',
+          'void tile.start(${widget.params},${jsonEncode(widget.buildings)},${jsonEncode(street)})',
         );
     } catch (e) {
       fail(e);

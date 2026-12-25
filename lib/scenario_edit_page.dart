@@ -18,6 +18,8 @@ import 'app_shared.dart';
 import 'dream_theme.dart';
 import 'world_cover.dart';
 
+part 'scenario_event_editor.dart';
+
 Color get _editorInk => DreamTheme.page;
 Color get _editorInkSoft => DreamTheme.panel;
 Color get _editorSurface => DreamTheme.panel;
@@ -492,6 +494,13 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
       return;
     }
 
+    if (_eventMode) {
+      final error = _validateEvents();
+      if (error != null) {
+        _showSnack(error, error: true);
+        return;
+      }
+    }
     setState(() => _saving = true);
 
     try {
@@ -963,7 +972,7 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
   }
 
   void _addPlotPoint() {
-    final points = _plotPoints..add(_newPlotPoint());
+    final points = _plotPoints..add(_eventMode ? _newEvent() : _newPlotPoint());
     setState(() => _worldSetting['key_plot_points'] = points);
     _markDirty();
   }
@@ -974,6 +983,20 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
     if (field == 'goal') points[index]['state'] = value;
     if (field == 'player_facing_problem') points[index]['tension'] = value;
     if (field == 'completion_condition') points[index]['exit'] = value;
+    final contract = points[index]['quest_contract'];
+    if (contract is Map) {
+      if (field == 'goal') contract['objective'] = value;
+      if (field == 'player_facing_problem') contract['known_problem'] = value;
+      if (field == 'completion_condition') {
+        points[index]['resolution_target'] = value;
+        final outcomes = contract['outcomes'];
+        if (outcomes is! List || outcomes.length <= 1) {
+          contract['outcomes'] = [
+            {'id': 'outcome_1', 'text': value},
+          ];
+        }
+      }
+    }
     setState(() => _worldSetting['key_plot_points'] = points);
     _markDirty();
   }
@@ -2171,11 +2194,11 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
 
     Widget buildMainStory(bool wide) {
       return _sectionCard(
-        title: '主线大纲',
-        subtitle: '从开篇到结局的整体走向',
+        title: _eventMode ? '世界局势' : '主线大纲',
+        subtitle: _eventMode ? '长期方向和人物动机，事件可独立参与' : '从开篇到结局的整体走向',
         child: _editorTextField(
           controller: _mainStoryController,
-          hint: '用几段话说明主线目标、关键转折和结局方向…',
+          hint: _eventMode ? '世界正在发生什么变化？' : '用几段话说明主线目标、关键转折和结局方向…',
           minLines: wide ? (_phoneLandscape ? 5 : 10) : 3,
           maxLines: wide ? 24 : 12,
         ),
@@ -2184,12 +2207,14 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
 
     Widget buildPlotPoints() {
       return _sectionCard(
-        title: '关键剧情节点',
-        subtitle: '按顺序推进 · 共 ${points.length} 个节点',
+        title: _eventMode ? '世界事件' : '关键剧情节点',
+        subtitle: _eventMode
+            ? '按地点或行动触发 · 共 ${points.length} 件'
+            : '按顺序推进 · 共 ${points.length} 个节点',
         trailing: FilledButton.tonalIcon(
           onPressed: _addPlotPoint,
           icon: const Icon(Icons.add_rounded, size: 16),
-          label: const Text('新增节点'),
+          label: Text(_eventMode ? '新增事件' : '新增节点'),
           style: FilledButton.styleFrom(
             backgroundColor: _editorAccent.withOpacity(0.14),
             foregroundColor: _editorAccent,
@@ -2204,11 +2229,16 @@ class _ScenarioEditPageState extends State<ScenarioEditPage> {
           ),
         ),
         child: points.isEmpty
-            ? _emptyState('暂无剧情节点', '添加节点后可明确每一幕的目标、困境和完成信号')
+            ? _eventMode
+                  ? _emptyState('暂无事件', '保留自由探索，或添加新的际遇')
+                  : _emptyState('暂无剧情节点', '添加节点后可明确每一幕的目标、困境和完成信号')
             : Column(
                 children: [
                   for (var i = 0; i < points.length; i++) ...[
-                    _plotPointCard(i, points[i]),
+                    if (_eventMode)
+                      _eventCard(i, points[i])
+                    else
+                      _plotPointCard(i, points[i]),
                     if (i != points.length - 1) const SizedBox(height: 10),
                   ],
                 ],

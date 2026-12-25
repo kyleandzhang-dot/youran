@@ -847,10 +847,14 @@ class _CharacterShowcaseStageState extends State<_CharacterShowcaseStage> {
                             child: ClipRect(
                               child: Padding(
                                 padding: const EdgeInsets.fromLTRB(6, 5, 6, 2),
-                                child: Transform.scale(
-                                  scale: 1.04,
-                                  alignment: Alignment.bottomCenter,
-                                  child: portraitArtwork(),
+                                child: LayoutBuilder(
+                                  builder: (_, bounds) => Center(
+                                    child: SizedBox(
+                                      width: bounds.maxWidth,
+                                      height: _showcaseHeight(bounds.maxHeight),
+                                      child: portraitArtwork(),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -912,16 +916,8 @@ class _CharacterShowcaseStageState extends State<_CharacterShowcaseStage> {
               child: LayoutBuilder(
                 builder: (context, innerConstraints) {
                   final innerH = innerConstraints.maxHeight;
-                  final portraitHeight = desktop
-                      ? innerH * 1.02
-                      : landscape
-                          ? innerH * 1.10
-                          : innerH * 0.96;
-                  final portraitBottom = desktop
-                      ? -innerH * .055
-                      : landscape
-                          ? -innerH * .08
-                          : -innerH * .025;
+                  final portraitHeight = _showcaseHeight(innerH);
+                  final portraitBottom = (innerH - portraitHeight) / 2;
 
                   return Stack(
                     fit: StackFit.expand,
@@ -1118,7 +1114,7 @@ class _CharacterShowcaseInfo extends StatelessWidget {
     final nameSize = landscapeDense ? 25.0 : (compact ? 30.0 : 37.0);
     final status = character.status;
     final persona = character.persona;
-    final level = stringValue(status['level']).trim();
+    final level = profileLevel(status['level']);
     final condition = stringValue(status['current_condition']).trim();
     final combatPower = stringValue(status['combat_power']).trim();
     final mainStatus = <String>[
@@ -1143,8 +1139,16 @@ class _CharacterShowcaseInfo extends StatelessWidget {
       persona['appearance'],
       persona['portrait_prompt'],
     ]);
-    final skills = _valueText(status['skills']);
-    final abilities = _valueText(status['abilities']);
+    String labels(Object? raw) {
+      if (raw is! List) return profileLabel(raw);
+      return raw
+          .map((entry) => profileLabel(entry is Map ? entry['name'] : entry))
+          .where((name) => name.isNotEmpty)
+          .toSet()
+          .join('、');
+    }
+    final skills = labels(status['skills']);
+    final abilities = labels(status['abilities']);
     final injuries = _valueText(status['injuries']);
     final limits = _valueText(status['known_limits']);
     final milestones = _valueText(character.milestones);
@@ -1243,7 +1247,7 @@ class _CharacterShowcaseInfo extends StatelessWidget {
         _detailSection('背景', background),
         _detailSection('外貌', appearance),
         _detailSection('技能', skills),
-        _detailSection('能力', abilities),
+        _detailSection('特长', abilities),
         _detailSection('伤势', injuries),
         _detailSection('限制', limits),
         _detailSection('里程碑', milestones),
@@ -1280,7 +1284,9 @@ class _CharacterQuickPortraitEditorState
   late final TextEditingController _promptController;
   late final FocusNode _promptFocusNode;
   bool _generating = false;
+  PortraitProgress _progress = (label: '提交任务', percent: null);
   bool _uploading = false;
+  bool _recognizing = false;
   String _errorText = '';
   int _requestToken = 0;
 
@@ -1303,6 +1309,7 @@ class _CharacterQuickPortraitEditorState
       _errorText = '';
       _generating = false;
       _uploading = false;
+      _recognizing = false;
     }
   }
 
@@ -1313,20 +1320,19 @@ class _CharacterQuickPortraitEditorState
     super.dispose();
   }
 
-  Future<bool> _showGeneratedPortraitPreview({
-    required NovelCharacter character,
-    required String portraitUrl,
+  Future<bool> _showPortraitPreview({
+    String portraitUrl = '',
+    Uint8List? reference,
+    JsonMap features = const {},
   }) async {
     if (!mounted) return false;
 
-    final fallbackAsset = character.gender.trim() == '男'
-        ? 'assets/images/portrait_male.png'
-        : 'assets/images/portrait_female.png';
-
+    final isReference = reference != null;
+    var attempt = 0;
     final decision = await showGeneralDialog<bool>(
       context: context,
       barrierDismissible: false,
-      barrierLabel: '立绘预览',
+      barrierLabel: isReference ? '本地参考' : '立绘预览',
       barrierColor: Colors.black.withOpacity(.82),
       transitionDuration: const Duration(milliseconds: 220),
       pageBuilder: (dialogContext, _, __) {
@@ -1370,10 +1376,10 @@ class _CharacterQuickPortraitEditorState
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            const Padding(
-                              padding: EdgeInsets.fromLTRB(2, 0, 2, 11),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(2, 0, 2, 11),
                               child: Text(
-                                '立绘预览',
+                                isReference ? '本地参考' : '立绘预览',
                                 style: TextStyle(
                                   color: _charText,
                                   fontSize: 14,
@@ -1386,21 +1392,42 @@ class _CharacterQuickPortraitEditorState
                                 borderRadius: BorderRadius.circular(6),
                                 child: ColoredBox(
                                   color: Colors.white.withOpacity(.04),
-                                  child: NovelArtwork(
-                                    url: portraitUrl,
-                                    assetCandidates: <String>[
-                                      fallbackAsset,
-                                      'assets/images/portrait_female.png',
-                                      'assets/images/portrait_male.png',
-                                    ],
-                                    fit: BoxFit.contain,
-                                    alignment: Alignment.center,
-                                    fallbackText: '',
-                                    fallbackIcon: Icons.person_outline_rounded,
-                                  ),
+                                  child: reference != null
+                                      ? Image.memory(reference, fit: BoxFit.contain)
+                                      : StatefulBuilder(builder: (context, refresh) {
+                                          return Image.network(
+                                            portraitUrl,
+                                            key: ValueKey(attempt),
+                                            fit: BoxFit.contain,
+                                            frameBuilder: (_, child, frame, __) =>
+                                                frame != null ? child : const Center(
+                                                  child: _PortraitMeter((label: '加载预览', percent: null)),
+                                                ),
+                                            errorBuilder: (_, __, ___) => Center(
+                                              child: TextButton(
+                                                onPressed: () => refresh(() => attempt++),
+                                                child: const Text('预览加载失败，点击重新加载',
+                                                    style: TextStyle(color: _charAccent)),
+                                              ),
+                                            ),
+                                          );
+                                        }),
                                 ),
                               ),
                             ),
+                            if (isReference)
+                              ConstrainedBox(
+                                constraints: BoxConstraints(maxHeight: dialogHeight * .32),
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: Text(
+                                    features.isEmpty
+                                        ? '4B 未能识别。确认后仅上传原图生成，不使用角色外貌描述。'
+                                        : '4B 识别  ${features.values.join(' · ')}\n确认后将原图和识别结果上传至云端生成角色立绘和移动素材。',
+                                    style: const TextStyle(color: _charText, fontSize: 12, height: 1.45),
+                                  ),
+                                ),
+                              ),
                             const SizedBox(height: 13),
                             SizedBox(
                               height: 42,
@@ -1436,9 +1463,9 @@ class _CharacterQuickPortraitEditorState
                                         borderRadius: BorderRadius.circular(6),
                                         onTap: () =>
                                             Navigator.of(dialogContext).pop(true),
-                                        child: const Center(
+                                        child: Center(
                                           child: Text(
-                                            '使用立绘',
+                                            isReference ? '确认生成' : '使用立绘',
                                             style: TextStyle(
                                               color: Colors.black,
                                               fontSize: 12.5,
@@ -1482,7 +1509,10 @@ class _CharacterQuickPortraitEditorState
     return decision == true;
   }
 
-  Future<void> _generatePortrait() async {
+  Future<void> _generatePortrait({
+    String referenceUrl = '',
+    JsonMap referenceFeatures = const {},
+  }) async {
     if (_generating || _uploading) return;
 
     final target = widget.character;
@@ -1499,7 +1529,13 @@ class _CharacterQuickPortraitEditorState
       final result = await widget.controller.generatePortrait(
         character: target,
         prompt: prompt,
-        style: 'anime',
+        referenceUrl: referenceUrl,
+        referenceFeatures: referenceFeatures,
+        onProgress: (value) {
+          if (mounted && requestToken == _requestToken) {
+            setState(() => _progress = value);
+          }
+        },
       );
 
       if (!mounted ||
@@ -1513,21 +1549,8 @@ class _CharacterQuickPortraitEditorState
         width: 800,
       );
 
-      try {
-        await precacheImage(
-          NetworkImage(lightweightPortraitUrl),
-          context,
-        );
-      } catch (_) {}
-
-      if (!mounted ||
-          requestToken != _requestToken ||
-          _characterKey(widget.character) != targetKey) {
-        return;
-      }
-
-      final shouldSave = await _showGeneratedPortraitPreview(
-        character: target,
+      setState(() => _progress = (label: '生成完成', percent: 100));
+      final shouldSave = await _showPortraitPreview(
         portraitUrl: lightweightPortraitUrl,
       );
       if (!mounted ||
@@ -1537,6 +1560,7 @@ class _CharacterQuickPortraitEditorState
         return;
       }
 
+      setState(() => _progress = (label: '更新角色', percent: null));
       final generatedPortraitUrl = result.portraitUrl.trim();
       final generatedAvatarUrl = result.avatarUrl.trim();
       final savedPortraitUrl = generatedPortraitUrl.isNotEmpty
@@ -1561,8 +1585,8 @@ class _CharacterQuickPortraitEditorState
       if (!mounted || requestToken != _requestToken) return;
       setState(() {
         _errorText = error is NovelBackendException
-            ? error.message
-            : '生成立绘失败：$error';
+            ? portraitFailureMessage(error.message)
+            : portraitFailureMessage('生成立绘失败：$error');
       });
     } finally {
       if (mounted && requestToken == _requestToken) {
@@ -1571,67 +1595,99 @@ class _CharacterQuickPortraitEditorState
     }
   }
 
-  Future<void> _pickAndApplyLocalPortrait() async {
-    if (_generating || _uploading) return;
-
-    final picked = await FilePicker.pickFiles(
-      type: FileType.image,
-      allowMultiple: false,
-      withData: true,
+  Future<JsonMap> _recognizeReference(Uint8List bytes) async {
+    final controller = widget.controller;
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final codec = await ui.instantiateImageCodecWithSize(buffer,
+      getTargetSize: (w, h) {
+        final scale = math.min(1.0, 512 / math.max(w, h));
+        return ui.TargetImageSize(
+          width: math.max(1, (w * scale).round()),
+          height: math.max(1, (h * scale).round()),
+        );
+      },
     );
-    final file = picked?.files.single;
-    if (file == null || file.bytes == null) return;
-
-    if (file.size > 12 * 1024 * 1024) {
-      if (!mounted) return;
-      setState(() => _errorText = '图片请控制在 12MB 以内');
-      return;
+    late final String thumbnail;
+    try {
+      final image = (await codec.getNextFrame()).image;
+      try {
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        if (data == null) return {};
+        thumbnail = base64Encode(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      codec.dispose();
     }
+    final result = await controller.backend.sendSceneTalk({
+      'event': 'portrait_reference',
+      'session_id': int.parse(controller.sessionId),
+      'scene_id': controller.sceneMap.currentSceneId,
+      'snapshot': {'thumbnail': thumbnail},
+    });
+    return {
+      for (final key in ['hair', 'outfit', 'colors', 'style'])
+        if (stringValue(result[key]).trim().isNotEmpty) key: stringValue(result[key]).trim(),
+    };
+  }
 
-    final target = widget.character;
-    final targetKey = _characterKey(target);
-    final requestToken = ++_requestToken;
-
+  Future<void> _pickLocalReference() async {
+    if (_generating || _uploading) return;
+    final token = ++_requestToken;
+    bool current() => mounted && token == _requestToken;
     setState(() {
       _uploading = true;
       _errorText = '';
     });
-
     try {
-      final portraitUrl = await widget.controller.uploadCharacterImage(
-        bytes: file.bytes!,
-        filename: file.name.isEmpty ? 'portrait.jpg' : file.name,
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp'],
+        allowMultiple: false,
+        withData: true,
+      );
+      final file = picked?.files.single;
+      if (!current() || file == null) return;
+      final bytes = file.bytes;
+      final ext = file.extension?.toLowerCase();
+      if (bytes == null || bytes.isEmpty ||
+          !const {'png', 'jpg', 'jpeg', 'webp'}.contains(ext)) {
+        setState(() => _errorText = '请选择 JPG、PNG 或 WebP 图片');
+        return;
+      }
+      if (bytes.length > 12 * 1024 * 1024) {
+        setState(() => _errorText = '图片请控制在 12MB 以内');
+        return;
+      }
+      setState(() => _recognizing = true);
+      JsonMap features = const {};
+      try {
+        features = await _recognizeReference(bytes);
+      } catch (_) {
+        // The preview explicitly offers image-only generation if 4B is offline.
+      }
+      if (!current()) return;
+      setState(() => _recognizing = false);
+      final confirmed = await _showPortraitPreview(
+        reference: bytes, features: features,
+      );
+      if (!current() || !confirmed) return;
+      final url = await widget.controller.uploadCharacterImage(
+        bytes: bytes,
+        filename: 'reference_${DateTime.now().microsecondsSinceEpoch}.$ext',
         contentType: _imageContentType(file.name),
       );
-
-      final avatarUrl = target.avatarUrl.trim();
-
-      await widget.controller.updateCharacterVisuals(
-        character: target,
-        portraitUrl: portraitUrl,
-        avatarUrl: avatarUrl,
-      );
-      widget.controller.clearMessages();
-
-      if (!mounted) return;
-      final stillCurrent = requestToken == _requestToken &&
-          _characterKey(widget.character) == targetKey;
-      if (stillCurrent) {
-        widget.onPortraitChanged(portraitUrl);
-      }
-
-      await widget.controller.refreshCharacterStatus();
+      if (!current()) return;
+      setState(() => _uploading = false);
+      await _generatePortrait(referenceUrl: url, referenceFeatures: features);
     } catch (error) {
-      if (!mounted || requestToken != _requestToken) return;
-      setState(() {
-        _errorText = error is NovelBackendException
-            ? error.message
-            : '上传立绘失败：$error';
-      });
-    } finally {
-      if (mounted && requestToken == _requestToken) {
-        setState(() => _uploading = false);
+      if (current()) {
+        setState(() => _errorText = error is NovelBackendException
+            ? portraitFailureMessage(error.message) : '参考图处理失败，请重新选择');
       }
+    } finally {
+      if (current()) setState(() => _uploading = false);
     }
   }
 
@@ -1678,7 +1734,7 @@ class _CharacterQuickPortraitEditorState
           focusedBorder: InputBorder.none,
           isDense: true,
           contentPadding: EdgeInsets.zero,
-          hintText: '可留空直接生成；也可写发型、服装、气质等调整…',
+          hintText: '留空沿用原貌，填写后优先采用，如长发、白衬衫、去掉眼镜',
           hintStyle: TextStyle(
             color: Color(0x66FFFFFF),
             fontSize: 10.2,
@@ -1733,28 +1789,7 @@ class _CharacterQuickPortraitEditorState
                         : _charAccent,
                   ),
                   child: _generating
-                      ? const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            SizedBox.square(
-                              dimension: 12,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.5,
-                                color: _charAccent,
-                              ),
-                            ),
-                            SizedBox(width: 7),
-                            Text(
-                              '生成中…',
-                              style: TextStyle(
-                                color: _charMuted,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        )
+                      ? _PortraitMeter(_progress)
                       : const Text(
                           '生成立绘',
                           style: TextStyle(
@@ -1781,7 +1816,7 @@ class _CharacterQuickPortraitEditorState
                 borderRadius: BorderRadius.zero,
                 onTap: (_generating || _uploading)
                     ? null
-                    : _pickAndApplyLocalPortrait,
+                    : _pickLocalReference,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   alignment: Alignment.center,
@@ -1806,7 +1841,7 @@ class _CharacterQuickPortraitEditorState
                         const SizedBox(width: 6),
                       ],
                       Text(
-                        _uploading ? '上传中…' : '本地上传',
+                        _recognizing ? '4B 识别中' : _uploading ? '处理中…' : '本地参考',
                         style: const TextStyle(
                           color: _charText,
                           fontSize: 10.4,
@@ -2046,6 +2081,7 @@ class _InlineCharacterVisualEditorState
   String _localContentType = '';
 
   bool _generating = false;
+  PortraitProgress _progress = (label: '提交任务', percent: null);
   bool _saving = false;
   String _errorText = '';
 
@@ -2118,7 +2154,9 @@ class _InlineCharacterVisualEditorState
       final result = await widget.controller.generatePortrait(
         character: widget.character,
         prompt: prompt,
-        style: 'anime',
+        onProgress: (value) {
+          if (mounted) setState(() => _progress = value);
+        },
       );
 
       if (!mounted) return;
@@ -2134,8 +2172,8 @@ class _InlineCharacterVisualEditorState
       if (!mounted) return;
       setState(() {
         _errorText = error is NovelBackendException
-            ? error.message
-            : '生成立绘失败：$error';
+            ? portraitFailureMessage(error.message)
+            : portraitFailureMessage('生成立绘失败：$error');
       });
     } finally {
       if (mounted) {
@@ -2368,7 +2406,7 @@ class _InlineCharacterVisualEditorState
               border: InputBorder.none,
               isDense: true,
               contentPadding: EdgeInsets.zero,
-              hintText: '留空按角色完整设定生成；例如：裙摆更轻盈、气质更清冷、仙气更强……',
+              hintText: '留空沿用原貌，填写后优先采用，如长发、白衬衫、去掉眼镜',
               hintStyle: TextStyle(
                 color: Color(0x66FFFFFF),
                 fontSize: 11,
@@ -2409,28 +2447,7 @@ class _InlineCharacterVisualEditorState
                       : _charAccent,
                 ),
                 child: _generating
-                    ? const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          SizedBox.square(
-                            dimension: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 1.6,
-                              color: _charAccent,
-                            ),
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            '生成中…',
-                            style: TextStyle(
-                              color: _charMuted,
-                              fontSize: 11.2,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      )
+                    ? _PortraitMeter(_progress)
                     : const Text(
                         '生成立绘',
                         style: TextStyle(
@@ -2631,6 +2648,7 @@ Future<void> showNovelPortraitSheet(
   String localContentType = '';
 
   var generating = false;
+  PortraitProgress progress = (label: '提交任务', percent: null);
   var saving = false;
   var errorText = '';
 
@@ -2687,7 +2705,9 @@ Future<void> showNovelPortraitSheet(
               final result = await controller.generatePortrait(
                 character: target,
                 prompt: prompt,
-                style: 'anime',
+                onProgress: (value) {
+                  if (pageContext.mounted) setState(() => progress = value);
+                },
               );
 
               if (!pageContext.mounted) return;
@@ -2912,29 +2932,8 @@ Future<void> showNovelPortraitSheet(
 
                           if (generating)
                             ColoredBox(
-                              color: Colors.black.withOpacity(.38),
-                              child: Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    const SizedBox.square(
-                                      dimension: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 1.7,
-                                        color: _charAccent,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    Text(
-                                      '正在生成…',
-                                      style: TextStyle(
-                                        color: _charText.withOpacity(.86),
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              color: Colors.black.withOpacity(.55),
+                              child: Center(child: _PortraitMeter(progress)),
                             ),
 
                           if (hasPortrait() && !generating)
@@ -2980,7 +2979,7 @@ Future<void> showNovelPortraitSheet(
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '立绘会自动读取完整角色资料；下方只需填写本次想额外调整的方向。',
+                      '只需填写想改的部分。本次修改仅用于立绘，不改写角色档案。',
                       style: TextStyle(
                         color: _charMuted,
                         fontSize: 10.2,
@@ -3021,7 +3020,7 @@ Future<void> showNovelPortraitSheet(
                           border: InputBorder.none,
                           isDense: true,
                           hintText:
-                              '留空按角色完整设定生成；例如：服装更轻盈、气质更清冷、减少华丽首饰…',
+                              '留空沿用原貌，填写后优先采用，如长发、白衬衫、去掉眼镜',
                           hintStyle: TextStyle(
                             color: Color(0x66FFFFFF),
                             fontSize: 11.1,
@@ -3049,7 +3048,7 @@ Future<void> showNovelPortraitSheet(
                         Expanded(
                           child: _ProfileSoftAction(
                             icon: Icons.auto_awesome_rounded,
-                            label: generating ? '生成中…' : '生成立绘',
+                            label: generating ? progress.label : '生成立绘',
                             loading: generating,
                             greenPrimary: true,
                             onTap: (generating || saving)
@@ -3094,4 +3093,70 @@ String _imageContentType(String filename) {
   if (lower.endsWith('.gif')) return 'image/gif';
   if (lower.endsWith('.heic') || lower.endsWith('.heif')) return 'image/heic';
   return 'image/jpeg';
+}
+
+/// Only the elapsed time ticks locally. The service owns all progress values.
+class _PortraitMeter extends StatefulWidget {
+  const _PortraitMeter(this.progress);
+  final PortraitProgress progress;
+
+  @override
+  State<_PortraitMeter> createState() => _PortraitMeterState();
+}
+
+class _PortraitMeterState extends State<_PortraitMeter> {
+  final _elapsed = Stopwatch()..start();
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    _elapsed.stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = widget.progress.percent;
+    final elapsed = _elapsed.elapsed;
+    final time = '${elapsed.inMinutes}:${elapsed.inSeconds.remainder(60).toString().padLeft(2, '0')}';
+    return SizedBox(
+      width: 220,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text.rich(TextSpan(children: [
+                TextSpan(text: widget.progress.label),
+                if (value != null)
+                  TextSpan(text: '   $value%', style: const TextStyle(color: _charAccent)),
+                if (value != 100)
+                  TextSpan(text: '   已用 $time', style: const TextStyle(color: _charTextSoft)),
+              ]), style: const TextStyle(fontSize: 12, height: 1.2,
+                  color: _charText, fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(height: 5),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                minHeight: 3,
+                value: value == null ? null : value / 100,
+                backgroundColor: Colors.white12,
+                color: _charAccent,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

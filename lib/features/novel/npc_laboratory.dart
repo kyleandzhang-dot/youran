@@ -256,7 +256,9 @@ class _LabState extends State<NpcLaboratory> with WidgetsBindingObserver {
       scheduleAfterAction(action, result, decisions);
       if (action == 'open') {
         final options = result['local_models'] as List?;
+        personal = widget.initialModel == 'cloud';
         local =
+            !personal &&
             result['local_enabled'] == true &&
             options != null &&
             options.isNotEmpty;
@@ -264,7 +266,6 @@ class _LabState extends State<NpcLaboratory> with WidgetsBindingObserver {
           localModel = options!.contains(widget.initialModel)
               ? widget.initialModel : options.first as String;
         }
-        personal = false;
         verified = false;
         vision = false;
       } else if (action == 'ai') {

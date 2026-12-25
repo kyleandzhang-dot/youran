@@ -3378,11 +3378,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
             : height * .58;
   }
 
-  double _walkDepthScale(double depth) {
-    // 只保留很轻的纵深缩放，避免人物走到上方突然缩得太小。
-    return .98 + ((depth - .18) / .66).clamp(0.0, 1.0) * .08;
-  }
-
   double _walkMinDepth(double worldHeight) {
     if (worldHeight <= 0) return .5;
     final visualHeight = _walkPlayerBaseHeight(_walkViewportHeight) * 1.06;
@@ -4199,7 +4194,6 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
 
   Widget _buildWalkPlayer(double cameraX, double cameraY) {
     final playerY = _walkWorldHeight * _playerDepth;
-    final depthScale = _walkDepthScale(_playerDepth);
     final protagonist = widget.controller.protagonist;
 
     // 立绘优先级：protagonist.portraitUrl > avatarUrl > 本地男女资源。
@@ -4246,8 +4240,8 @@ class _SurroundFogPrototypeState extends State<_SurroundFogPrototype>
               return Transform.translate(
                 offset: Offset(0, bob),
                 child: Transform.scale(
-                  scaleX: (_playerFacingLeft ? -1.0 : 1.0) * depthScale,
-                  scaleY: depthScale * breath,
+                  scaleX: _playerFacingLeft ? -1.0 : 1.0,
+                  scaleY: breath,
                   alignment: Alignment.bottomCenter,
                   child: child,
                 ),

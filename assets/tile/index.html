@@ -103,7 +103,7 @@ header{overflow-x:auto;white-space:nowrap}header>*{flex-shrink:0}#trailList{max-
 <section><button class=primary id=walkTrip>横版漫游</button><button id=nearTrip>到东边试走</button><button id=wetTrip>溪水体验</button></section>
 </dialog>
 <div id=tripBar hidden><div id=waypoints></div><button class=primary id=tour>▶ 自动走</button></div><footer id=help></footer><div id=tip hidden></div>
-<script src="three.min.js"></script><script src="wilderness.js"></script><script src="relief.js"></script><script src="street.js"></script><script src="asagaya.js"></script><script src="room202.js"></script><script src="frontage.js"></script><script src="crowd.js"></script><script>
+<script src="three.min.js"></script><script src="wilderness.js"></script><script src="relief.js"></script><script src="street.js"></script><script src="landscape.js?plate=outdoor3"></script><script src="asagaya.js"></script><script src="room202.js"></script><script src="frontage.js"></script><script src="motion.js"></script><script src="crowd.js"></script><script>
 const $=id=>document.getElementById(id),T=THREE,{sin,cos,abs,hypot,floor,exp,max,min}=Math,clamp=(v,l=0,h=1)=>max(l,min(h,v)),V=T.Vector3,C=T.Color
 let timer
 function msg(s){$('tip').hidden=false;$('tip').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('tip').hidden=true,2200)}
@@ -1640,7 +1640,13 @@ function setupEffects(){
  // Opaque pedestrian cutouts mark their already-graded pixels with zero alpha.
  vec4 frame=texture2D(frameTex,v);
  vec3 color=frame.rgb;
- if(gradingOn<.5 || (frame.a==0. && texture2D(depthTex,v).r<1.)){
+ bool portrait=frame.a==0. && texture2D(depthTex,v).r<1.;
+ if(gradingOn<.5 || portrait){
+ // Nearby pixel silhouettes stay sharp. Only distant figures share the soft focus.
+ if(portrait && gradingOn>.5 && storyTone>.5 && vista.z>=0. && subject.w>.5 && lensInfo.w>0.){
+   float farActor=smoothstep(14.,44.,distAt(v)-subject.z);
+   if(farActor>.01)color=mix(color,textureLod(frameTex,v,1.75).rgb,.46*farActor);
+ }
  gl_FragColor=vec4(revealBehind(color),1.);
  #include <colorspace_fragment>
  return;
@@ -1719,12 +1725,20 @@ function setupEffects(){
  float miniature=max(band*.82,focalDepth*(1.-cameraPitch*.43));
  miniature*=mix(1.,smoothstep(.06,.25,defocus+.06),storyTone*.42);
  blur=mix(max(band,depthBlur),miniature,orbitLens.x)*strength;
- blur=max(blur*mix(1.,.55,storyTone),fade*.48);
+ // Orthographic play: a broad, crisp path at the actor's feet. The
+ // distance term separates trees from nearby faces at the same screen height.
+ float softFocus=storyTone*subject.w*step(0.,vista.z)*smoothstep(0.,.36,lensInfo.w);
+ float away=smoothstep(7.,max(23.,aspectHeight*.59),abs(dz));
+ float tilt=smoothstep(.105,.435,abs(dy));
+ float farSide=smoothstep(-.06,.15,dy+dz*.009);
+ float miniatureBlur=max(tilt,away*(1.-.54*cameraPitch));
+ float lensBlur=miniatureBlur*mix(.43,.81,farSide)*(1.-protect);
+ blur=max(mix(blur*mix(1.,.55,storyTone),lensBlur,softFocus),fade*.48);
  float haze=smoothstep(-6.,94.,z-planes.z)*settings.w*(1.-.78*cameraPitch);
  color=mix(color,airColor,haze);
  }
  if(blur>.008){
- float radius=blur*.007/pixel.y;
+ float radius=min(blur*.007/pixel.y,11.);
  float lod=max(0.,log2(max(1.,radius*.67)));
  vec2 r=pixel*radius*.61;
  vec3 soft=textureLod(frameTex,v,lod).rgb*2.;
@@ -1768,6 +1782,10 @@ function setupEffects(){
  float shadows=1.-smoothstep(.08,.48,luminance);
  float highlights=smoothstep(.48,.90,luminance);
  color*=vec3(1.)+storyTone*(shadows*vec3(-.012,.009,.042)+highlights*vec3(.032,.012,-.012));
+ // Keep the existing weather palette, lifting midtones in daylight only.
+ float daylight=storyTone*(1.-clamp(vista.z,0.,1.))*step(0.,vista.z);
+ color=mix(color,vec3(luminance),daylight*.075);
+ color+=daylight*(1.-highlights)*vec3(.018,.014,.011);
  color=clamp(color,0.,1.);
  vec2 xy=(v-focusUV)*1.35;
  color*=1.-mix(.17,.10,storyTone)*smoothstep(.18,1.,dot(xy,xy));
@@ -2141,11 +2159,12 @@ function renderView(viewCam){
  }else uniforms.vista.value.z=-1
  uniforms.streetBoard.value=window.tileStreetBoard&&!window.tileEditor?(window.paintedStreet?2:1):0
  const orbit=!fp&&!window.tileEditor&&window.tileLensFocus
- const eye=orbit?traveller.getWorldPosition(new V()).add(new V(0,4.6,0)):player.getWorldPosition(new V())
+ const portrait=!fp&&window.tilePortraitFocus
+ const eye=portrait?portrait.clone():orbit?traveller.getWorldPosition(new V()).add(new V(0,4.6,0)):player.getWorldPosition(new V())
  const depth=-(orbit||eye).clone().applyMatrix4(viewCam.matrixWorldInverse).z
  uniforms.orbitLens.value.set(orbit?1:0,orbit ? .5+.5*orbit.clone().project(viewCam).y:.5)
  eye.project(viewCam)
- const inShot=traveller.visible&&abs(eye.x)<1&&abs(eye.y)<1
+ const inShot=(portrait||traveller.visible)&&abs(eye.x)<1&&abs(eye.y)<1
  uniforms.subject.value.set(inShot?.5+.5*eye.x:.5,inShot?.5+.5*eye.y:.5,(orbit||inShot)?depth:300,inShot?1:0)
  uniforms.viewWidth.value=fp?40*viewCam.aspect:viewCam.right-viewCam.left
  uniforms.planes.value.set(viewCam.near,viewCam.far-viewCam.near,fp?0:300)
@@ -3051,7 +3070,11 @@ function buildingCollider(o){
 }
 function blocked(x,z){
  if(window.streetDistrict?.blocked(x,z))return true
- if(window.paintedStreet)return z < -20.5 || z > 44
+ if(window.paintedStreet){
+   if(window.beachMask)return !window.beachMask.allows(x,z)
+   const band=window.plateWalkRange
+   return band ? z<band[0]||z>band[1] : z < -20.5 || z > 44
+ }
  if(wild?.landscape&&Wilderness.impassable(x,z,wild.landscape.grade))return true
  if(Relief.blocked(x,z))return true
  if(rockHit(x,z))return true
@@ -3961,7 +3984,7 @@ function makeWalker(container=traveller,coat=0x23262a){
 const animateWalker=makeWalker()
 let lastActorShadow=0
 
-function moveActor(dt,drive=null){if(!drive&&journey.open)dt=0;let oldX=px,oldZ=pz;updateDrops(dt);footFX.tick(dt);if(!drive){px=clamp(px,4-X,X-4);pz=clamp(pz,10-Z,Z-3)}
+function moveActor(dt,drive=null,driveYaw=null){if(!drive&&journey.open)dt=0;let oldX=px,oldZ=pz;updateDrops(dt);footFX.tick(dt);if(!drive){px=clamp(px,4-X,X-4);pz=clamp(pz,10-Z,Z-3)}
  let x=Number(keys.has('d'))-Number(keys.has('a')),z=Number(keys.has('s'))-Number(keys.has('w'))
  let mx=Number(keys.has('arrowright'))-Number(keys.has('arrowleft')),mz=Number(keys.has('arrowdown'))-Number(keys.has('arrowup'))
  if(drive){x=drive[0];z=drive[1];mx=mz=0}
@@ -3976,16 +3999,16 @@ function moveActor(dt,drive=null){if(!drive&&journey.open)dt=0;let oldX=px,oldZ=
  else if(trail.at===trail.list.length-1&&px>=X-8){stopTour();msg('已到终点 · 点击地点可返回')}
  else if(cameraMode===5){yaw=-Math.PI/2;z=-1}else x=1
  }
- let moving=!!(x||z),sx=x;x=sx*cos(yaw)+z*sin(yaw);z=z*cos(yaw)-sx*sin(yaw)
+ let moving=!!(x||z),sx=x,heading=driveYaw??yaw;x=sx*cos(heading)+z*sin(heading);z=z*cos(heading)-sx*sin(heading)
  if(moving){
- let speed=dt*(Relief.plan&&!drive?Relief.plan.unit*(keys.has('shift')?4.6:1.55):drive?drive[2]:touring?14:cameraMode===5?(keys.has("shift")?23:11):keys.has("shift")?24:13)/hypot(x,z)*(!city&&H[index(px,pz)]<sea?.74:1)
+ let speed=dt*(Relief.plan&&!drive?Relief.plan.unit*(keys.has('shift')?4.6:1.55):drive?drive[2]:touring?14:cameraMode===5?(keys.has("shift")?23:11):keys.has("shift")?24:13)/hypot(x,z)*(!window.paintedStreet&&!city&&H[index(px,pz)]<sea?.74:1)
  let nx=clamp(px+x*speed,4-X,X-4),nz=clamp(pz+z*speed,10-Z,Z-3)
  if(drive){
    nx=clamp(px+x*speed,-drive[3]*X,drive[3]*X)
    nz=clamp(pz+z*speed,-drive[4]*Z,drive[4]*Z)
  }
- if(city)nz=clamp(nz,-7,wide?25:47)
- let slices=Math.ceil(max(abs(nx-px),abs(nz-pz))/.72)||1
+ if(city&&!window.beachMask)nz=clamp(nz,-7,wide?25:47)
+ let slices=Math.ceil(max(abs(nx-px),abs(nz-pz))/(window.beachMask?.full ? .24 : .72))||1
  let du=(nx-px)/slices,dv=(nz-pz)/slices
  for(let j=0;j<slices;j++){
  function advance(axis,delta){
@@ -4234,7 +4257,7 @@ if(parent!==window && location.hash==='#npc-lab'){
 }
 if(parent!==window && location.hash==='#yoran'){
  const bridge=document.createElement('script');
- bridge.src='bridge.js';
+ bridge.src='bridge.js?plate=outdoor3';
  bridge.onload=()=>{
    if(!window.tile)return;
    addEventListener('message',event=>{

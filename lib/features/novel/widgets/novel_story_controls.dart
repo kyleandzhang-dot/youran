@@ -699,6 +699,7 @@ class _ImmersiveNovelChoiceItemState
 
 class _NovelDialogFooter extends StatelessWidget {
   const _NovelDialogFooter({
+    required this.quickItems,
     required this.controller,
     required this.choicesAvailable,
     required this.inputEnabled,
@@ -741,6 +742,7 @@ class _NovelDialogFooter extends StatelessWidget {
   final VoidCallback? onClearTargetActor;
   final ValueChanged<double>? onInputLayoutHeightChanged;
   final bool isExploring;
+  final NovelQuickItemActions? quickItems;
 
   @override
   Widget build(BuildContext context) {
@@ -810,11 +812,8 @@ class _NovelDialogFooter extends StatelessWidget {
               if (showBattleContinueButton)
                 _BattleContinueButton(onTap: onForceContinue)
               else if (showComposer) ...<Widget>[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: <Widget>[
-                Expanded(
-                  child: NovelInputBar(
+                NovelInputBar(
+                    quickItems: quickItems,
                     controller: textController,
                     focusNode: focusNode,
                     isExploring: isExploring,
@@ -832,9 +831,6 @@ class _NovelDialogFooter extends StatelessWidget {
                     onClearTargetActor: onClearTargetActor,
                     onLayoutHeightChanged: onInputLayoutHeightChanged,
                   ),
-                ),
-              ],
-            ),
               ],
             ],
           ),
@@ -924,8 +920,8 @@ class NovelBottomArchiveBar extends StatelessWidget {
     Icons.public_outlined,
   ];
 
-  // Keep stable callback indices while presenting story before exploration.
-  static const List<int> _displayOrder = <int>[4, 0, 1, 2, 3, 5];
+  // Keep the archive index reserved. Story beats play on the scene itself.
+  static const List<int> _displayOrder = <int>[0, 1, 2, 3, 5];
 
   @override
   Widget build(BuildContext context) {
@@ -938,7 +934,7 @@ class NovelBottomArchiveBar extends StatelessWidget {
     final ultraShortViewport = viewport.ultraShortViewport;
     // 导航的“紧凑”只描述 chrome 密度，不再把宽度等同于设备类型。
     final compact = viewport.compactChrome;
-    final activeIndex = selectedIndex.clamp(0, _labels.length - 1).toInt();
+    final activeIndex = _displayOrder.contains(selectedIndex) ? selectedIndex : 0;
     
     if (_novelPrimaryTabIndex.value != activeIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -967,7 +963,6 @@ class NovelBottomArchiveBar extends StatelessWidget {
           mainAxisSize: MainAxisSize.min, // 紧凑包裹
           crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
-            // 顺序：剧情、场景、人物、队伍、背包、地图。
             for (final i in _displayOrder) ...[
                 _MinimalSideNavAction(
                   semanticLabel: _labels[i],

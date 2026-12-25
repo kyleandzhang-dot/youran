@@ -3,6 +3,15 @@ import 'package:youran_ai/features/novel/novel_scene_chat_history.dart';
 import 'package:youran_ai/features/novel/novel_scene_bubble_paging.dart';
 
 void main() {
+  test('direct speech keeps the recipient even when silent', () {
+    final history = NovelSceneChatHistory(nowMilliseconds: () => 60000);
+    history.ingest({'at': 1, 'replies': [
+      {'id': '42', 'name': '苏晴', 'text': '还疼吗？', 'addressed_to': '43', 'addressed_name': '何澄'},
+      {'id': '44', 'name': '郑雯', 'text': '来帮忙', 'addressed_to': 'player'},
+    ]});
+    expect(history.value.map((e) => e.speaker), ['苏晴 → 何澄', '郑雯 → 你']);
+    history.dispose();
+  });
   testWidgets(
     'History waits for each speaker to finish and does not duplicate updates',
     (tester) async {

@@ -9,8 +9,7 @@ enum _InventoryGlyph {
   motion('机动'),
   burst('爆发'),
   capacity('携行'),
-  skill('技能'),
-  ability('天赋');
+  skill('技能');
 
   const _InventoryGlyph(this.label);
   final String label;
@@ -31,8 +30,7 @@ class _GlyphPainter extends CustomPainter {
     canvas.scale(size.width / 24, size.height / 24);
     final pen = Paint()
       ..color = color
-      ..style =
-          glyph == _InventoryGlyph.skill || glyph == _InventoryGlyph.ability
+      ..style = glyph == _InventoryGlyph.skill
           ? PaintingStyle.stroke
           : PaintingStyle.fill
       ..strokeWidth = 1.8
@@ -140,13 +138,6 @@ class _GlyphPainter extends CustomPainter {
           ..lineTo(16, 13)
           ..moveTo(12, 9)
           ..lineTo(12, 16);
-      case _InventoryGlyph.ability:
-        path
-          ..moveTo(2, 12)
-          ..quadraticBezierTo(12, -2, 22, 12)
-          ..quadraticBezierTo(12, 26, 2, 12)
-          ..close()
-          ..addOval(Rect.fromCircle(center: const Offset(12, 12), radius: 3.5));
     }
     canvas.drawPath(path, pen);
     canvas.restore();

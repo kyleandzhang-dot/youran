@@ -71,7 +71,11 @@ class NovelSceneChatHistory extends ValueNotifier<List<NovelSceneChatEntry>> {
       end +=
           novelSceneBubblePages(text, private: novelSceneReplyIsPrivate(reply, dialogue)).length *
           novelSceneBubblePageMilliseconds;
-      archive('reply:$i:${reply['id']}', '${reply['name'] ?? '角色'}', text, end,
+      final target = reply['addressed_to'] == 'player'
+          ? '你'
+          : '${reply['addressed_name'] ?? ''}'.trim();
+      final speaker = '${reply['name'] ?? '角色'}';
+      archive('reply:$i:${reply['id']}', target.isEmpty ? speaker : '$speaker → $target', text, end,
         isPrivate:novelSceneReplyIsPrivate(reply, dialogue));
     }
     while (_seen.length > 80) {

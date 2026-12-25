@@ -100,7 +100,7 @@ void main() {
       if (exploring) {
         expect(bar.top, greaterThan(size.height - 34 - portrait.joystickBottom));
       } else {
-        final prose = find.text('海面很平静。', findRichText: true);
+        final prose = find.text('海面很平静', findRichText: true);
         expect(tester.getBottomLeft(prose.first).dy, lessThan(bar.top - 24));
       }
     }
@@ -211,21 +211,21 @@ void main() {
           await tester.tap(prose.last);
           await tester.pumpAndSettle();
         }
-        expect(combined.toString(), '$opening。$ending。');
+        expect(combined.toString().replaceAll(' ', ''), '$opening$ending');
         if (landscape) {
           expect(controller.currentSentenceIndex, 0);
-          final speech = find.text('到了。', findRichText: true);
+          final speech = find.text('到了', findRichText: true);
           expect(speech, findsOneWidget);
           settings.changeFontSize(18);
           await tester.pumpAndSettle();
           expect(speech, findsOneWidget);
           await tester.tap(speech);
           await tester.pumpAndSettle();
-          expect(find.text('风停了。', findRichText: true), findsOneWidget);
-          _expectCenteredText(tester, '风停了。');
+          expect(find.text('风停了', findRichText: true), findsOneWidget);
+          _expectCenteredText(tester, '风停了');
         } else {
           expect(controller.currentSentenceIndex, 1);
-          _expectCenteredText(tester, '下一段。');
+          _expectCenteredText(tester, '下一段');
         }
 
         await tester.pumpWidget(const SizedBox.shrink());

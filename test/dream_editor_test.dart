@@ -37,7 +37,70 @@ class _EditorApi extends ScenarioEditorApi {
   }
 }
 
+class _EventsApi extends _EditorApi {
+  @override
+  Future<Map<String, dynamic>> getScenarioDetail(String scenarioId) async => {
+    ...await super.getScenarioDetail(scenarioId),
+    'world_setting': <String, dynamic>{
+      'narrative_mode': 'open',
+      'key_plot_points': [],
+      'scene_skeleton': {
+        'major_regions': [
+          {
+            'parent_scenes': [
+              {
+                'child_scenes': [
+                  {'scene_id': 'station', 'name': '候车厅'},
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+}
+
 void main() {
+  testWidgets('事件编辑保存地点、目标与多条判据', (t) async {
+    final api = _EventsApi();
+    await t.pumpWidget(
+      MaterialApp(
+        home: ScenarioEditPage(scenarioId: '1', api: api),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('剧情').first);
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('新增事件'));
+    await t.tap(find.text('新增事件'));
+    await t.pumpAndSettle();
+    Future<void> enter(String label, String value) async {
+      final column = find
+          .ancestor(
+            of: find.textContaining(label),
+            matching: find.byType(Column),
+          )
+          .first;
+      final field = find
+          .descendant(of: column, matching: find.byType(TextFormField))
+          .first;
+      await t.ensureVisible(field);
+      await t.enterText(field, value);
+      await t.pumpAndSettle();
+    }
+
+    await enter('可选目标', '联系站长');
+    await enter('达成任一结果', '收到回电\n在值班室见到站长');
+    await enter('角色站位', '站长=左侧');
+    await t.tap(find.text('保存'));
+    await t.pumpAndSettle();
+    final node = api.saved?['key_plot_points'].single;
+    expect(node['scene_id'], 'station');
+    expect(node['quest_contract']['objective'], '联系站长');
+    expect(node['quest_contract']['outcomes'], hasLength(2));
+    expect(node['quest_contract']['rhythm']['staging'], {'站长': 'left'});
+  });
   for (final size in [
     const Size(1108, 744),
     const Size(375, 740),

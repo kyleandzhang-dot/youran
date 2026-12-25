@@ -18,6 +18,16 @@ class _MapController extends ChangeNotifier implements NovelGameController {
   }) async {}
   @override
   NovelSceneMapData get sceneMap => const NovelSceneMapData(
+    currentScene: NovelSceneMapNode(sceneId: 'market', sceneAsset: {
+      'asset_package': {
+        'objects': [
+          {'id': 'a', 'category': 'landmark', 'name': '礁石缝', 'interactive': true},
+          {'id': 'b', 'category': 'landmark', 'name': '救生筏残骸', 'interactive': true},
+          {'id': 'c', 'category': 'landmark', 'name': '椰林边营地', 'interactive': true},
+          {'id': 'd', 'category': 'building', 'name': '木屋', 'interactive': true},
+        ],
+      },
+    }),
     worldRegions: [
       NovelWorldMapRegion(
         node: NovelSceneMapNode(sceneId: 'north', name: '北岸'),
@@ -56,9 +66,14 @@ void main() {
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final controller = _MapController();
+        String? selected;
         await tester.pumpWidget(
-          MaterialApp(home: NovelWorldMapTab(controller: controller)),
+          MaterialApp(home: NovelWorldMapTab(controller: controller, onLandmark: (id) => selected = id)),
         );
+        expect(find.byType(ActionChip), findsNWidgets(3));
+        expect(find.text('木屋'), findsNothing);
+        await tester.tap(find.text('救生筏残骸'));
+        expect(selected, 'b');
         expect(find.text('商店街'), findsOneWidget);
         final viewer = tester.widget<InteractiveViewer>(
           find.byType(InteractiveViewer),

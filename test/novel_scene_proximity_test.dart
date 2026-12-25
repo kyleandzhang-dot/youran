@@ -9,11 +9,11 @@ void main() {
       const body=8.9*1.05;
       final scale=novelHearingScale(width,230.4,body);
       final ring = novelHearingOutline(player,east,scale,[]);
-      expect((ring.first.dx-.5)*width,closeTo(5.32875*body,1e-8));
-      expect((.5-ring[64].dx)*width,closeTo(1.65375*body,1e-8));
-      expect((ring[32].dy-.5)*230.4,closeTo(3.12375*body,1e-8));
+      expect((ring.first.dx-.5)*width,closeTo(11.9364*body,1e-8));
+      expect((.5-ring[64].dx)*width,closeTo(3.7044*body,1e-8));
+      expect((ring[32].dy-.5)*230.4,closeTo(6.9972*body,1e-8));
       final diagonal = novelHearingOutline(player,Offset.fromDirection(.7853981633974483),scale,[]);
-      expect((diagonal[16].dx-.5)*width,closeTo(5.32875*body*.70710678,1e-6));
+      expect((diagonal[16].dx-.5)*width,closeTo(11.9364*body*.70710678,1e-6));
     }
     const scale=Offset(10,8);
     final wall=novelHearingOutline(player,east,scale,[const Rect.fromLTWH(.59,.4,.01,.2)]);

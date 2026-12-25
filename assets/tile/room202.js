@@ -198,7 +198,7 @@ void main(){
     const close=p=>Math.hypot(cell.x-p.x,(cell.y-p.y)*1.6)<58;
     if(close({x,y}))return true;
     for(const actor of actors.values()){
-      if(actor!==self&&close(actor.goal||actor.cell))return true;
+      if(actor!==self&&(close(actor)||(actor.goal&&close(actor.goal))))return true;
     }
     return false;
   }
@@ -213,7 +213,9 @@ void main(){
     a.plane.material.dispose();
     a.plane=null;
   }
-  async function portrait(a,url,slot){
+  async function portrait(a,url,slot,spec){
+    a.pose=spec?.pose??'stand';
+    a.heightRatio=spec?.heightRatio;
     if(a.url===url)return;
     a.url=url;
     let map;
@@ -231,10 +233,15 @@ void main(){
     clearPortrait(a);
     a.url=url;
     map.colorSpace=T.SRGBColorSpace;
-    const h=9.5,aspect=fallback?112/208:map.image.width/map.image.height;
+    const aspect=fallback?112/208:map.image.width/map.image.height;
+    const ratio=a.pose==='sleep' ? (aspect>1 ? 1/aspect : .25)
+      : a.pose==='crouch' ? .55 : a.pose==='sit' ? .68 : 1;
+    const h=9.5*(fallback ? 1 : a.heightRatio??ratio);
+    a.portraitHeight=h;
     const mat=new T.MeshLambertMaterial({map,alphaTest:.5,side:T.DoubleSide});
     const plane=new T.Mesh(new T.PlaneGeometry(h*aspect*Math.sqrt(.75),h),mat);
     plane.position.y=h*(.5-(fallback?6/208:0));
+    if(!fallback)window.YoranMotion?.bind(map,url);
     plane.scale.x=a.facing||1;
     a.body.add(plane);
     a.plane=plane;
@@ -268,7 +275,7 @@ void main(){
     actors.set(a.id,a);
     scene.add(body,foot);
     dirty=true;
-    portrait(a,spec.url||'',slot+1);
+    portrait(a,spec.url||'',slot+1,spec);
   }
   function face(a,target,away){
     if(!target||Math.abs(target.x-a.x)<1)return;
@@ -293,11 +300,42 @@ void main(){
     for(const {a,spec,slot} of cast){
       if(!a)continue;
       if(a.label.textContent!==(spec.name||''))a.label.textContent=spec.name||'';
-      portrait(a,spec.url||'',slot+1);
+      portrait(a,spec.url||'',slot+1,spec);
       const oldX=a.x,oldY=a.y;
+      const opacity=spec.opacity??1;
+      if(a.plane && a.plane.material.opacity!==opacity){
+        a.plane.material.transparent=true;
+        a.plane.material.alphaTest=opacity < 1 ? .01 : .5;
+        a.plane.material.opacity=opacity;
+        a.plane.material.needsUpdate=true;
+        a.label.style.opacity=opacity;
+        a.shadow.visible=opacity>.5;
+        dirty=true;
+      }
       const target=spec.look==='player'?player:actors.get(spec.look);
-      const controlled=navigation.direct(a,spec,story,target,p=>occupied(p,a));
+      const order=spec.order&&!story&&!spec.controlled?spec.order:null;
+      if(!order)a.orderKey=a.receipt=null;
+      const controlled=order?true:navigation.direct(a,spec,story,target,p=>occupied(p,a));
+      if(order&&!spec.resting&&dt>0){
+        navigation.order(a,order,x,y,p=>occupied(p,a));
+      }
       const canMove=controlled ? a.goal!=null : !story;
+      const following=spec.following&&!controlled&&!story&&!spec.resting;
+      const gap=Math.hypot(x-a.x,y-a.y)-Math.floor(slot/2)*32;
+      if(!following){
+        a.followDelay=a.followSpeed=0;
+      }else if(dt>0){
+        if(gap>=32&&gap<=(a.path.length?82:119)&&!occupied(a,a)){
+          a.followDelay=a.followSpeed=0;
+          a.path=[];a.goal=null;
+          animateWalker(a,0,0);
+          continue;
+        }
+        a.followDelay=(a.followDelay||0)+dt;
+        if(a.followDelay<.32+.13*(slot%4)){animateWalker(a,0,0);continue;}
+        const targetSpeed=gap<32?55:Math.min(178,Math.max(60,75+(gap-85)*.9));
+        a.followSpeed=(a.followSpeed||0)+(targetSpeed-(a.followSpeed||0))*(1-Math.exp(-5*dt));
+      }
       if(dt>0&&!spec.resting&&canMove){
         if(!controlled){
           a.plan-=dt;
@@ -305,7 +343,7 @@ void main(){
             // Replan at cell boundaries so a turn cannot cut through furniture.
             a.plan=.32;
             const side=slot%2?-1:1;
-            const goal=navigation.nearest(x+side*68,y+19+Math.floor(slot/2)*38,p=>occupied(p,a));
+            const goal=navigation.nearest(x+side*78,y+25+Math.floor(slot/2)*38,p=>occupied(p,a));
             if(goal!==a.goal){
               a.goal=goal;
               const next=a.path.at(-1);
@@ -319,7 +357,7 @@ void main(){
             a.wait=4+slot%3;
           }
         }
-        let budget=dt*(story ? 152 : spec.following ? (a.path.length>9 ? 265 : 184) : 62);
+        let budget=dt*(story ? 152 : following ? a.followSpeed : 62);
         while(budget>0&&a.path.length){
           const next=a.path.at(-1),dx=next.x-a.x,dy=next.y-a.y;
           const distance=Math.hypot(dx,dy);
@@ -329,26 +367,32 @@ void main(){
           a.cell=a.path.pop();a.x=next.x;a.y=next.y;budget-=distance;
         }
       }
+      if(order&&a.orderKey===order[0]&&!a.path.length&&!a.receipt){
+        a.receipt=[a.orderKey,!!a.goal&&a.cell===a.goal];
+      }
       const dx=a.x-oldX,dy=2*(a.y-oldY);
       animateWalker(a,dx,dy);
-      if(story&&dt>0&&!dx&&!dy)face(a,target,spec.action==='away'||spec.action==='withdraw');
+      if((story||spec.look)&&dt>0&&!dx&&!dy)face(a,target,spec.action==='away'||spec.action==='withdraw');
     }
   }
-  const player={body,shadow};
+  const player={id:'player',body,shadow};
   let x,y,dirty,lastKey,cameraX;
+  let heads={};
   function reset(){
     [x,y]=spawn;cameraX=x;
     player.phase=0;dirty=true;player.wasMoving=false;player.facing=1;
   }
   function move(dt,drive,pace){
     const dx=drive?.[0]||0,dy=drive?.[1]||0;
-    const speed=dt*pace*(drive?.[5] ? 220 : 155);
+    // The floor is stored at half depth. Normalize before moving so that
+    // a vertical stride covers the same world distance as a lateral one.
+    const speed=dt*pace*(drive?.[5] ? 151 : 77)/Math.max(1,Math.hypot(dx,dy));
     const steps=Math.ceil(speed/1.5);
     const a=x,b=y;
     for(let i=0;i<steps;i++){
       const u=x+dx*speed/steps;
       if(free(u,y))x=u;
-      const v=y+dy*speed/steps;
+      const v=y+dy*speed*.5/steps;
       if(free(x,v))y=v;
     }
     player.x=x;player.y=y;
@@ -357,14 +401,16 @@ void main(){
   function animateWalker(actor,dx,dy){
     const {body,shadow,x,y}=actor;
     const length=Math.hypot(dx,dy);
-    if(Math.abs(dx)>.001){
+    if(Math.abs(dx)>.001&&Math.abs(dx)>.24*Math.abs(dy)){
       actor.facing=dx<0?-1:1;
       if(actor.plane)actor.plane.scale.x=actor.facing;
     }
+    actor.walkDistance=length;
+    actor.walkDepth=length?dy/length:0;
     actor.phase+=length*.054;
     const phase=actor.phase;
     const moving=length>0;
-    body.position.set(x,moving?Math.abs(Math.sin(phase))*2:0,y*2);
+    body.position.set(x,moving&&!actor.plane?.material.map.userData?.walk?Math.abs(Math.sin(phase))*2:0,y*2);
     shadow.position.set(x,0,y*2);
     dirty ||= moving||actor.wasMoving;
     actor.wasMoving=moving;
@@ -377,11 +423,36 @@ void main(){
     blizzard:[.9,.84,.93,1.04,-1],fog:[.8,.96,.99,1,0],
     wind:[.22,.96,1,1,0],sandstorm:[.91,1,.79,.56,0]
   };
+  function breathe(a,dt,environment){
+    if(!a.plane)return;
+    const map=a.plane.material.map;
+    window.YoranMotion?.setStyle?.(map,environment?.characterStyle);
+    if(window.YoranMotion?.tick(map,dt,a.walkDistance||0,a.portraitHeight*a.body.scale.x,environment?.paused,a.walkDepth||0,Math.PI/6,a.facing||1)){
+      if(!a.plane.userData.walkWidth){
+        const padding=map.userData.walkPadding??1;
+        const width=a.portraitHeight*padding*Math.sqrt(.75)*map.image.width/map.image.height;
+        a.plane.geometry.scale(width/a.plane.geometry.parameters.width,padding,1);
+        a.plane.userData.walkWidth=true;
+      }
+      dirty=true;
+    }
+    a.walkDistance=0;
+    const stretch=window.YoranCrowd.breathScale(a,a.id,dt,a.wasMoving,environment,a.pose);
+    const height=a.body.scale.x*stretch;
+    if(Math.abs(a.body.scale.y-height)>.0015 || (stretch===1 && a.body.scale.y!==height)){
+      a.body.scale.y=height;
+      dirty=true;
+    }
+  }
   function render(renderer,dt,drive,settings,environment,night,t,flash){
     if(settings.paused)dt=0;
-    portrait(player,settings.playerUrl||drive?.[6]||'',0);
+    portrait(player,settings.playerUrl||drive?.[6]||'',0,settings.playerPose);
     move(dt,drive,settings.pace??.85);
     movePeople(dt,settings.people||[],settings.story);
+    if(!settings.paused){
+      breathe(player,dt,environment);
+      for(const a of actors.values())breathe(a,dt,environment);
+    }
     const speaker=actors.get(settings.speaker);
     const focus=speaker?x+.7*(speaker.x-x):x;
     if(Math.abs(cameraX-focus)>.25&&dt>0){
@@ -423,9 +494,13 @@ void main(){
     camera.updateProjectionMatrix();
     uniforms.viewport.value.set(w/2048,h/1024,center/1024);
     renderer.setRenderTarget(null);renderer.render(scene,camera);
+    // Labels and dialogue use the same camera projection, including portrait zoom.
+    const head=a=>[.5+(a.x-center)/w,.5+(a.y-256-(a.portraitHeight??9.5)*a.body.scale.y*Math.sqrt(.75))/h];
+    heads={'player-dialogue':head(player)};
     for(const a of actors.values()){
-      const left=innerWidth*(.5+(a.x-center)/w);
-      const top=innerHeight*(.5+(a.y-256-9.5*a.body.scale.y*Math.sqrt(.75))/h);
+      const [u,v]=head(a);
+      if(a.plane)heads[a.id]=[u,v];
+      const left=innerWidth*u,top=innerHeight*v;
       a.label.style.color=a===speaker?'#fff':'#f6f1e4';
       a.label.style.transform=`translate(${left}px,${top-5}px) translate(-50%,-100%)`;
     }
@@ -436,6 +511,11 @@ void main(){
     // Foot position on the outer half of the tiled entrance, past the slippers.
     layout:collision,
     get position(){return [x,y]},
+    get exit(){const [u,v]=layout?.exit??[498,460];return [u/1024,v/512]},
+    get heads(){return heads},
+    get receipts(){
+      return Object.fromEntries(Array.from(actors).filter(([,a])=>a.receipt).map(([id,a])=>[id,a.receipt]));
+    },
     get people(){
       return Object.fromEntries(Array.from(actors).filter(([,a])=>a.plane).map(([id,a])=>[id,[Math.round(a.x)/1024,Math.round(a.y)/512]]));
     },
@@ -535,5 +615,19 @@ window.createRoom202Navigation = function(free,spawn=[504,402]){
     }
     return nearest(anchor[0]*1024,anchor[1]*512,exclude);
   }
-  return {nearest,route,stageGoal,stageSlot,direct};
+  function order(a,[key,u,v,track],px,py,occupied){
+    const x=track?px:u*1024,y=track?py:v*512;
+    if(a.orderKey===key&&(!track||Math.hypot((x-a.tx)/1024,(y-a.ty)/512)<.012))return;
+    a.orderKey=key;a.tx=x;a.ty=y;a.receipt=null;
+    a.controlled=false;a.cue=null;
+    const outside=p=>track?Math.hypot((p.x-x)/1024,(p.y-y)/512)>.071:
+        Math.abs(p.x-x)>60||Math.abs(p.y-y)>30;
+    const goal=nearest(x,y,p=>outside(p)||occupied(p)) ??
+      nearest(x,y,p=>outside(p)||Math.hypot(p.x-px,(p.y-py)*1.6)<28);
+    const next=a.path.at(-1)||a.cell;
+    a.goal=goal;
+    a.path=route(next,goal);
+    if(goal&&(next!==a.cell||Math.hypot(a.x-a.cell.x,a.y-a.cell.y)>.01))a.path.push(next);
+  }
+  return {nearest,route,stageGoal,stageSlot,direct,order};
 };

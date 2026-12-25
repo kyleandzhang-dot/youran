@@ -103,3 +103,20 @@ test('steps use distance, alternate feet and skip stationary or teleported actor
   assert.equal(marks.length,2);
   assert.ok(marks[0][1]*marks[1][1]<0);
 });
+
+test('the closest facade label appears before entry, clears on departure and never unlocks a closed shop',()=>{
+  const ctx={window:{},placed:[{sceneBuilding:true,name:'木屋',x:0,z:0,buildingSceneId:'hut'}],
+    continuousStreet:true,plate:{visible:true},models:{children:[]},shopOutlines:new Map(),
+    buildingCollider:()=>({front:0,half:10,back:-20}),px:0,pz:19,
+    publishEntrance:(door,i,name)=>ctx.result=[door,name]};
+  vm.createContext(ctx);
+  vm.runInContext(bridge.slice(bridge.indexOf('  function shopHighlight('),bridge.indexOf('  const npcSprites=')),ctx);
+  ctx.shopHighlight();
+  assert.deepEqual(ctx.result,['','木屋']);
+  ctx.pz=10;ctx.shopHighlight();
+  assert.deepEqual(ctx.result,['hut','木屋']);
+  ctx.placed[0].closed=true;ctx.shopHighlight();
+  assert.deepEqual(ctx.result,['','木屋']);
+  ctx.px=60;ctx.shopHighlight();
+  assert.deepEqual(ctx.result,['','']);
+});

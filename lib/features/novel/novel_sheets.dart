@@ -1,4 +1,8 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'dart:async';
+import 'novel_story_lens.dart';
+import 'novel_dialogue_camera.dart';
+import 'novel_portrait_pose.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
@@ -60,6 +64,7 @@ part 'sheets/novel_scene_map.dart';
 part 'sheets/novel_exploration_page.dart';
 part 'sheets/field_opponents.dart';
 part 'sheets/novel_inventory.dart';
+part 'sheets/novel_crafting.dart';
 part 'sheets/inventory_glyphs.dart';
 part 'sheets/novel_store.dart';
 part 'sheets/novel_character.dart';

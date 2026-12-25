@@ -121,8 +121,8 @@ class NpcLabDetails extends StatelessWidget {
             ),
           ),
         line(
-          '体温',
-          a['temperature'] == null ? '等待首次更新' : '${a["temperature"]} °C',
+          '体感',
+          a['thermal_state']?.toString() ?? '等待首次更新',
         ),
         line('需求', join('needs', '暂无紧急需求')),
         heading('行动与决策'),

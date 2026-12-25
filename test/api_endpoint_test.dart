@@ -14,6 +14,14 @@ void main() {
     expect(resolveApiBaseUrl(pageUri:Uri.parse('http://0.0.0.0:5173/')),
       'http://127.0.0.1:3000/api/v1');
   });
+  test('LAN preview follows a changed hotspot address', () {
+    for (final host in ['172.20.10.2','192.168.2.3','10.0.1.23']) {
+      expect(resolveApiBaseUrl(pageUri: Uri.parse('http://$host:58436/')),
+          'http://$host:3000/api/v1');
+    }
+    expect(resolveApiBaseUrl(pageUri: Uri.parse('http://172.32.0.2:58436/')),
+        'http://172.32.0.2:58436/api/v1');
+  });
   test('Hosted web uses the same origin and native development uses loopback', () {
     expect(resolveApiBaseUrl(pageUri:Uri.parse('https://yoran.example.test/#/login')),
       'https://yoran.example.test/api/v1');

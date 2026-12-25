@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import 'novel_backend.dart';
 import 'novel_models.dart';
+import 'novel_settings_service.dart';
 import 'novel_text_parser.dart';
 
 typedef NovelTokenProvider = FutureOr<String?> Function();
@@ -363,7 +364,11 @@ class HttpNovelBackend implements NovelBackend, NovelDoorBackend, NovelRecycleBa
       sessionId: sessionId,
     );
     final uri = Uri.parse(path);
-    final currentClockPath = uri.replace(queryParameters:{...uri.queryParameters,'force_story_clock':'true'}).toString();
+    final currentClockPath = uri.replace(queryParameters: {
+      ...uri.queryParameters,
+      'force_story_clock': 'true',
+      if (NovelSettingsService.behaviorModel.value == '4B') 'npc_vision': 'true',
+    }).toString();
     final response = await _get(currentClockPath);
     return asJsonMap(_dataOf(response));
   }
@@ -1225,6 +1230,8 @@ class HttpNovelBackend implements NovelBackend, NovelDoorBackend, NovelRecycleBa
   @override
   Future<JsonMap> createImageTask({
     required String description,
+    String referenceUrl = '',
+    JsonMap referenceFeatures = const {},
     required String style,
     bool removeBackground = true,
     bool autoCropAvatar = true,
@@ -1234,6 +1241,9 @@ class HttpNovelBackend implements NovelBackend, NovelDoorBackend, NovelRecycleBa
       endpoints.imageGenerate,
       body: <String, dynamic>{
         'description': description.trim(),
+        if (referenceUrl.isNotEmpty) 'character_reference_url': referenceUrl,
+        if (referenceUrl.isNotEmpty && referenceFeatures.isNotEmpty)
+          'reference_features': referenceFeatures,
         'style': style,
         'remove_bg': removeBackground,
         'auto_crop_avatar': autoCropAvatar,

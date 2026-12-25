@@ -202,6 +202,11 @@ const List<Shadow> _characterTextOutlineShadows = <Shadow>[
 
 enum _CharacterViewportMode { portrait, landscape, desktop }
 
+// Leave breathing room around full-body portraits without resizing the UI.
+double _showcaseHeight(double available) =>
+    math.min(480.0, math.max(available * .80, math.min(available * .88, 360.0)));
+
+
 _CharacterViewportMode _characterViewportMode(
   BoxConstraints constraints,
   bool desktopMode,
@@ -2339,7 +2344,7 @@ class _CharacterHeroStageState extends State<_CharacterHeroStage> {
     }
 
     Widget artwork(Alignment alignment) {
-      return Hero(
+      final portrait = Hero(
         tag: 'character-stage-${widget.character.id}-${widget.character.name}',
         child: NovelArtwork(
           url: CdnUtil.resize(imageUrl, width: 1280),
@@ -2352,6 +2357,16 @@ class _CharacterHeroStageState extends State<_CharacterHeroStage> {
           alignment: alignment,
           fallbackText: '',
           fallbackIcon: Icons.person_outline_rounded,
+        ),
+      );
+      return LayoutBuilder(
+        builder: (_, bounds) => Align(
+          alignment: const Alignment(0, -.32),
+          child: SizedBox(
+            width: bounds.maxWidth,
+            height: _showcaseHeight(bounds.maxHeight),
+            child: portrait,
+          ),
         ),
       );
     }

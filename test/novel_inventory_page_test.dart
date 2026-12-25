@@ -86,6 +86,20 @@ class InventoryController extends ChangeNotifier
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+class _Untrained extends InventoryController {
+  @override
+  NovelCharacter get protagonist => const NovelCharacter(
+    id: 'new',
+    name: '陆昭',
+    status: {
+      'abilities': ['辨草', '采药'],
+    },
+  );
+
+  @override
+  NovelInventoryData get inventory => NovelInventoryData();
+}
+
 class _FullBackpack extends InventoryController {
   @override
   NovelInventoryData get inventory => NovelInventoryData(
@@ -107,6 +121,8 @@ class _DecoratedInventory extends InventoryController {
     id: 'hero',
     name: '林远\u{1F1E8}\u{1F1F3}',
     status: {
+      'level': '斗之气三段（刚完成突破）',
+      'identity': '在山里采药的年轻人',
       'skills': [
         {'name': '\u2694\uFE0F剑术', 'description': '熟练度 7\u{1F44D}\u{1F3FD}'},
       ],
@@ -132,6 +148,37 @@ class _DecoratedInventory extends InventoryController {
 }
 
 void main() {
+  testWidgets('背包无需地图位置就能打开饮用操作', (tester) async {
+    final controller = InventoryController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: NovelInventoryTab(controller: controller)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('矿泉水').first);
+    await tester.pumpAndSettle();
+    expect(find.text('饮用 ×1').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('No placeholder realm or skill section for an untrained player', (
+    tester,
+  ) async {
+    final controller = _Untrained();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: NovelInventoryTab(controller: controller)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('陆昭'), findsOneWidget);
+    expect(find.text('技能'), findsNothing);
+    expect(find.text('辨草'), findsNothing);
+    expect(find.textContaining('Lv.1'), findsNothing);
+  });
+
   testWidgets(
     'Inventory strips emoji clusters without losing ordinary digits',
     (tester) async {
@@ -143,9 +190,19 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final label in ['林远', '剑术', '熟练度 7', '夜视', '旧钥匙', '未命名物品']) {
+      for (final label in ['林远', '剑术', '斗之气三段', '旧钥匙', '未命名物品']) {
         expect(find.text(label), findsOneWidget);
       }
+      expect(find.text('夜视'), findsNothing);
+      expect(find.textContaining('采药'), findsNothing);
+      expect(find.text('熟练度 7'), findsNothing);
+      await tester.ensureVisible(find.text('剑术'));
+      await tester.tap(find.text('剑术'));
+      await tester.pumpAndSettle();
+      expect(find.text('熟练度 7'), findsOneWidget);
+      await tester.tap(find.text('剑术'));
+      await tester.pumpAndSettle();
+      expect(find.text('熟练度 7'), findsNothing);
       await tester.tap(find.text('旧钥匙'));
       await tester.pumpAndSettle();
       expect(find.text('公寓 103'), findsOneWidget);
@@ -253,7 +310,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('玄石 ×9990'), findsOneWidget);
         expect(
-          find.widgetWithText(OutlinedButton, '强化').hitTestable(),
+          find.widgetWithText(FilledButton, '强化').hitTestable(),
           findsOneWidget,
         );
         final wear = find.widgetWithText(FilledButton, '穿戴');

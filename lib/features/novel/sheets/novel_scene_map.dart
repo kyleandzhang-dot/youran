@@ -45,10 +45,12 @@ class NovelWorldMapTab extends StatelessWidget {
     super.key,
     required this.controller,
     this.onMoveStarted,
+    this.onLandmark,
   });
 
   final NovelGameController controller;
   final VoidCallback? onMoveStarted;
+  final ValueChanged<String>? onLandmark;
 
   @override
   Widget build(BuildContext context) {
@@ -60,6 +62,7 @@ class NovelWorldMapTab extends StatelessWidget {
       developerPreview: false,
       embedded: true,
       onMoveStarted: onMoveStarted,
+      onLandmark: onLandmark,
     );
   }
 }
@@ -407,12 +410,14 @@ class _NovelWorldMapPage extends StatefulWidget {
     required this.developerPreview,
     this.embedded = false,
     this.onMoveStarted,
+    this.onLandmark,
   });
 
   final NovelGameController controller;
   final bool developerPreview;
   final bool embedded;
   final VoidCallback? onMoveStarted;
+  final ValueChanged<String>? onLandmark;
 
   @override
   State<_NovelWorldMapPage> createState() => _NovelWorldMapPageState();
@@ -732,6 +737,10 @@ class _NovelWorldMapPageState extends State<_NovelWorldMapPage>
       animation: Listenable.merge(<Listenable>[controller, novelDisplayMode]),
       builder: (context, _) {
         final entries = _entries(controller.sceneMap);
+        final landmarks = widget.developerPreview
+            ? const <JsonMap>[]
+            : _sceneList(_sceneMap(controller.sceneMap.currentScene.sceneAsset['asset_package'])['objects'])
+                .map(_sceneMap).where(_isLocalLandmark).toList();
         final loading =
             !widget.developerPreview && controller.isSceneMapLoading;
 
@@ -945,6 +954,33 @@ class _NovelWorldMapPageState extends State<_NovelWorldMapPage>
                           : () => Navigator.of(context).pop(),
                     ),
                   ),
+                  if (landmarks.isNotEmpty)
+                    Positioned(
+                      bottom: 18, left: 12, right: 12,
+                      child: SafeArea(
+                        top: false,
+                        child: Center(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(children: [
+                              for (final point in landmarks)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                                  child: ActionChip(
+                                    avatar: const Icon(Icons.place_outlined, color: Color(0xffffdda3), size: 16),
+                                    label: Text(_sceneString(point['name'])),
+                                    labelStyle: const TextStyle(color: Colors.white, fontSize: 12),
+                                    backgroundColor: const Color(0xdd192935),
+                                    side: const BorderSide(color: Colors.white24),
+                                    onPressed: widget.onLandmark == null || _moving ? null
+                                        : () => widget.onLandmark!(_sceneString(point['id'])),
+                                  ),
+                                ),
+                            ]),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (entries.isEmpty && !loading)
                     const Center(
                       child: Text(

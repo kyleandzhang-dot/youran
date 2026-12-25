@@ -5,6 +5,36 @@ import 'package:youran_ai/features/novel/novel_widgets.dart';
 import 'package:youran_ai/features/novel/novel_game_controller.dart';
 
 void main() {
+  testWidgets('Pocket grid scrolls vertically and drags sideways to the scene', (tester) async {
+    final items = List.generate(14, (i) => NovelInventoryItem(
+        id: 'i$i', name: '物品$i', itemType: 'quest', quantity: 1));
+    String? picked, dropped;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Row(children: [
+      Expanded(child: DragTarget<NovelInventoryItem>(
+        onAcceptWithDetails: (d) => dropped = d.data.id,
+        builder: (_, __, ___) => const ColoredBox(color: Colors.white, child: SizedBox.expand()),
+      )),
+      SizedBox(width: 180, child: NovelQuickItemBar(axis:Axis.vertical, pocket:true,
+        items: items, selectedId: '', onSelected: (item) => picked = item.id,
+        onDragging: (_) {})),
+    ]))));
+    Finder slot(int n) => find.byKey(ValueKey('pocket-item-i$n'));
+    expect(tester.getCenter(slot(0)).dy, tester.getCenter(slot(2)).dy);
+    expect(slot(8).hitTestable(), findsOneWidget);
+    expect(slot(9).hitTestable(), findsNothing);
+    final tile = tester.widget<AnimatedContainer>(slot(0));
+    expect((tile.decoration as BoxDecoration).shape, BoxShape.rectangle);
+    expect(tester.getRect(slot(0)).contains(tester.getCenter(find.text('物品0'))), isTrue);
+    await tester.tap(slot(1));
+    expect(picked, 'i1');
+    await tester.drag(slot(0), const Offset(-160, 0));
+    await tester.pumpAndSettle();
+    expect(dropped, 'i0');
+    await tester.drag(slot(7), const Offset(0, -130));
+    await tester.pumpAndSettle();
+    expect(slot(11).hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('Drag guide paints and clears without intercepting the scene', (tester) async {
     await tester.pumpWidget(const MaterialApp(home:Scaffold(body:Stack(children:[
       Positioned.fill(child:NovelItemDragGuide()),
@@ -142,7 +172,7 @@ void main() {
     final gesture=await tester.startGesture(tester.getCenter(find.text('清水')));
     await gesture.moveBy(const Offset(0,24));
     await tester.pump();
-    await gesture.moveTo(tester.getCenter(find.text('取消')));
+    await gesture.moveTo(tester.getCenter(find.byType(NovelItemCancelTarget)));
     await tester.pump();await gesture.up();await tester.pumpAndSettle();
     expect(selected,false);
     expect(find.text('2'),findsOneWidget);

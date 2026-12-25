@@ -11,6 +11,22 @@ class NovelSettingsService extends ChangeNotifier {
   String customBackground = '';
   String artStyle = 'anime';
   bool weatherEffectsEnabled = true;
+  // Previously enabled by default. Billed illustrations now require a new opt-in.
+  static const _illustrationsKey = 'novel-story-illustrations-opt-in';
+  bool storyIllustrations = false;
+  Future<void> setStoryIllustrations(bool enabled) async {
+    storyIllustrations = enabled;
+    notifyListeners();
+    await _prefs.setBool(_illustrationsKey, enabled);
+  }
+
+  bool stageCamera = true;
+  Future<void> setStageCamera(bool enabled) async {
+    stageCamera = enabled;
+    notifyListeners();
+    await _prefs.setBool('novel-stage-camera', enabled);
+  }
+
   bool typingSoundEnabled = true;
   // 新增：3D视差效果，默认关闭
   bool enable3DEffect = false; 
@@ -35,14 +51,34 @@ class NovelSettingsService extends ChangeNotifier {
 
   String get textSpeedLabel => textSpeedLabels[textSpeedKey] ?? '标准';
 
-  static const behaviorLabels = {'0.8B': '节能', '2B': '均衡', '4B': '性能'};
-  static const _behaviorKey = 'novel-local-npc-model';
-  static final behaviorModel = ValueNotifier<String>('2B');
+  static final sceneEffects = ValueNotifier<bool>(false);
+  static Future<void> saveSceneEffects(bool value) async {
+    sceneEffects.value = value;
+    await SharedPreferencesAsync().setBool('novel-scene-effects', value);
+  }
+  static const characterStyles = {'clear': '清晰', 'fine': '细像素', 'pixel': '像素'};
+  static final characterStyle = ValueNotifier<String>('clear');
+  static const _styleKey = 'novel-character-render-style';
+
+  static Future<void> saveCharacterStyle(String style) async {
+    if (!characterStyles.containsKey(style)) return;
+    await SharedPreferencesAsync().setString(_styleKey, style);
+    characterStyle.value = style;
+  }
+
+  static const behaviorLabels = {'0.8B': '节能', '2B': '均衡', '4B': '性能', 'cloud': '云端'};
+  // Keep the vision trial independent of the previous text-only preference.
+  static const _behaviorKey = 'novel-local-npc-vision-model';
+  static final behaviorModel = ValueNotifier<String>('4B');
   String get npcModel => behaviorModel.value;
 
   static Future<void> loadBehaviorModel() async {
-    final saved = await SharedPreferencesAsync().getString(_behaviorKey);
-    behaviorModel.value = behaviorLabels.containsKey(saved) ? saved! : '2B';
+    final prefs = SharedPreferencesAsync();
+    sceneEffects.value = await prefs.getBool('novel-scene-effects') ?? false;
+    final style = await prefs.getString(_styleKey);
+    characterStyle.value = characterStyles.containsKey(style) ? style! : 'clear';
+    final saved = await prefs.getString(_behaviorKey);
+    behaviorModel.value = behaviorLabels.containsKey(saved) ? saved! : '4B';
   }
 
   static Future<void> saveBehaviorModel(String value) async {
@@ -71,6 +107,8 @@ class NovelSettingsService extends ChangeNotifier {
     artStyle = await _prefs.getString('novel-art-style') ?? 'anime';
     weatherEffectsEnabled =
         await _prefs.getBool('novel-weather-effects-enabled') ?? true;
+    stageCamera = await _prefs.getBool('novel-stage-camera') ?? true;
+    storyIllustrations = await _prefs.getBool(_illustrationsKey) ?? false;
     typingSoundEnabled =
         await _prefs.getBool('novel-typing-sound-enabled') ?? true;
     
